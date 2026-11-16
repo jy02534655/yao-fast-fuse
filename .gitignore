@@ -1,0 +1,11 @@
+# 系统与编辑器产生的杂项文件
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# 打包产物
+*.zip
+
+# 本地备份与截图缓存
+backup/
+.screenshots/

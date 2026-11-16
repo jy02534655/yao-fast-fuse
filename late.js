@@ -1,0 +1,7933 @@
+'use strict';
+/* ============================================================
+   yao_plan_fuse — 炼妖壶「方案」：目标驱动的综合炼妖 + 入器方案
+
+   最终目标是给装备做器灵，所以：
+   · 目标以「词条组合」为主，种族只是可选过滤（默认不限）；
+   · 材料默认不要求同族；池变大后 n 被 16 截断会降低单条概率，预测里如实反映；
+   · 方案会综合 炼妖 / 定向合成 / 批命 / 画押 四条路径，炼妖只做兜底重掷。
+
+   安全约束：
+   · 不改 yaoFuse / yaoRender 本体，不劫持任何原界面；
+   · 批量只走 yaoFuse，批内 yaoNoSave++，每 20 次一段，段末 save() 一次；
+   · yaoBook / yaoLock / yaoSynth / yaoSoup 内部直接 save()，只做单步；
+   · 不消耗 收藏 / 誓约 / 魂 / 画押 材料；最终产出自送 yaoKeep。
+   ============================================================ */
+
+// 界面版本，方便在游戏日志里确认加载的是哪一版
+const YP_VER = '2.8.55';
+// 每次让出事件循环炼几次，保证「停止」能点到
+const YP_STEP = 5;
+// 每段炼多少次，跑满一段就停下展示结果
+const YP_CHUNK = 20;
+// 保留条数权重表兜底：优先读 YAO_BAL.fuse.r；这份对应 2.8.x 的 yao.js
+const YP_R = [[.3, 30], [.4, 30], [.5, 24], [.65, 11], [.8, 4], [1, 1]];
+// 开面板的快捷键
+const YP_KEY = 'y';
+
+// 运行时状态，全部只在内存里
+const YP = {
+  // 面板是否打开
+  open: false,
+  // 目标词条 key 集合
+  targets: new Set(),
+  // 是否只认高级灵技（默认开：新勾选词条默认高级）
+  onlyHi: true,
+  // 逐条例外：只认高级时「普通即可」的 key
+  loSet: new Set(),
+  // 不认高级时「仍要高级」的 key
+  hiSet: new Set(),
+  // 五行过滤：-1 不限 / 0 木 / 1 火 / 2 土 / 3 金 / 4 水（按种族固定）
+  wx: -1,
+  // 画押手动指定：'' 自动（按「最难补」建议）/ 'none' 不画押 / 词条 key
+  lockPick: '',
+  // 是否启用种族过滤
+  useSp: false,
+  // 种族过滤值，空 = 不限
+  sp: '',
+  // 品阶下限：-1 不限 / 1 幼灵以上 / 2 异色
+  kindMin: -1,
+  // 资质下限，[攻, 御, 灵]，0 = 不限
+  aptMin: [0, 0, 0],
+  // 词条搜索框内容
+  q: '',
+  // 当前底子 id
+  baseId: null,
+  // 用户手动指定的材料 id
+  mateId: null,
+  // 选中的宿主装备 id
+  hostId: null,
+  // 是否正在自动炼
+  running: false,
+  // 下一步的定时器
+  timer: 0,
+  // 本段已炼次数
+  segDone: 0,
+  // 有改动还没存档
+  dirty: false,
+  // 本轮累计次数
+  attempts: 0,
+  // 开局魂玉
+  jade0: 0,
+  // 开局金币
+  gold0: 0,
+  // 最后一次炼妖结果
+  last: null,
+  // 结果卡片数据
+  result: null,
+  // 最近产出
+  history: [],
+  // 产出序号
+  serial: 0,
+  // 次数上限
+  limit: 200,
+  // 命中后自动收藏
+  autoKeep: true,
+  // 状态说明
+  note: '',
+  // 说明颜色 good / bad
+  noteKind: '',
+  // 需要二次确认的动作
+  arm: '',
+  // 蒙特卡洛结果
+  mc: null,
+  // 蒙特卡洛对应的目标签名，目标变了就作废
+  mcKey: '',
+  // 词条列表排序：default / off / def / fx
+  sortMode: 'default',
+  // 勾选的方案：sp 兑换 / book 批命 / lock 画押 / synth 合成 / fuse 炼妖
+  plans: new Set(['sp', 'book', 'lock', 'synth', 'fuse']),
+  // 当前步骤：1 目标 / 2 方案 / 3 过程 / 4 结果
+  step: 1,
+  // 是否收成悬浮进度条
+  mini: false,
+  // 推荐卡是否展开
+  cardOpen: false,
+  // 过程页「还差哪几条」是否展开
+  missOpen: false,
+  // 目标 / 底子 / 只认高级改过，方案页要提示已重算
+  replan: false,
+  // 本轮到过的最远步骤（只用于标签页样式）
+  reached: 1,
+  // 本轮开始时的残页总量 / 时间戳（算实际消耗与实测速度）
+  pages0: 0,
+  t0: 0,
+  // 计时起点的累计次数
+  a0: 0,
+  // 不可行原因是否展开
+  why: false,
+  // 批命直写进度：本次预算张数（0 = 没在写）与已写张数，过程页据此画进度条
+  bw: 0,
+  bwN: 0,
+  // 最近 20 次产出摘要（导出诊断用）
+  trace: [],
+  // 上次导出诊断的落地位置
+  diag: '',
+  // 预设下拉当前项
+  presetSel: '',
+  // 新预设名字
+  presetName: '',
+  // 资源安全阀
+  guard: { on: true, jade: 120, gold: 6000, cinnabar: 0, stall: 40 },
+  // 粘贴装备文本
+  paste: '',
+  // 最近一次被顶掉 / 新加的词条（批命直写时记录）
+  lastEvict: [],
+  lastAdd: [],
+  // 粘贴解析结果说明
+  pasteMsg: '',
+  // 目标来源：manual 手勾 / paste 粘贴 / preset 预设
+  src: 'manual',
+  // 最近一次粘贴解析明细
+  pasteData: null,
+  // 粘贴时判为宿主固有、已剔除的条目
+  pasteCut: [],
+  // 粘贴时无法判定、留给用户确认的条目
+  pasteSuspect: [],
+  // 本轮达到过的最大目标条数
+  best: 0,
+  // 连续没进展的次数
+  stall: 0,
+  // 材料成长下限（教程建议线：1.10 以下不当材料）
+  gMin: 1.1,
+  // 成长不合格的材料：false 只降权，true 直接排除
+  gHard: false,
+  // 允许拿「魂」当炼妖材料（默认开；会被炼妖消耗）
+  allowSoul: true,
+  // 选材估值口径：growth 成长优先 / legacy 旧口径（词条总值）
+  scoreMode: 'growth',
+  // 是否允许为了成长接受少命中一条目标（默认开）
+  allowCoverLoss: true,
+  // 批命前先自动把已有普通版升成高级（消耗高级残页）
+  autoBookUp: true,
+  // 批命直写自动开写（预算 / 安全阀 / 目标达成时停）
+  autoBookWrite: true,
+  // 开跑前自动用妖魄补该族妖灵（只买不超度，补到 3 只为止）
+  autoSoul: true,
+  // 本轮自动兑换的只数与妖魄消耗（结果页单列一行）
+  soulBuy: { n: 0, soul: 0 },
+  // 批命缺普通残页时自动用魂玉换（只换普通档，默认关）
+  autoPageBuy: false,
+  // 本轮换残页的张数与魂玉消耗（结果页单列一行）
+  pageBuy: { n: 0, jade: 0 },
+  // 「开始」转入批命直写时保留本轮兑换计数
+  soulKeep: false,
+  // 入器预览是否计入强化（+15 或宿主实际）与深渊（5 阶或宿主实际），只影响展示
+  estPlus: true,
+  estAbyss: true,
+  // 本轮自检记录：降档清单（运行态，关闭面板后转为「上次」）
+  selfCheck: { downgrades: [], live: false },
+  // 当前自检问题清单（供面板展示）
+  selfIssues: [],
+  // 自检清单是否展开
+  selfOpen: false,
+  // 开跑前自动把「只有普通残页」的目标降为普通
+  autoDown: true,
+  // 材料筛选折叠区是否展开
+  matOpen: false,
+  // 计算进度：先画一帧进度条，再让出事件循环做重算
+  calcBusy: false,
+  calcP: 0,
+  // 当前点击固定的 ? 徽标
+  tipPin: null,
+};
+
+/* ---------- 小工具 ---------- */
+// 转义 HTML
+function ypEsc(s) {
+  // 统一转字符串
+  return String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
+}
+function ypDur(ms) {
+  // 秒
+  const s = Math.max(1, Math.round(ms / 1000));
+  // 一分钟以内
+  if (s < 60) return `${s} 秒`;
+  // 分钟 + 秒
+  return `${Math.floor(s / 60)} 分${s % 60 ? ` ${s % 60} 秒` : ''}`;
+}
+// 数字缩写
+function ypNum(n) {
+  // 非数字
+  if (!Number.isFinite(n)) return '0';
+  // 大了用万
+  if (n >= 1e8) return (n / 1e8).toFixed(2) + '亿';
+  // 万
+  if (n >= 1e4) return (n / 1e4).toFixed(1) + '万';
+  // 原样
+  return String(Math.round(n));
+}
+// 百分比
+function ypPct(p) {
+  // 太小显示小于 0.01%
+  if (!(p > 0)) return '0%';
+  // 小于 0.01% 单独处理
+  if (p < 1e-4) return '<0.01%';
+  // 小于 1% 保留两位
+  if (p < .01) return (p * 100).toFixed(2) + '%';
+  // 其余一位
+  return (p * 100).toFixed(1) + '%';
+}
+// 展示用词条值：保留 1 位小数，整数去掉 .0（避免 535.5000000000001 这类浮点尾数）
+function ypV1(n) {
+  // 非数字
+  if (!Number.isFinite(n)) return '—';
+  // 四舍五入到 1 位
+  const r = Math.round(n * 10) / 10;
+  // 整数不带小数
+  return Number.isInteger(r) ? String(r) : r.toFixed(1);
+}
+// 展示用分数：保留 3 位
+function ypV3(n) {
+  // 非数字
+  if (!Number.isFinite(n)) return '—';
+  // 补零
+  return n.toFixed(3);
+}
+// 是否秘技
+function ypIsMi(k) {
+  // 游戏判定优先
+  if (typeof yaoIsMi === 'function') return yaoIsMi(k);
+  // 兜底按前缀
+  return String(k).indexOf('x:') === 0;
+}
+// 秘技家族
+function ypFam(k) {
+  // 游戏判定优先
+  if (typeof yaoMiFam === 'function') return yaoMiFam(k) || '';
+  // 兜底只认诀
+  return String(k).indexOf('x:j.') === 0 ? 'jue' : '';
+}
+// 词条显示名
+function ypKn(k) {
+  // 游戏函数优先
+  if (typeof yaoSkName === 'function') return yaoSkName(k);
+  // 兜底
+  return String(k);
+}
+// 品阶名
+function ypKind(kind) {
+  // 异色
+  if (kind === 2) return '异色';
+  // 幼灵
+  if (kind === 1) return '幼灵';
+  // 野生
+  return '野生';
+}
+// 当前勾的种族要求（传配置时读配置，否则读全局）
+function ypSpReq(c) {
+  // 开关与值
+  const on = c ? c.useSp : YP.useSp;
+  const sp = c ? c.sp : YP.sp;
+  // 没启用就是空
+  return on && sp ? sp : '';
+}
+// 五行显示名：0 木 / 1 火 / 2 土 / 3 金 / 4 水
+function ypWxName(wx) {
+  // 游戏自带的五行名优先（木行 / 火行…）
+  if (typeof YAO_WX !== 'undefined' && Array.isArray(YAO_WX) && YAO_WX[wx]) return String(YAO_WX[wx]).replace(/行$/, '');
+  // 兜底
+  return ['木', '火', '土', '金', '水'][wx] || '';
+}
+// 一只妖灵的五行：由种族固定（yaoSpecies 的 wx），读不到返回 -1
+function ypWxOf(s) {
+  // 种族表
+  const sp = s && typeof yaoSpecies === 'function' ? yaoSpecies()[s.sp] : null;
+  // 有效就返回
+  return sp && Number.isFinite(sp.wx) ? sp.wx : -1;
+}
+// 五行过滤：传配置时读配置，否则读全局；不限直接通过
+function ypWxOk(s, c) {
+  // 期望五行
+  const w = c && Number.isFinite(c.wx) ? c.wx : YP.wx;
+  // 不限
+  if (!(w >= 0)) return true;
+  // 读不到五行的不拦（避免老存档里种族表缺字段时全被筛掉）
+  const act = ypWxOf(s);
+  // 未知放行
+  if (act < 0) return true;
+  // 比对
+  return act === w;
+}
+// 种族 + 五行过滤统一入口
+function ypRaceOk(s, c) {
+  // 种族
+  const sp = ypSpReq(c);
+  // 有种族要求
+  if (sp && s.sp !== sp) return false;
+  // 五行
+  return ypWxOk(s, c);
+}
+// 单条目标是否需要高级：全局开关 + 逐条例外（秘技永远不需要）
+function ypHiReq(k, c) {
+  // 秘技没有高级
+  if (ypIsMi(k)) return false;
+  // 开关与例外集
+  const onlyHi = c ? c.onlyHi : YP.onlyHi;
+  const loSet = c ? c.loSet : YP.loSet;
+  const hiSet = c ? c.hiSet : YP.hiSet;
+  // 只认高级时，除非这条被标成「普通即可」；否则只认被标成「要高级」的
+  return onlyHi ? !loSet.has(k) : hiSet.has(k);
+}
+// 把还没单独标档位的已勾词条固定为它当前的实际档位，保证切换全局开关时不漂移
+function ypPinTiers() {
+  // 逐条目标
+  for (const k of YP.targets) {
+    // 已经明确档位的不动
+    if (YP.loSet.has(k) || YP.hiSet.has(k)) continue;
+    // 按当前实际档位补记，不改变它的判定结果
+    if (YP.onlyHi) YP.hiSet.add(k); else YP.loSet.add(k);
+  }
+}
+// 单条目标是否满足
+function ypHit(s, k, onlyHi) {
+  // 秘技没有高级之分
+  const mi = ypIsMi(k);
+  // 逐条需求：传进来的全局开关 + 逐条例外
+  const needHi = mi ? false : (onlyHi ? !YP.loSet.has(k) : YP.hiSet.has(k));
+  // 找这条词条
+  return s.sk.some(x => x.k === k && (!needHi || x.hi));
+}
+// 妖灵是否达成词条目标
+function ypMatch(s, onlyHi, spReq) {
+  // 种族要求
+  if (spReq && s.sp !== spReq) return false;
+  // 五行要求
+  if (!ypWxOk(s)) return false;
+  // 逐条目标（所有目标都参与判定）
+  for (const k of ypT()) if (!ypHit(s, k, onlyHi)) return false;
+  // 品阶要求
+  if (YP.kindMin >= 0 && s.kind < YP.kindMin) return false;
+  // 资质要求：只看目标词条对应的维度
+  if (!ypAptGate(s)) return false;
+  // 全部满足
+  return true;
+}
+// 一只身上已带几条目标（尊重逐条档位）
+function ypMateHitN(s) {
+  // 计数
+  let n = 0;
+  // 逐条
+  for (const k of ypT()) if (ypHit(s, k, YP.onlyHi)) n++;
+  // 返回
+  return n;
+}
+// 一条目标现在拿不拿得到：底子或任一可用材料里有
+function ypReach(k) {
+  // 秘技没有高级之分
+  const mi = ypIsMi(k);
+  // 这只身上有没有
+  const on = s => !!s && s.sk.some(x => x.k === k && (!ypHiReq(k) || x.hi));
+  // 当前主灵
+  const bid = YP.baseId || (YP.result && YP.result.child.id);
+  // 找出来
+  const b = bid ? yaoFind(bid) : null;
+  // 主灵已有
+  if (on(b)) return true;
+  // 任意可用材料有
+  return A.yao.pot.some(s => s !== b && ypMatOk(s, b || { id: '' }) && on(s));
+}
+// 参与判定的目标（传配置时读配置快照）
+function ypT(c) {
+  // 返回全部目标
+  return c ? c.targets : [...YP.targets];
+}
+// 全壶覆盖：目标能不能靠多轮炼妖逐步合并出来
+function ypCoverage() {
+  // 主灵
+  const base = ypBase();
+  // 参与判定的目标
+  const T = ypT();
+  // 全壶出现过的词条（不管高级）：key -> {hi 最高, ids 来源}
+  const all = new Map();
+  // 符合当前条件（只认高级 / 种族过滤）的词条：key -> hi
+  const union = new Map();
+  // 收一只
+  const add = s => {
+    // 空
+    if (!s) return;
+    // 逐条
+    for (const x of s.sk) {
+      // 全壶记录
+      const o = all.get(x.k) || { hi: 0, ids: [] };
+      // 高级取最大
+      o.hi = Math.max(o.hi, x.hi || 0);
+      // 记来源
+      if (o.ids.indexOf(s.id) < 0) o.ids.push(s.id);
+      // 写回
+      all.set(x.k, o);
+      // 只认高级但这条是普通（逐条判断）
+      if (ypHiReq(x.k) && !x.hi) continue;
+      // 条件满足
+      union.set(x.k, Math.max(union.get(x.k) || 0, x.hi || 0));
+    }
+  };
+  // 主灵
+  add(base);
+  // 可用材料
+  const mats = base ? ypMats(base) : [];
+  // 累加
+  for (const s of mats) add(s);
+  // 拿不到的目标
+  const lack = T.filter(k => !union.has(k));
+  // 全壶谁带（给建议用）
+  const holders = new Map();
+  // 逐条缺口
+  for (const k of lack) {
+    // 全壶记录
+    const o = all.get(k);
+    // 记来源种族
+    holders.set(k, o ? o.ids.map(id => { const s = yaoFind(id); return s ? s.sp : ''; }).filter(Boolean) : []);
+  }
+  // 返回
+  return { base, mats, all, union, lack, holders };
+}
+// 词条分组：off 攻击 / def 防御 / fx 特效
+function ypCat(k) {
+  // 秘技都算特效
+  if (ypIsMi(k)) return 'fx';
+  // 词条表
+  const a = typeof AFF !== 'undefined' ? AFF[k] : null;
+  // 按游戏分类
+  return (a && a.cat) || 'fx';
+}
+// 词条类别 → 资质维度：0 攻资 / 1 御资 / 2 灵资（与 yao.js yaoLine 的 cat 映射一致）
+const YP_CAT_DIM = { off: 0, def: 1, fx: 2 };
+// 目标维度缓存：同一组目标词条只算一次（目标数组顺序不影响结果）
+let ypAptDimKey = '', ypAptDimVal = null;
+// 目标词条真正用到的资质维度（只校验这些维度，其余维度用户填了也不管）
+function ypAptDims(keys) {
+  // 缓存键：排序后的目标集合
+  const ck = (keys || []).slice().sort().join(',');
+  // 命中
+  if (ck === ypAptDimKey && ypAptDimVal) return ypAptDimVal;
+  // 维度集合
+  const set = new Set();
+  // 逐条目标
+  for (const k of keys || []) {
+    // 词条类别对应的维度，未知类别按灵资（yaoLine 的 else 分支）
+    const d = YP_CAT_DIM[ypCat(k)];
+    // 记下
+    set.add(Number.isFinite(d) ? d : 2);
+  }
+  // 写缓存
+  ypAptDimKey = ck; ypAptDimVal = set;
+  // 返回
+  return set;
+}
+// 资质门槛：s 或给定的资质数组；只查目标词条对应的维度
+function ypAptGate(s, apt, c) {
+  // 资质数组
+  const a = apt || (s && s.apt) || null;
+  // 没数据就不拦
+  if (!a) return true;
+  // 资质下限
+  const lim = c ? c.aptMin : YP.aptMin;
+  // 逐个维度
+  for (const i of ypAptDims(ypT(c))) {
+    // 这个维度设了下限且不达标
+    if (lim[i] && !(a[i] >= lim[i])) return false;
+  }
+  // 通过
+  return true;
+}
+// 选型参考 ilvl：只比较相对高低，与宿主无关（yaoLine 里 ilvl 只做整体缩放，不改排序）
+// 版本假设：2.8.x 用 100 做参照；游戏若改公式，只需要看相对排序是否仍成立
+const YP_VILVL = 100;
+// 给定资质/成长时，目标词条的裸值合计：直接调游戏 yaoLine，不另写数值公式
+function ypValSum(apt, g, keys) {
+  // 没有游戏函数就算不出来
+  if (typeof yaoLine !== 'function') return 0;
+  // 合计
+  let n = 0;
+  // 逐条（秘技不产生词条，跳过）
+  for (const k of keys || []) {
+    // 词条表里没有就跳过
+    if (ypIsMi(k) || typeof AFF === 'undefined' || !AFF[k]) continue;
+    // 取一条普通档的值
+    try { n += yaoLine({ k, hi: 0 }, { apt, g }, YP_VILVL).v; } catch (e) { /* 词条表异常就不计 */ }
+  }
+  // 返回
+  return n;
+}
+// 基准值缓存：目标集合不变就不重算（资质 1300 / 成长 1.00 的对照）
+let ypValKey = '', ypValBase = 0;
+// 基准合计
+function ypValBaseSum(keys) {
+  // 缓存键
+  const kk = (keys || []).join('|');
+  // 命中缓存
+  if (kk === ypValKey && ypValBase > 0) return ypValBase;
+  // 重算并写缓存
+  ypValBase = ypValSum([1300, 1300, 1300], 1, keys);
+  ypValKey = kk;
+  // 返回
+  return ypValBase;
+}
+// 数值系数（1 = 资质 1300 / 成长 1.00）：只用于选型排序
+function ypValF(apt, g, keys) {
+  // 基准
+  const b = ypValBaseSum(keys);
+  // 没有基准（目标为空 / 词条表读不到）就退回成长
+  return b > 0 ? ypValSum(apt, g, keys) / b : g;
+}
+// 资质硬顶：clamp(apt/1300, .7, 1.2) 的上界；优先读 YAO_BAL.line，读不到再用 2.8.x 的兜底
+const YP_APT_CAP = (() => {
+  // 游戏平衡
+  const L = (typeof YAO_BAL !== 'undefined' && YAO_BAL && YAO_BAL.line) || {};
+  // 基准资质
+  const apt = Number.isFinite(L.apt) ? L.apt : 1300;
+  // 上界系数
+  const hi = Number.isFinite(L.aptHi) ? L.aptHi : 1.2;
+  // 返回
+  return apt * hi;
+})();
+// 资质增量满分线：系数上下限之差（默认 1.2 − 0.7），单维从下限涨到上限正好拿满
+const APT_GAIN_MAX = (() => {
+  // 游戏平衡
+  const L = (typeof YAO_BAL !== 'undefined' && YAO_BAL && YAO_BAL.line) || {};
+  // 下界系数
+  const lo = Number.isFinite(L.aptLo) ? L.aptLo : .7;
+  // 上界系数
+  const hi = Number.isFinite(L.aptHi) ? L.aptHi : 1.2;
+  // 返回
+  return hi - lo;
+})();
+// 单词条上限：高级 cap×1.25，普通 cap
+function ypAffCap(k, hi) {
+  // 词条表
+  const A = typeof AFF !== 'undefined' ? AFF[k] : null;
+  // 有 cap 才封顶，其余返回无穷
+  return A && A.cap ? A.cap * (hi ? 1.25 : 1) : Infinity;
+}
+// 单词条参考分母：按 yaoLine 的裸值公式直接算，绕开 min(v, cap×1.25) 截断
+function ypValDen(k, hi) {
+  // 词条表
+  const A0 = typeof AFF !== 'undefined' ? AFF[k] : null;
+  // 没有基础值函数就算不出来
+  if (!A0 || typeof A0.f !== 'function') return 0;
+  // 数值平衡
+  const L = (typeof YAO_BAL !== 'undefined' && YAO_BAL.line) || {};
+  // 档位系数：普通 .45 / 高级 .7
+  const tier = Array.isArray(L.tier) ? (Number(L.tier[hi ? 1 : 0]) || 0) : (hi ? .7 : .45);
+  // 固定倍率（与 yaoLine 的 court 一致，兜底 1.43）
+  const court = Number.isFinite(L.court) ? L.court : 1.43;
+  // 资质顶格 1.2 × 成长满分 1.5
+  return A0.f(YP_VILVL) * court * tier * 1.2 * 1.5;
+}
+// 成长敏感度加权后的目标数值分：0–1，越高越好（传配置时读配置）
+function ypValHead(apt, g, keys, c) {
+  // 没有游戏函数就无法估值
+  if (typeof yaoLine !== 'function') return 0;
+  // 有效条数与合计
+  let n = 0, sum = 0;
+  // 逐条目标
+  for (const k of keys || []) {
+    // 有效目标 = 词条表里存在的条目；秘技不计入分子也不计入分母
+    if (!AFF || !AFF[k]) continue;
+    // 逐条实际档位
+    const hi = ypHiReq(k, c) ? 1 : 0;
+    // 当前候选的值（这里保留 yaoLine 的 min(v, cap×1.25) 截断，代表实际能吃到多少）
+    const v = yaoLine({ k, hi }, { apt, g }, YP_VILVL).v;
+    // 该条上限
+    const capV = ypAffCap(k, hi);
+    // 剩余空间：0 = 已顶格
+    const room = capV === Infinity ? 1 : Math.max(0, (capV - v) / capV);
+    // 封顶项保留 0.15 权重，剩余空间不足 25% 时线性降权
+    const w = 0.15 + 0.85 * Math.min(1, room / 0.25);
+    // 归一化分母：统一用「资质 1.2 × 成长 1.5」的裸值参考，不受 cap 截断影响
+    const den = ypValDen(k, hi);
+    // 分母无效时该条记 0，不参与平均
+    if (!(den > 0) || !Number.isFinite(den)) continue;
+    // 累加
+    sum += w * v / den;
+    // 有效条数
+    n++;
+  }
+  // 平均，避免目标条数变化时分数尺度漂移；全是秘技 / 词条表读不到时返回 0
+  return n ? sum / n : 0;
+}
+// 同一遍遍历同时算「旧口径合计」与「加权数值分」：避免同一候选重复调 yaoLine（传配置时读配置）
+function ypValPair(apt, g, keys, c) {
+  // 旧口径基准
+  const b = ypValBaseSum(keys);
+  // 旧口径合计 / 加权合计 / 有效条数
+  let raw = 0, sum = 0, n = 0;
+  // 逐条目标
+  for (const k of keys || []) {
+    // 词条表里没有 / 秘技：两边都不计
+    if (typeof yaoLine !== 'function' || ypIsMi(k) || typeof AFF === 'undefined' || !AFF[k]) continue;
+    // 逐条实际档位
+    const hi = ypHiReq(k, c) ? 1 : 0;
+    // 普通档裸值（旧口径用）
+    const v0 = yaoLine({ k, hi: 0 }, { apt, g }, YP_VILVL).v;
+    // 旧口径累加
+    raw += v0;
+    // 需要高级时再算一次，否则复用
+    const v = hi ? yaoLine({ k, hi }, { apt, g }, YP_VILVL).v : v0;
+    // 上限、剩余空间与权重
+    const capV = ypAffCap(k, hi);
+    // 0 = 已顶格
+    const room = capV === Infinity ? 1 : Math.max(0, (capV - v) / capV);
+    // 封顶项保留 0.15 权重
+    const w = 0.15 + 0.85 * Math.min(1, room / 0.25);
+    // 裸值分母
+    const den = ypValDen(k, hi);
+    // 分母无效就跳过
+    if (!(den > 0) || !Number.isFinite(den)) continue;
+    // 加权累加
+    sum += w * v / den;
+    // 有效条数
+    n++;
+  }
+  // 旧口径：没有基准时退回成长；加权分：没有有效条目为 0
+  return { val: b > 0 ? raw / b : g, head: n ? sum / n : 0 };
+}
+// 是否使用成长优先口径（传配置时读配置）
+function ypScoreNew(c) {
+  // 口径
+  const mode = c ? c.scoreMode : YP.scoreMode;
+  // 默认成长优先，显式 legacy 才回退
+  return mode !== 'legacy';
+}
+// 资质折算系数：夹在 .7–1.2
+function ypAptF(v) {
+  // 与 yaoLine 的 clamp 一致
+  return Math.min(1.2, Math.max(.7, v / 1300));
+}
+// 炼妖后的成长期望分：0–1
+function ypGGain(base, mate) {
+  // 孩子 50/50 取父母成长
+  const g = (base.g + mate.g) / 2;
+  // 以 1.5 为满分：1.5 是理论最优（成长无硬顶，链式炼妖可达），不是「当前可达」
+  // 单次选材父母最高约 1.5 + 1.22 → 期望 1.36 → 本项约 0.907；满分必须靠链式炼妖
+  // 不要把分母改成「当前可达」：那会让分数随底子浮动，且新增高成长材料时老组合倒退
+  return Math.min(1, Math.max(0, g / 1.5));
+}
+// 成长下限分：双亲都高才不会掉回去
+function ypGFloo(base, mate) {
+  // 取较低那只
+  const g = Math.min(base.g, mate.g);
+  // 1.3 以上视为满分
+  return Math.min(1, Math.max(0, g / 1.3));
+}
+// 资质项得分：按最终期望系数给分（期望相对下限 0.7 的进度），不按增量（传配置时读配置）
+function ypAptGain(base, mate, c) {
+  // 门槛与目标：传配置时读配置，否则读全局
+  const lim = c ? c.aptMin : YP.aptMin;
+  // 有效维度：目标词条映射到的维度 ∩ 用户填了门槛的维度
+  const dims = [...ypAptDims(ypT(c))].filter(i => lim[i] > 0);
+  // 一维都没填，该项记 0
+  if (!dims.length) return 0;
+  // 炼妖后的期望资质
+  const a = ypFuseApt(base.apt, mate.apt);
+  // 逐维累加「期望 − 下限」
+  let s = 0;
+  // 逐维
+  for (const i of dims) s += Math.max(0, ypAptF(a[i]) - .7);
+  // 按有效维度数平均，再按 0.7→1.2 的全幅归一
+  return Math.min(1, Math.max(0, s / dims.length / APT_GAIN_MAX));
+}
+// 词条池重合分：目标里双亲能提供的比例（含档位；传配置时读配置）
+function ypPoolHit(base, mate, keys, c) {
+  // 目标列表
+  const T = keys || ypT(c);
+  // 命中数
+  let n = 0;
+  // 逐条
+  for (const k of T) {
+    // 该条是否需要高级
+    const needHi = ypHiReq(k, c);
+    // 判断一只身上有没有
+    const on = s => !!s && s.sk.some(x => x.k === k && (!needHi || x.hi || ypIsMi(k)));
+    // 双亲任一满足
+    if (on(base) || on(mate)) n++;
+  }
+  // 目标总数为 0 时记 0，避免除零
+  const r = T.length > 0 ? n / T.length : 0;
+  // 夹到 0–1
+  return Math.min(1, Math.max(0, r));
+}
+// 材料综合分：成长期望 35% + 成长下限 25% + 资质增量 25% + 池重合 15%（四项各自夹在 0–1；传配置时读配置）
+function ypMateScore(base, mate, keys, c) {
+  // 没有底子按材料自身算
+  if (!base) return 0;
+  // 加权
+  return ypGGain(base, mate) * .35 + ypGFloo(base, mate) * .25 + ypAptGain(base, mate, c) * .25 + ypPoolHit(base, mate, keys, c) * .15;
+}
+// 覆盖 + 数值的排序键：默认命中数优先；显式开启 allowCoverLoss 后才让成长分压过少一条
+function ypRankKey(hit, score) {
+  // 默认：命中数第一，同命中才比成长分
+  if (!YP.allowCoverLoss) return [hit, score];
+  // 显式开启：成长分第一，命中数只做平手键
+  return [score, hit];
+}
+// 数组键降序比较：a 是否严格优于 b（只比较数值项）
+function ypKeyGt(a, b) {
+  // 逐项比较，遇到差值足够大的就定胜负
+  for (let i = 0; i < a.length; i++) if (Math.abs(a[i] - b[i]) > 1e-9) return a[i] > b[i];
+  // 完全相等
+  return false;
+}
+// 资质文案：显示折算与顶格状态
+function ypAptTag(v) {
+  // 折算
+  const f = ypAptF(v);
+  // 顶格
+  if (v >= YP_APT_CAP) return `${v} · ${f.toFixed(3)}（已顶格，超出 ${Math.round(v - YP_APT_CAP)} 点无效）`;
+  // 未顶格
+  return `${v} · ${f.toFixed(3)}（距顶格 ${Math.ceil(YP_APT_CAP - v)}）`;
+}
+// 资质与炼妖期望：按维度拆成独立小段，格式「攻 当前→期望·期望系数(+距顶格)」
+function ypAptExpParts(apt, mateApt) {
+  // 当前资质
+  const a = apt || [0, 0, 0];
+  // 炼妖后期望资质（材料缺省时等于当前）
+  const e = ypFuseApt(a, mateApt || null);
+  // 目标涉及的维度
+  const ds = [...ypAptDims(ypT())];
+  // 没有目标就展示三维
+  const use = ds.length ? ds : [0, 1, 2];
+  // 维度名
+  const nm = ['攻', '御', '灵'];
+  // 没有材料就没有炼妖期望，只显示当前值与系数
+  if (!mateApt) return use.map(i => `${nm[i]} ${a[i] || 0}·${ypAptF(a[i] || 0).toFixed(3)}`);
+  // 逐维拼接
+  return use.map(i => {
+    // 期望值
+    const v = e[i] || 0;
+    // 顶格标记：顶格优先，未顶格给距离
+    const tag = v >= YP_APT_CAP ? '已顶格' : `+${Math.max(0, Math.ceil(YP_APT_CAP - v))}`;
+    // 当前 → 期望·期望系数（顶格标记）
+    return `${nm[i]} ${a[i] || 0}→${v}·${ypAptF(v).toFixed(3)}(${tag})`;
+  });
+}
+// 资质分段渲染：每维一个不可断行的小块，块间用竖线分隔，外层可整块换行
+function ypAptSpans(parts) {
+  // 逐段包 span
+  return (parts || []).map(p => `<span style="display:inline-block;white-space:nowrap">${ypEsc(p)}</span>`).join('<span style="color:#5b5668">|</span>');
+}
+// 单行文本（导出 / 其它地方复用）
+function ypAptExpText(apt, mateApt) {
+  // 用竖线连接
+  return ypAptExpParts(apt, mateApt).join('|');
+}
+// 分项得分一行：资质项 · 成长项 · 综合（综合取排序用的同一个 ypMateScore）
+function ypScoreLine(base, mate) {
+  // 资质项
+  const a = ypAptGain(base, mate);
+  // 成长项
+  const g = ypGGain(base, mate);
+  // 综合分：与排序同一函数，UI 里不另算
+  const t = ypMateScore(base, mate, ypT());
+  // 综合为 0（无有效目标等边界）不显示 0.000
+  const ts = t > 0 ? t.toFixed(3) : '—';
+  // 拼接
+  return `资质项 ${a.toFixed(3)} · 成长项 ${g.toFixed(3)} · 综合 ${ts}`;
+}
+// 炼妖后的期望资质：原版每维 R(较低×lo, 较高×hi)（yao.js:300）
+function ypFuseApt(a, b) {
+  // 炼妖平衡
+  const F = (typeof YAO_BAL !== 'undefined' && YAO_BAL.fuse) || {};
+  // 下限系数
+  const lo = Number.isFinite(F.lo) ? F.lo : .95;
+  // 上限系数
+  const hi = Number.isFinite(F.hi) ? F.hi : 1.03;
+  // 逐维取区间中点
+  return a.map((v, i) => {
+    // 材料这一维
+    const m = b && Number.isFinite(b[i]) ? b[i] : v;
+    // 区间中点
+    return Math.round((Math.min(v, m) * lo + Math.max(v, m) * hi) / 2);
+  });
+}
+// 炼妖后的期望成长：原版 50/50 取一只（异色 +0.04 走抽签，这里取均值）
+const ypFuseG = (a, b) => (a + (Number.isFinite(b) ? b : a)) / 2;
+// 合成后的期望资质：原版取三只最大 ×1.00~1.05（yao.js:653）
+function ypSynthApt(mats) {
+  // 合成乘数区间
+  const B = (typeof YAO_BAL !== 'undefined' && YAO_BAL.synth) || {};
+  // 下限（兜底 1.00）
+  const m0 = B.mul && Number.isFinite(B.mul[0]) ? B.mul[0] : 1;
+  // 上限（兜底 1.05）
+  const m1 = B.mul && Number.isFinite(B.mul[1]) ? B.mul[1] : 1.05;
+  // 逐维取三只最大 × 区间中点
+  return [0, 1, 2].map(i => Math.min(3000, Math.round(Math.max(...mats.map(m => m.apt[i] || 0)) * ((m0 + m1) / 2))));
+}
+// 合成后的期望成长：原版取三只最大（yao.js:654）
+const ypSynthG = mats => Math.min(1.5, Math.max(...mats.map(m => m.g || 1)));
+
+/* ---------- 库存扫描 ---------- */
+// 壶里的词条统计
+function ypAffixStat() {
+  // key -> {n 总数, hi 高级数}
+  const m = new Map();
+  // 扫一遍壶
+  for (const s of A.yao.pot) {
+    // 逐条
+    for (const x of s.sk) {
+      // 取旧值
+      const o = m.get(x.k) || { n: 0, hi: 0 };
+      // 总数加一
+      o.n++;
+      // 高级再加
+      if (x.hi) o.hi++;
+      // 写回
+      m.set(x.k, o);
+    }
+  }
+  // 返回
+  return m;
+}
+// 是不是「魂」（打法首领掉的那种，带「鸣」；游戏里 yaoIsSoul 读种族表的 ming 标记）
+function ypIsSoul(s) {
+  // 游戏判定优先
+  if (typeof yaoIsSoul === 'function') return !!yaoIsSoul(s);
+  // 兜底：名称带「之魂」
+  return !!(s && String(s.sp).indexOf('之魂') >= 0);
+}
+// 成长是否达标（教程建议线 1.10；传配置时读配置）
+function ypGrowthOk(s, c) {
+  // 下限
+  const gMin = c ? c.gMin : YP.gMin;
+  // 没设下限就都算达标
+  if (!(gMin > 0)) return true;
+  // 比下限低
+  return !!(s && s.g + 1e-9 >= gMin);
+}
+// 材料成长权重：0 达标 / 1 不达标（只降权时用来排在后面）
+function ypGrowthPen(s, c) {
+  // 硬排除已经走不到这里
+  return ypGrowthOk(s, c) ? 0 : 1;
+}
+// 材料是否可用（不消耗收藏 / 誓约 / 魂 / 画押；传配置时读配置）
+function ypMatOk(s, base, c) {
+  // 空、自己都不行
+  if (!s || !base || s.id === base.id) return false;
+  // 游戏自己的批量规则已经排除收藏、誓约、魂
+  if (typeof yaoFuseOk === 'function' && !yaoFuseOk(s)) return false;
+  // 画押过的材料太贵，不吃
+  if (s.lock) return false;
+  // 魂默认不吃：教程里魂是毕业的种子，不是炼妖燃料
+  if (!(c ? c.allowSoul : YP.allowSoul) && ypIsSoul(s)) return false;
+  // 成长硬门槛
+  if ((c ? c.gHard : YP.gHard) && !ypGrowthOk(s, c)) return false;
+  // 种族 / 五行过滤
+  if (!ypRaceOk(s, c)) return false;
+  // 通过
+  return true;
+}
+// 可用材料列表（传配置时读配置）
+function ypMats(base, c) {
+  // 结果
+  const out = [];
+  // 扫壶
+  for (const s of A.yao.pot) if (ypMatOk(s, base, c)) out.push(s);
+  // 返回
+  return out;
+}
+// 壶指纹缓存：不是时间窗口，靠显式失效（每次真正改壶 + 每次重画的 id 集合哈希兜底）
+let ypPotSigGen = 1, ypPotSigCk = '', ypPotSigVal = '', ypPotSigArr = null;
+// 标记壶状态已变：下一次取指纹重算
+function ypPotDirty() { ypPotSigGen++; }
+// 上次重画时看到的壶 id 集合哈希
+let ypPotTouchFull = '';
+// 兜底失效：每次重画都按 id 集合哈希判断（5000 只约 0.5ms），哈希没变不置脏
+// 覆盖面板外的卖 / 超度 / 领取 / 读档，以及原地替换中间一只（数组引用不变也能发现）
+// 不覆盖面板外改字段（收藏 / 画押 / 词条）：这类 id 集合不变，由 ypBestMate 命中后重查可用性兜住
+function ypPotTouch() {
+  // 壶
+  const pot = (A.yao && A.yao.pot) || [];
+  // id 集合 FNV-1a
+  let h = 2166136261;
+  // 逐只混入 id 字符
+  for (let i = 0; i < pot.length; i++) {
+    // 这一只的 id
+    const id = String(pot[i].id);
+    // 逐字符混入
+    for (let j = 0; j < id.length; j++) h = Math.imul(h ^ id.charCodeAt(j), 16777619) >>> 0;
+  }
+  // 长度 + 哈希
+  const full = `${pot.length}:${h.toString(36)}`;
+  // 没变
+  if (full === ypPotTouchFull) return;
+  // 记下
+  ypPotTouchFull = full;
+  // 置脏
+  ypPotDirty();
+}
+// 壶指纹：逐只混入 id / 收藏 / 誓约 / 画押 / 资质 / 成长 / 品阶 / 词条
+// 5000 只规模下只做一次线性扫描，比「按 id 重排一次」便宜；同数量替换也能正确失效
+function ypPotSig() {
+  // 代数 + 长度都没变才复用；任一处变动都重算
+  const ck = `${ypPotSigGen}:${A.yao.pot.length}`;
+  // 命中缓存（代数、长度、数组引用都没变）
+  if (ck === ypPotSigCk && A.yao.pot === ypPotSigArr) return ypPotSigVal;
+  // FNV 初值
+  let h = 2166136261;
+  // 逐只
+  for (const s of A.yao.pot) {
+    // 资质兜底
+    const apt = Array.isArray(s.apt) ? s.apt.join('.') : '';
+    // 词条兜底
+    const sk = Array.isArray(s.sk) ? s.sk.map(x => x.k + (x.hi ? 1 : 0)).join('.') : '';
+    // 这一只的可变状态
+    const t = `${s.id},${s.keep ? 1 : 0}${s.bind ? 1 : 0}${s.lock ? 1 : 0},${apt},${s.g},${s.kind},${sk}`;
+    // 逐字符混入
+    for (let i = 0; i < t.length; i++) h = Math.imul(h ^ t.charCodeAt(i), 16777619) >>> 0;
+  }
+  // 长度 + 哈希，减少碰撞歧义
+  ypPotSigVal = `${A.yao.pot.length}:${h.toString(36)}`;
+  // 记下代数 / 数组引用
+  ypPotSigCk = ck; ypPotSigArr = A.yao.pot;
+  // 返回
+  return ypPotSigVal;
+}
+// 底子候选缓存键 / 结果：同一壶状态与目标下只排一次
+let ypBasesCk = '', ypBasesOut = null;
+// 底子候选：先按数值系数（资质 × 成长折成裸值），再看命中数、词条少、品阶
+function ypBases() {
+  // 壶状态 + 目标（含逐条档位）+ 选材口径（允许少命中 / 旧口径 / 魂可当材料都会改变排序）
+  const ck = ypPotSig() + '|' + ypTargetSig(YP.targets, YP.onlyHi, YP.loSet, YP.hiSet) + '|' + (YP.allowCoverLoss ? 1 : 0) + (YP.allowSoul ? 1 : 0) + '|' + YP.scoreMode + '|wx' + YP.wx + '|' + ypSpReq();
+  // 命中缓存
+  if (ck === ypBasesCk && ypBasesOut) return ypBasesOut;
+  // 全部可炼的；魂虽然不能当主灵炼妖，但可以当底子直接批命培养，所以也放进候选
+  const list = A.yao.pot.filter(s => (typeof yaoFuseOk === 'function' ? yaoFuseOk(s) : true) || (ypIsSoul(s) && !s.keep && !s.bind)).filter(s => ypRaceOk(s));
+  // 目标数组
+  const T = ypT();
+  // 每个底子的评分（decorate：只算 n 次）
+  const score = s => {
+    // 已有 key
+    const set = new Set(s.sk.map(x => x.k));
+    // 命中数
+    let c = 0;
+    // 统计
+    for (const k of T) if (set.has(k)) c++;
+    // 旧口径：期望成品数值系数（资质 × 成长折成词条值）
+    const val = ypValF(s.apt, s.g, T);
+    // 新口径：成长敏感度加权（封顶项降权）
+    const head = ypValHead(s.apt, s.g, T);
+    // 旧口径完全保留原顺序
+    if (!ypScoreNew()) return [val, c, -s.sk.length, s.kind, typeof yaoScore === 'function' ? yaoScore(s) : 0];
+    // 新口径：命中数优先，再比加权数值，旧系数只做平手键
+    return [...ypRankKey(c, head), val, -s.sk.length, s.kind, typeof yaoScore === 'function' ? yaoScore(s) : 0];
+  };
+  // 先给每只算一次评分，排序时只比较现成的键
+  const dec = list.map(s => ({ s, k: score(s) }));
+  // 排序（比较语义与原来逐项比较完全一致）
+  dec.sort((a, b) => {
+    // 逐项比较
+    for (let i = 0; i < a.k.length; i++) if (a.k[i] !== b.k[i]) return b.k[i] - a.k[i];
+    // 稳定
+    return a.s.id < b.s.id ? -1 : 1;
+  });
+  // 还原成妖灵列表
+  const out = dec.map(x => x.s);
+  // 写缓存
+  ypBasesCk = ck; ypBasesOut = out;
+  // 返回
+  return out;
+}
+// 当前底子不是数值最高那只时，给出可切换提示
+function ypBaseValAdvice() {
+  // 当前底子
+  const cur = ypBase();
+  // 候选
+  const list = ypBases();
+  // 没底子 / 没候选
+  if (!cur || !list.length) return null;
+  // 数值最高的那只
+  const best = list[0];
+  // 已经是它
+  if (!best || best.id === cur.id) return null;
+  // 目标
+  const T = ypT();
+  // 两边系数
+  const vc = ypScoreNew() ? ypValHead(cur.apt, cur.g, T) : ypValF(cur.apt, cur.g, T);
+  const vb = ypScoreNew() ? ypValHead(best.apt, best.g, T) : ypValF(best.apt, best.g, T);
+  // 差距不到 2% 不值得提示
+  if (!(vc > 0) || !(vb > vc * 1.02)) return null;
+  // 返回
+  return { cur, best, diff: Math.round((vb / vc - 1) * 100) };
+}
+// 当前底子
+function ypBase() {
+  // 指定了就用指定的
+  const s = YP.baseId ? yaoFind(YP.baseId) : null;
+  // 还在
+  if (s) return s;
+  // 结果里的孩子
+  const r = YP.result ? yaoFind(YP.result.child.id) : null;
+  // 还在
+  if (r) return r;
+  // 自动挑一个：优先至少带一条目标的，其次才是纯数值最高的
+  const list = ypBases();
+  // 目标
+  const T = ypT();
+  // 返回
+  return list.find(s => s.sk.some(x => T.indexOf(x.k) >= 0)) || list[0] || null;
+}
+// 宿主装备候选：白装、无器灵、部位合法
+function ypHosts() {
+  // 没背包
+  if (typeof S === 'undefined' || !S || !Array.isArray(S.inv)) return [];
+  // 过滤
+  return S.inv.filter(it => typeof yaoHostOk === 'function' ? yaoHostOk(it) : false);
+}
+// 部位名
+function ypSlotName(t) {
+  // 对应表
+  const m = { weapon: '武器', ring: '戒指', amulet: '护符', offhand: '副手' };
+  // 返回
+  return m[t] || t;
+}
+// 装备显示名：优先用游戏的 itemLabel
+function ypItemLabel(it) {
+  // 游戏函数在就用
+  try { if (typeof itemLabel === 'function') return itemLabel(it); } catch (e) { /* 退回字段 */ }
+  // 退回字段
+  return (it && (it.name || it.bname)) || '';
+}
+// 名字归一化：去空格、全角加号
+function ypNormName(s) {
+  // 返回
+  return String(s || '').replace(/\s+/g, '').replace(/＋/g, '+');
+}
+// 去掉结尾的强化等级
+function ypBareName(s) {
+  // 返回
+  return ypNormName(s).replace(/\+\d+$/, '');
+}
+// 在身上的成品灵器里按名字精确找（只做去掉 +N 的归一化，不做模糊猜测）
+function ypWornByText(name) {
+  // 目标名
+  const want = ypBareName(name);
+  // 没名字 / 没装备栏
+  if (!want || typeof S === 'undefined' || !S || !S.equip) return null;
+  // 逐格找
+  for (const it of Object.values(S.equip)) {
+    // 只认已入器的成品
+    if (!it || !it.ling) continue;
+    // 完全一致才算
+    if (ypBareName(ypItemLabel(it)) === want) return it;
+  }
+  // 没找到
+  return null;
+}
+// 按部位清点宿主：毕业要 4 件灵器（武器 / 副手 / 护符 / 戒指×2 里的两格）
+function ypHostSlots() {
+  // 全部候选
+  const list = ypHosts();
+  // 孟萤能封副手
+  const env = !!(typeof S !== 'undefined' && S && S.cls === 'envoy');
+  // 需求量：戒指要两格
+  const want = env
+    ? [{ t: 'weapon', n: 1 }, { t: 'ring', n: 2 }, { t: 'amulet', n: 1 }, { t: 'offhand', n: 1 }]
+    : [{ t: 'weapon', n: 1 }, { t: 'ring', n: 2 }, { t: 'amulet', n: 1 }];
+  // 逐项统计
+  const rows = want.map(w => {
+    // 该部位现有
+    const have = list.filter(it => it.t === w.t).length;
+    // 返回
+    return { t: w.t, name: ypSlotName(w.t), need: w.n, have, ok: have >= w.n };
+  });
+  // 缺的
+  const lack = rows.filter(r => !r.ok);
+  // 返回
+  return { env, total: list.length, rows, lack };
+}
+// 占位预算：灵技 + 秘技 共用 16 格（骊珠 18），秘技另有 4 条上限
+function ypSlotBudget() {
+  // 底子
+  const base = ypBase();
+  // 底子自带秘技
+  const mi = base ? base.sk.filter(x => ypIsMi(x.k)).length : 0;
+  // 目标条数（灵技）
+  const ling = ypT().length;
+  // 上限：底子自己带骊珠才算
+  const cap = base && base.sk.some(x => x.k === 'x:m.lilong') ? 18 : 16;
+  // 秘技上限
+  const miCap = 4;
+  // 合计
+  const total = mi + ling;
+  // 灵技实际可用格
+  const lingRoom = Math.max(0, cap - mi);
+  // 提示
+  const msg = mi > miCap
+    ? `秘技 ${mi} 条超过上限 ${miCap} 条，入器后会被截断`
+    : (total > cap
+      ? `灵技 ${ling} + 秘技 ${mi} = ${total} 条，超过 ${cap} 格上限，最多只能 ${lingRoom} 条灵技`
+      : (ling > lingRoom ? `秘技占 ${mi} 格，灵技实际只能 ${lingRoom} 条` : ''));
+  // 返回
+  return { ling, mi, miCap, total, cap, lingRoom, over: total > cap || mi > miCap, msg };
+}
+
+/* ---------- 概率 ---------- */
+// 超几何结果缓存：同一 (N,s,R) 在选材循环里会重复出现，最多存 500 组
+const YP_ALLIN = new Map();
+// 超几何：从 N 个里等概率抽 s 个，指定 R 个都被抽到
+function ypAllIn(N, s, R) {
+  // 缓存键
+  const ck = `${N}|${s}|${R}`;
+  // 命中
+  if (YP_ALLIN.has(ck)) return YP_ALLIN.get(ck);
+  // 结果
+  const val = ypAllInRaw(N, s, R);
+  // 写缓存并限量
+  YP_ALLIN.set(ck, val);
+  if (YP_ALLIN.size > 500) YP_ALLIN.delete(YP_ALLIN.keys().next().value);
+  // 返回
+  return val;
+}
+// 实际计算
+function ypAllInRaw(N, s, R) {
+  // 没有要求
+  if (R <= 0) return 1;
+  // 抽不满
+  if (s < R || N < R) return 0;
+  // 逐个相乘
+  let p = 1;
+  // 第 i 个
+  for (let i = 0; i < R; i++) p *= (s - i) / (N - i);
+  // 返回
+  return p;
+}
+// 两只的词条池：key -> hi
+function ypPool(a, b) {
+  // 池
+  const m = new Map();
+  // 加一只
+  const add = s => {
+    // 没这只
+    if (!s) return;
+    // 逐条
+    for (const x of s.sk) {
+      // 旧值
+      const h = m.get(x.k);
+      // 高级取最大
+      if (h === undefined || (x.hi || 0) > h) m.set(x.k, x.hi || 0);
+    }
+  };
+  // 主灵
+  add(a);
+  // 副灵
+  add(b);
+  // 返回
+  return m;
+}
+// 单次炼妖命中概率（解析值；传配置时目标 / 档位读配置）
+function ypFuseP(base, mate, onlyHi, spReq, c) {
+  // 没底子或没材料
+  if (!base || !mate) return 0;
+  // 魂不能当主灵炼妖（yao.js:280 直接拒绝）
+  if (ypIsSoul(base)) return 0;
+  // 参与判定的目标
+  const T = ypT(c);
+  // 目标为空
+  if (!T.length) return 0;
+  // 词条池
+  const pool = ypPool(base, mate);
+  // 乘数：种族
+  let spF = 1;
+  // 有种族要求
+  if (spReq) {
+    // 父母各一半
+    const a = base.sp === spReq, b = mate.sp === spReq;
+    // 两个都不是
+    if (!a && !b) return 0;
+    // 只有一个就是一半
+    spF = a && b ? 1 : .5;
+  }
+  // 逐条检查目标是否在池里
+  for (const k of T) {
+    // 池里没有
+    if (!pool.has(k)) return 0;
+    // 只认高级但只有普通（逐条判断）
+    if (ypHiReq(k, c) && !pool.get(k)) return 0;
+  }
+  // 画押项
+  const must = new Set();
+  // 主灵画押
+  if (base.lock && pool.has(base.lock)) must.add(base.lock);
+  // 副灵画押
+  if (mate.lock && pool.has(mate.lock)) must.add(mate.lock);
+  // 必带条数
+  const m = must.size;
+  // 池大小
+  const u = pool.size;
+  // 上限：带骊龙 18
+  const cap = pool.has('x:m.lilong') ? 18 : 16;
+  // 还需要的目标（不在必带里）
+  const R = T.filter(k => !must.has(k)).length;
+  // 权重表
+  const rows = (typeof YAO_BAL !== 'undefined' && YAO_BAL.fuse && YAO_BAL.fuse.r) || YP_R;
+  // 权重和
+  let tot = 0;
+  // 概率累加
+  let p = 0;
+  // 逐个权重
+  for (const [w, wt] of rows) {
+    // 权重和
+    tot += wt;
+    // 这一档保留几条
+    const n = Math.max(1, Math.min(cap, Math.round(u * w)));
+    // 除必带外还能抽几条
+    const s = n - m;
+    // 抽到全部目标
+    p += wt * ypAllIn(u - m, Math.min(s, u - m), R);
+  }
+  // 归一
+  p = tot ? p / tot : 0;
+  // 池超过单次保留上限时，超几何的独立近似偏差会变大，改用固定种子蒙特卡洛
+  if (u > cap) p = ypFuseDrawMC(base, mate, pool, [...must], cap, rows, T.filter(k => !must.has(k))).p;
+  // 杂交：两只都带诀
+  const hasJ = s => s.sk.some(x => ypFam(x.k) === 'jue');
+  // 两只都有诀
+  if (hasJ(base) && hasJ(mate)) {
+    // 非画押的诀目标会被替换
+    let c = 0;
+    // 统计
+    for (const k of T) if (ypFam(k) === 'jue' && !must.has(k)) c++;
+    // 每条 20%
+    p *= Math.pow(.8, c);
+  }
+  // 秘技 4 条截断（近似：按池里的秘技条数估）
+  const mis = [...pool.keys()].filter(k => ypIsMi(k));
+  // 超了才截断
+  if (mis.length > 4) {
+    // 必带里的秘技
+    let mustMi = 0;
+    // 统计
+    for (const k of must) if (ypIsMi(k)) mustMi++;
+    // 非必带秘技
+    const rest = mis.length - mustMi;
+    // 剩余名额
+    const slots = Math.max(0, 4 - mustMi);
+    // 每个秘技目标的保留率
+    const q = rest ? Math.min(1, slots / rest) : 0;
+    // 目标里的秘技
+    for (const k of T) if (ypIsMi(k) && !must.has(k)) p *= q;
+  }
+  // 乘上种族系数
+  return Math.max(0, Math.min(1, p * spF));
+}
+// 概率算法：池 ≤ 单次上限时超几何可精确求解，超过上限改用蒙特卡洛
+function ypProbMethod(base, mate) {
+  // 缺一不可
+  if (!base || !mate) return 'n/a';
+  // 词条池
+  const pool = ypPool(base, mate);
+  // 上限：带骊龙 18
+  const cap = pool.has('x:m.lilong') ? 18 : 16;
+  // 返回
+  return pool.size <= cap ? 'exact' : 'mc';
+}
+// 池 > 单次上限：固定种子蒙特卡洛，估算一次抽齐目标的概率（不含杂交 / 秘技近似）
+const YP_PMC = new Map();
+// 蒙特卡洛抽样次数：默认 400，过程页「提高精度」可提到 4000
+let ypMCRuns = 400;
+// 种子：池 / 必带 / 目标都先排序再拼，结果与父母 sk 的数组顺序无关；
+// 同一配置重复打开（即使父母 sk 顺序不同）也会得到同一组抽样，不需要改种子生成
+function ypFuseDrawMC(base, mate, pool, must, cap, rows, need) {
+  // 缓存键：父母 + 池 + 必带 + 目标 + 抽样次数（不同精度不能复用）
+  const key = `${base.id}|${mate.id}|${cap}|${[...pool.keys()].sort().join(',')}|${[...must].sort().join(',')}|${[...need].sort().join(',')}|${ypMCRuns}`;
+  // 命中缓存
+  if (YP_PMC.has(key)) return YP_PMC.get(key);
+  // FNV 哈希做种子，同一配置结果一致
+  let seed = 2166136261;
+  // 逐字符混入
+  for (let i = 0; i < key.length; i++) { seed ^= key.charCodeAt(i); seed = (seed * 16777619) >>> 0; }
+  // 本地 LCG，不碰游戏随机数
+  const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+  // 权重和
+  const tot = rows.reduce((n, r) => n + r[1], 0);
+  // 必带之外的池
+  const rest0 = [...pool.keys()].filter(k => must.indexOf(k) < 0);
+  // 目标集合
+  const needSet = new Set(need);
+  // 命中数
+  let hit = 0;
+  // 样本数
+  const N = ypMCRuns;
+  // 逐个样本
+  for (let t = 0; t < N; t++) {
+    // 按权重抽保留比例
+    let x = rnd() * tot, w = rows[rows.length - 1][0], acc = 0;
+    // 找档
+    for (const [a, b] of rows) { acc += b; if (x < acc) { w = a; break; } }
+    // 这一档保留几条
+    const n = Math.max(1, Math.min(cap, Math.round(pool.size * w)));
+    // 洗牌
+    const rest = rest0.slice();
+    // Fisher-Yates
+    for (let i = rest.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); const tmp = rest[i]; rest[i] = rest[j]; rest[j] = tmp; }
+    // 必带优先，再按洗牌结果补满
+    const keys = must.concat(rest).slice(0, Math.max(n, must.length));
+    // 目标是否都在
+    let ok = true;
+    // 逐个检查
+    for (const k of needSet) if (keys.indexOf(k) < 0) { ok = false; break; }
+    // 计分
+    if (ok) hit++;
+  }
+  // 概率
+  const p = hit / N;
+  // 标准误（二项分布）：衡量这个概率估计本身有多不稳
+  const se = Math.sqrt(Math.max(0, p * (1 - p) / N));
+  // 结果
+  const res = { p, se, runs: N };
+  // 写缓存
+  YP_PMC.set(key, res);
+  // 限制缓存大小
+  if (YP_PMC.size > 300) YP_PMC.delete(YP_PMC.keys().next().value);
+  // 返回
+  return res;
+}
+// 蒙特卡洛诊断：只有池超过上限时才有
+function ypMCDiag(base, mate) {
+  // 缺一不可
+  if (!base || !mate) return null;
+  // 词条池
+  const pool = ypPool(base, mate);
+  // 上限
+  const cap = pool.has('x:m.lilong') ? 18 : 16;
+  // 池没超上限：精确模式，没有 MC 误差
+  if (pool.size <= cap) return null;
+  // 必带
+  const must = [];
+  // 主灵画押
+  if (base.lock && pool.has(base.lock)) must.push(base.lock);
+  // 副灵画押
+  if (mate.lock && pool.has(mate.lock) && mate.lock !== base.lock) must.push(mate.lock);
+  // 权重表
+  const rows = (typeof YAO_BAL !== 'undefined' && YAO_BAL.fuse && YAO_BAL.fuse.r) || YP_R;
+  // 必带外还要抽的目标
+  const need = ypT().filter(k => must.indexOf(k) < 0);
+  // 返回
+  return ypFuseDrawMC(base, mate, pool, must, cap, rows, need);
+}
+// 单次概率的中间量，导出诊断用
+function ypFuseTrace(base, mate) {
+  // 缺一只就不算
+  if (!base || !mate) return null;
+  // 词条池
+  const pool = ypPool(base, mate);
+  // 必带（画押）
+  const must = [];
+  // 主灵画押
+  if (base.lock && pool.has(base.lock)) must.push(base.lock);
+  // 副灵画押
+  if (mate.lock && pool.has(mate.lock) && mate.lock !== base.lock) must.push(mate.lock);
+  // 池大小
+  const u = pool.size;
+  // 上限
+  const cap = pool.has('x:m.lilong') ? 18 : 16;
+  // 必带外还要抽的目标
+  const need = ypT().filter(k => must.indexOf(k) < 0);
+  // 权重表
+  const rows = (typeof YAO_BAL !== 'undefined' && YAO_BAL.fuse && YAO_BAL.fuse.r) || YP_R;
+  // 权重和
+  const tot = rows.reduce((n, r) => n + r[1], 0);
+  // 逐档展开
+  const branches = rows.map(([w, wt]) => {
+    // 这一档保留条数
+    const n = Math.max(1, Math.min(cap, Math.round(u * w)));
+    // 必带之外还能抽几条
+    const s = n - must.length;
+    // 这一档能凑齐目标的概率
+    const term = ypAllIn(u - must.length, Math.min(s, u - must.length), need.length);
+    // 返回
+    return { w, wt, n, s, term };
+  });
+  // 返回
+  return { u, cap, must, uFree: u - must.length, need: need.map(k => k), branches, p: ypFuseP(base, mate, YP.onlyHi, ypSpReq()) };
+}
+// 给底子挑最优材料：先粗筛补缺口与杂项，再对前 16 个算精确概率
+// 最近一次最优材料结果：同一底子状态重复调用直接复用（过程页 / 方案页会多次取）
+// ypBestMate 的入参字段清单：缓存键与显式配置共用这一份，禁止另写拼接
+const YP_BEST_FIELDS = ['base', 'potSig', 'targets', 'onlyHi', 'loSet', 'hiSet', 'kindMin', 'aptMin', 'scoreMode', 'allowCoverLoss', 'mateId', 'gMin', 'gHard', 'allowSoul', 'useSp', 'sp', 'wx', 'forDisplay'];
+// 由当前全局状态组装一份完整配置（调用方只需要调这一个入口）
+// 快照语义不对称：targets 是浅拷贝快照；loSet / hiSet / aptMin 只持有引用，不是快照
+// 约定：配置只供同步执行期间使用，调用方不得异步持有（否则集合/数组被改会悄悄改变判定）
+function ypBestCfg(base, forDisplay) {
+  // 返回快照：目标拷一份，集合只读引用，其余为值
+  return {
+    // 底子
+    base: base || null,
+    // 壶指纹
+    potSig: ypPotSig(),
+    // 目标
+    targets: [...YP.targets],
+    // 全局只认高级
+    onlyHi: YP.onlyHi,
+    // 逐条「普通即可」
+    loSet: YP.loSet,
+    // 逐条「仍要高级」
+    hiSet: YP.hiSet,
+    // 品阶下限
+    kindMin: YP.kindMin,
+    // 资质下限
+    aptMin: YP.aptMin,
+    // 选材口径
+    scoreMode: YP.scoreMode,
+    // 允许少命中一条
+    allowCoverLoss: YP.allowCoverLoss,
+    // 指定材料
+    mateId: YP.mateId,
+    // 成长下限与硬排除
+    gMin: YP.gMin,
+    gHard: YP.gHard,
+    // 魂可当材料
+    allowSoul: YP.allowSoul,
+    // 种族过滤
+    useSp: YP.useSp,
+    sp: YP.sp,
+    // 五行过滤
+    wx: YP.wx,
+    // 展示口径
+    forDisplay: !!forDisplay,
+    // 内部标记：说明这已经是完整配置对象（ypBestMate 据此拒绝未组装的入参）
+    __best: true,
+  };
+}
+// 缓存键：按字段清单机械生成，字段增删只改清单
+function ypBestKey(c) {
+  // 逐字段
+  return YP_BEST_FIELDS.map(f => {
+    // 原值
+    const v = c[f];
+    // 底子取参与判定的字段（lock 也影响概率：画押词条会进必带，故显式入键）
+    if (f === 'base') return v ? `${v.id},${v.kind},${v.sp},${v.apt ? v.apt.join('.') : ''},${v.g},${v.sk ? v.sk.map(x => x.k + (x.hi ? 1 : 0)).join('.') : ''},${v.lock || ''}` : '';
+    // 集合排序后拼接
+    if (f === 'targets' || f === 'loSet' || f === 'hiSet') return v ? [...v].sort().join(',') : '';
+    // 资质数组
+    if (f === 'aptMin') return v ? v.join(',') : '';
+    // 布尔归一
+    if (f === 'forDisplay') return v ? 1 : 0;
+    // 其余原样
+    return v == null ? '' : String(v);
+  }).join('|');
+}
+let ypBestCk = '', ypBestVal = null;
+// 最优材料：只接受显式配置对象（forDisplay 由 ypBestCfg 写入），不再兼容 (base, forDisplay)
+function ypBestMate(c) {
+  // 契约检查：不是 ypBestCfg 组装出来的对象直接拒绝，避免不完整配置在后面抛 TypeError
+  if (!c || c.__best !== true) return null;
+  // 底子
+  const base = c.base;
+  // 没底子
+  if (!base) return null;
+  // 缓存键：由字段清单生成
+  const ck = ypBestKey(c);
+  // 命中缓存：只存 id + 概率；材料可能已被消耗，取不到就当无候选
+  if (ypBestCk === ck) {
+    // 没有候选
+    if (!ypBestVal) return null;
+    // 重新找材料
+    const m = yaoFind(ypBestVal.mateId);
+    // 还在壶里、且仍然可用才返回（面板外收藏 / 画押 / 誓约后 id 不变，命中也要重查一次，否则执行时会被游戏拒绝）
+    return m && ypMatOk(m, base, c) ? { mate: m, p: ypBestVal.p } : null;
+  }
+  // 种族要求
+  const sp = ypSpReq(c);
+  // 主灵词条
+  const bKeys = new Set(base.sk.map(x => x.k));
+  // 主灵高级情况
+  const bHi = new Map(base.sk.map(x => [x.k, x.hi || 0]));
+  // 目标
+  const T = ypT(c);
+  // 词条之外还差的门槛（品阶 / 种族 / 资质）：只能靠继续炼来赌，零缺口材料也必须进候选
+  const metaNeed = (c.kindMin >= 0 && base.kind < c.kindMin)
+    || (!!sp && base.sp !== sp)
+    || !ypAptGate(base, null, c);
+  // 粗筛结果
+  const rough = [];
+  // 扫壶
+  for (const s of A.yao.pot) {
+    // 不能当材料
+    if (!ypMatOk(s, base, c)) continue;
+    // 补上的缺口
+    let gain = 0;
+    // 主灵没有的新词条
+    let fresh = 0;
+    // 材料自己的 key
+    const seen = new Set();
+    // 逐条看材料
+    for (const x of s.sk) {
+      // 重复的只算一次
+      if (seen.has(x.k)) continue;
+      // 记下
+      seen.add(x.k);
+      // 主灵没有
+      if (!bKeys.has(x.k)) fresh++;
+    }
+    // 逐条目标
+    for (const k of T) {
+      // 主灵没有，材料有（逐条判断档位）
+      if (!bKeys.has(k) && s.sk.some(x => x.k === k && (!ypHiReq(k, c) || x.hi))) gain++;
+      // 主灵只有普通，材料有高级
+      else if (ypHiReq(k, c) && !bHi.get(k) && s.sk.some(x => x.k === k && x.hi)) gain++;
+    }
+    // 期望成品的资质
+    const exApt = ypFuseApt(base.apt, s.apt);
+    // 期望成长
+    const exG = ypFuseG(base.g, s.g);
+    // 硬门槛：一条缺口都补不上且没有其它门槛可推进，直接排除（展示口径不排除）
+    if (gain <= 0 && !c.forDisplay && !metaNeed) continue;
+    // 旧口径系数与加权数值分：一遍遍历同时算，避免重复调 yaoLine
+    const vp = ypValPair(exApt, exG, T, c);
+    // 成长口径：材料综合分（成长 35 / 下限 25 / 资质 25 / 池重合 15）
+    const ms = ypMateScore(base, s, T, c);
+    // 成长口径：补缺口 → 综合分 → 加权数值 → 旧系数 → 杂项少 → 条数少
+    if (ypScoreNew(c)) rough.push({ s, key: [-gain, -ms, -vp.head, -vp.val, fresh, s.sk.length] });
+    // 旧口径：完全保持原顺序
+    else rough.push({ s, key: [-gain, ypGrowthPen(s, c), -vp.val, fresh, s.sk.length] });
+  }
+  // 没有候选
+  if (!rough.length) { ypBestCk = ck; ypBestVal = null; return null; }
+  // 排序
+  rough.sort((a, b) => { for (let i = 0; i < a.key.length; i++) { if (Math.abs(a.key[i] - b.key[i]) > 1e-9) return a.key[i] - b.key[i]; } return 0; });
+  // 精确评估的候选
+  const cand = rough.slice(0, 16).map(x => x.s);
+  // 用户固定的那只一定要算
+  if (c.mateId) {
+    // 找它
+    const m = yaoFind(c.mateId);
+    // 合法且不在候选里
+    if (m && ypMatOk(m, base, c) && cand.indexOf(m) < 0) cand.push(m);
+  }
+  // 最佳
+  let best = null;
+  // 最佳键（越靠前越优）
+  let bk = null;
+  // 逐个精算
+  for (const s of cand) {
+    // 概率
+    const p = ypFuseP(base, s, c.onlyHi, sp, c);
+    // 池大小，用来打破平手
+    const u = ypPool(base, s).size;
+    // 这只材料能补几条目标
+    let g = 0;
+    // 逐条目标
+    for (const k of T) if (!bKeys.has(k) && s.sk.some(x => x.k === k && (!ypHiReq(k, c) || x.hi))) g++;
+    // 期望成品的资质
+    const exApt = ypFuseApt(base.apt, s.apt);
+    // 期望成长
+    const exG = ypFuseG(base.g, s.g);
+    // 成长口径：概率 → 补缺口 → 综合分 → 加权数值 → 池小
+    const key = ypScoreNew(c)
+      ? [p, g, ypMateScore(base, s, T, c), ypValHead(exApt, exG, T, c), -u]
+      : [p, g, -ypGrowthPen(s, c), ypValF(exApt, exG, T), -u];
+    // 更优就换
+    if (!bk || ypKeyGt(key, bk)) { bk = key; best = s; }
+  }
+  // 返回
+  const out = best ? { mate: best, p: bk ? bk[0] : 0 } : null;
+  // 写缓存：不持有材料对象，避免材料被消耗后仍返回旧引用
+  ypBestCk = ck; ypBestVal = out ? { mateId: best.id, p: out.p } : null;
+  // 返回
+  return out;
+}
+// 单次能稳定保留几条：用「底子 + 最肥的材料」估算上限
+function ypFuseLimit(base) {
+  // 参与判定的目标
+  const T = ypT();
+  // 底子条数
+  const bN = base ? base.sk.length : 0;
+  // 材料最多几条
+  let mMax = 0;
+  // 单只材料最多同时覆盖几条目标
+  let cover = 0;
+  // 扫可用材料
+  if (base) for (const s of ypMats(base)) {
+    // 最肥的
+    if (s.sk.length > mMax) mMax = s.sk.length;
+    // 合并后的池
+    const u = ypPool(base, s);
+    // 覆盖目标数
+    let c = 0;
+    // 逐条
+    for (const k of T) if (u.has(k)) c++;
+    // 记最大
+    if (c > cover) cover = c;
+  }
+  // 保留上限
+  const cap = 16;
+  // 合并后的池大小上限（材料最多 8 条）
+  const uMax = Math.min(cap + 8, bN + mMax);
+  // 权重表
+  const rows = (typeof YAO_BAL !== 'undefined' && YAO_BAL.fuse && YAO_BAL.fuse.r) || YP_R;
+  // 只算权重 ≥ 10% 的档，1% 的极端档不算「稳定」
+  let nEff = 0;
+  // 逐档
+  for (const [w, wt] of rows) if (wt >= 10) nEff = Math.max(nEff, Math.max(1, Math.min(cap, Math.round(uMax * w))));
+  // 返回
+  return { cap, bN, mMax, uMax, nEff, cover, need: T.length };
+}
+// 连续批命补 n 条的累计成功率
+function ypBookChain(base, n) {
+  // 没有
+  if (!base || !(n > 0)) return 1;
+  // 累计
+  let p = 1;
+  // 逐条
+  for (let i = 0; i < n; i++) {
+    // 虚灵：模拟已经加了 i 条
+    const s = { sk: base.sk.concat(Array.from({ length: i }, () => ({ k: '_tmp', hi: 0 }))) };
+    // 这一档加格率
+    const c = typeof yaoBookChance === 'function' ? yaoBookChance(s) : 0;
+    // 乘上
+    p *= c;
+  }
+  // 返回
+  return p;
+}
+// 目标压到 n 条后的真实单次概率（给「减目标」建议用）
+function ypTrimSuggest(base) {
+  // 没底子
+  if (!base) return [];
+  // 词条统计
+  const stat = ypAffixStat();
+  // 排序：身上已有的优先，其次壶里数量多的
+  const list = ypT().slice().sort((a, b) => (ypHit(base, b, YP.onlyHi) ? 1 : 0) - (ypHit(base, a, YP.onlyHi) ? 1 : 0) || ((stat.get(b) || { n: 0 }).n - (stat.get(a) || { n: 0 }).n));
+  // 结果
+  const out = [];
+  // 原目标
+  const keep = YP.targets;
+  // 算完一定要还原
+  try {
+    // 从 5 条试到 1 条
+    for (let n = Math.min(5, list.length); n >= 1; n--) {
+      // 临时换目标
+      YP.targets = new Set(list.slice(0, n));
+      // 最优单次
+      const pick = ypBestMate(ypBestCfg(base));
+      // 概率
+      const p = pick ? pick.p : 0;
+      // 有解就记
+      if (p > 0) out.push({ n, keys: list.slice(0, n), p, mate: pick.mate.id });
+    }
+  } finally {
+    // 还原
+    YP.targets = keep;
+  }
+  // 返回
+  return out;
+}
+// 单步凑不齐时的推进材料：优先一次补最多缺口，其次池小、条数少
+// 推进材料的入参字段清单：只列决策路径真正读到的设置项，供配置快照与测试对账
+// 注意：allowCoverLoss 不参与推进材料排序（它只在 ypRankKey → ypBases 选底子时生效），故不列，这是有意不对称
+const YP_PROG_FIELDS = ['base', 'targets', 'onlyHi', 'loSet', 'hiSet', 'aptMin', 'scoreMode', 'gMin', 'gHard', 'allowSoul', 'useSp', 'sp', 'wx'];
+// 由当前全局状态组装推进材料配置（与 ypBestCfg 同一套做法；无缓存，故不生成键）
+function ypProgCfg(base) {
+  // 快照语义与 ypBestCfg 一致：targets 拷贝，集合 / 数组持引用，只供同步使用
+  return {
+    // 底子
+    base: base || null,
+    // 目标
+    targets: [...YP.targets],
+    // 全局只认高级与逐条档位
+    onlyHi: YP.onlyHi,
+    loSet: YP.loSet,
+    hiSet: YP.hiSet,
+    // 资质下限
+    aptMin: YP.aptMin,
+    // 选材口径
+    scoreMode: YP.scoreMode,
+    // 成长下限与硬排除
+    gMin: YP.gMin,
+    gHard: YP.gHard,
+    // 魂可当材料
+    allowSoul: YP.allowSoul,
+    // 种族过滤
+    useSp: YP.useSp,
+    sp: YP.sp,
+    // 五行过滤
+    wx: YP.wx,
+    // 内部标记：说明这已经是完整配置对象（ypProgressMate 据此拒绝未组装的入参）
+    __best: true,
+  };
+}
+// 推进材料：只接受显式配置对象，不再兼容直接传底子
+function ypProgressMate(c) {
+  // 契约检查：不是 ypProgCfg 组装出来的对象直接拒绝，避免不完整配置在后面抛 TypeError
+  if (!c || c.__best !== true) return null;
+  // 底子
+  const base = c.base;
+  // 没底子
+  if (!base) return null;
+  // 主灵已有词条
+  const have = new Map(base.sk.map(x => [x.k, x.hi || 0]));
+  // 目标
+  const T = ypT(c);
+  // 最优
+  let best = null;
+  // 扫可用材料
+  for (const s of ypMats(base, c)) {
+    // 能补上的缺口
+    let gain = 0;
+    // 逐条目标
+    for (const k of T) {
+      // 是否需要高级
+      // 这条是否需要高级（逐条判断）
+      const needHi = ypHiReq(k, c);
+      // 主灵已有这条
+      const cur = have.has(k);
+      // 主灵已满足（没有这条，或有高级/不需要高级）
+      if (cur && (!needHi || have.get(k))) continue;
+      // 材料能补：有这条，且需要高级时要高级
+      if (s.sk.some(x => x.k === k && (!needHi || x.hi))) gain++;
+    }
+    // 补不上就不考虑
+    if (gain <= 0) continue;
+    // 池大小
+    const u = ypPool(base, s).size;
+    // 期望成品的资质
+    const exApt = ypFuseApt(base.apt, s.apt);
+    // 期望成长
+    const exG = ypFuseG(base.g, s.g);
+    // 旧口径系数与加权数值分：一遍遍历同时算
+    const vp = ypValPair(exApt, exG, T, c);
+    // 成长档位
+    const pen = ypGrowthPen(s, c);
+    // 成长口径：缺口多 → 综合分 → 加权数值 → 池小 → 条数少
+    // 旧口径：缺口多 → 成长达标 → 期望数值高 → 池小 → 条数少
+    const key = ypScoreNew(c)
+      ? [gain, ypMateScore(base, s, T, c), vp.head, -u, -s.sk.length]
+      : [gain, -pen, vp.val, -u, -s.sk.length];
+    // 更优就换
+    if (!best || ypKeyGt(key, best.key)) best = { mate: s, gain, u, pen, val: vp.val, key };
+  }
+  // 返回
+  return best;
+}
+// 推进材料排行（诊断用）：验证「最优推进一次到底能补几条」
+function ypProgressTop(base, n) {
+  // 没底子
+  if (!base) return [];
+  // 主灵已有词条
+  const have = new Map(base.sk.map(x => [x.k, x.hi || 0]));
+  // 目标
+  const T = ypT();
+  // 排行
+  const out = [];
+  // 扫可用材料
+  for (const s of ypMats(base)) {
+    // 能补上的缺口
+    let gain = 0;
+    // 补到的是哪几条
+    const hit = [];
+    // 逐条目标
+    for (const k of T) {
+      // 是否需要高级
+      // 这条是否需要高级（逐条判断）
+      const needHi = ypHiReq(k);
+      // 主灵已满足
+      if (have.has(k) && (!needHi || have.get(k))) continue;
+      // 材料能补
+      if (s.sk.some(x => x.k === k && (!needHi || x.hi))) { gain++; hit.push(k); }
+    }
+    // 补不上就不记
+    if (gain > 0) {
+      // 期望成品的资质
+      const exApt = ypFuseApt(base.apt, s.apt);
+      // 期望成长
+      const exG = ypFuseG(base.g, s.g);
+      // 旧口径系数与加权数值分：一遍遍历同时算
+      const vp = ypValPair(exApt, exG, T);
+      // 成长口径综合分
+      const ms = ypScoreNew() ? ypMateScore(base, s, T) : 0;
+      // 记一条（val 在成长口径下换成加权值）
+      out.push({ id: s.id, gain, keys: hit, u: ypPool(base, s).size, sk: s.sk.length, val: ypScoreNew() ? vp.head : vp.val, ms });
+    }
+  }
+  // 缺口多 → 综合分 → 期望数值高 → 池小 → 条数少（旧口径 ms 恒为 0，自动退化）
+  out.sort((a, b) => b.gain - a.gain || b.ms - a.ms || b.val - a.val || a.u - b.u || a.sk - b.sk);
+  // 截断
+  return out.slice(0, n || 3);
+}
+
+/* ---------- 教程对齐：成长 / 批命升高级 / 灵力 / 试穿 / 队列 ---------- */
+// 单条灵技的自带灵力（复刻 yao.js yaoItemPow）：普通 pow[0]、高级 pow[1]、秘技 miPow，再 × 成长 × 10
+function ypLingPow(s) {
+  // 没有器灵
+  if (!s) return 0;
+  // 游戏平衡
+  const B = (typeof YAO_BAL !== 'undefined' && YAO_BAL) || {};
+  // 档位
+  const P = Array.isArray(B.pow) ? B.pow : [1, 2];
+  // 秘技
+  const MP = Number.isFinite(B.miPow) ? B.miPow : 1.5;
+  // 合计
+  const raw = (s.sk || []).reduce((n, x) => n + (ypIsMi(x.k) ? MP : (P[x.hi ? 1 : 0] || 0)), 0);
+  // 乘成长再 ×10，保留一位
+  return Math.round(raw * (s.g || 1) * 10) / 10;
+}
+// 强化倍率：每级 +8%，+15 = ×2.2
+function ypPlusM(plus) {
+  // 与 items.js plusM 一致
+  return 1 + .08 * (plus || 0);
+}
+// 从 0 强化到 plus 的累计石头（不含失败重试），能读游戏 enhCost 就用游戏的
+function ypEnhShards(plus, r, ilvl) {
+  // 累加
+  let n = 0;
+  // 逐级
+  for (let p = 0; p < plus; p++) {
+    // 有游戏函数就精确算
+    if (typeof enhCost === 'function') {
+      // 假装备
+      const it = { plus: p, r: r || 0, ilvl: ilvl || 100 };
+      // 取石头
+      const c = enhCost(it);
+      // 累加
+      n += (c && c.sh) || 0;
+      // 下一级
+      continue;
+    }
+    // 兜底公式
+    n += 3 + p * 3 + (r || 0) * 2;
+  }
+  // 返回
+  return n;
+}
+// 强化到目标等级还要多少石头（含失败重试与 +10 以上掉级，给个期望值）
+function ypEnhExpect(plus, to, r) {
+  // 目标
+  const T = to == null ? 15 : to;
+  // 期望
+  let n = 0;
+  // 逐级
+  for (let p = plus; p < T; p++) {
+    // 成功率（items.js enhCost.ch）
+    const ch = p < 5 ? 1 : Math.max(.2, 1 - (p - 4) * .1);
+    // 单次石头
+    const sh = 3 + p * 3 + (r || 0) * 2;
+    // 有失败重试；+10 以上失败掉一级，按 1.5 倍惩罚估
+    const risk = p >= 10 ? 1.5 : 1;
+    // 累加
+    n += sh / ch * risk;
+  }
+  // 取整
+  return Math.round(n);
+}
+// 批命里「升成高级」的部分：身上已有普通、且箱里有这张高级残页 = 100% 成功、0 魂玉
+function ypBookUp(base) {
+  // 没底子
+  if (!base) return [];
+  // 残页
+  const P = (A.yao && A.yao.pages) || {};
+  // 结果
+  const out = [];
+  // 逐条
+  for (const x of base.sk) {
+    // 秘技没有高级；已经是高级跳过
+    if (x.hi || ypIsMi(x.k)) continue;
+    // 高级残页
+    const pg = P[x.k];
+    // 没有
+    if (!pg || !(pg[1] > 0)) continue;
+    // 记下来
+    out.push({ k: x.k, n: pg[1] });
+  }
+  // 返回
+  return out;
+}
+// 静默升高级：批命前自动把已有普通版升上去，不重画、不打断流程
+// 与 ypBookUpRun 的差异：这里是自动流程的一环，运行中被占用时静默返回 0（不写 note、不重画）
+function ypBookUpSilent() {
+  // 炼妖在跑时不动同一只底子，避免两个流程同时改写
+  if (YP.running) return 0;
+  // 底子
+  const base = ypBase();
+  // 没有
+  if (!base) return 0;
+  // 待升列表
+  const list = ypBookUp(base);
+  // 成功数
+  let ok = 0;
+  // 逐条写
+  for (const x of list) {
+    // 调游戏批命
+    const r = typeof yaoBook === 'function' ? yaoBook(base.id, x.k, 1) : { err: '没有 yaoBook' };
+    // 成功计数
+    if (r && !r.err) ok++;
+  }
+  // 有改动就清模拟缓存（目标没变，但档位变了）
+  if (ok) { YP.mc = null; YP.mcKey = ''; ypPotDirty(); }
+  // 返回成功条数
+  return ok;
+}
+// 批量把上面这些升成高级（每条 1 张残页，必定成功）
+// 与 ypBookUpSilent 的差异：这是用户点击的按钮，运行中被占用时写 note 并重画，给出明确反馈
+function ypBookUpRun() {
+  // 炼妖在跑时先别升：两个流程会同时改同一只底子
+  if (YP.running) { YP.note = '先暂停炼妖再升高级'; YP.noteKind = 'bad'; ypRender(); return; }
+  // 底子
+  const base = ypBase();
+  // 待升
+  const list = ypBookUp(base);
+  // 没有
+  if (!base || !list.length) { YP.note = '没有可 100% 升高级的条目（需要身上有普通版 + 箱里有高级残页）'; YP.noteKind = 'bad'; ypRender(); return; }
+  // 成功数
+  let ok = 0;
+  // 逐条
+  for (const x of list) {
+    // 真调用游戏批命
+    const r = typeof yaoBook === 'function' ? yaoBook(base.id, x.k, 1) : { err: '没有 yaoBook' };
+    // 成功
+    if (r && !r.err) ok++;
+  }
+  // 清缓存
+  YP.mc = null; YP.mcKey = ''; YP.why = false; ypPotDirty();
+  // 说明
+  YP.note = `已把 ${ok}/${list.length} 条升成高级（0 魂玉，100% 成功）`; YP.noteKind = ok ? 'good' : 'bad';
+  // 重画
+  ypRender();
+}
+// 试穿：把器灵塞进宿主算出来的伤害 / 坚韧倍率（复刻 yao_ui.js yaoTryRows）
+function ypTryRows(host, ling) {
+  // 没宿主或没游戏函数
+  if (!host || !ling || typeof yaoTryRows !== 'function' || typeof yaoItemFix !== 'function') return [];
+  try {
+    // 深拷贝宿主
+    const c = JSON.parse(JSON.stringify(host));
+    // 放入器灵
+    c.ling = JSON.parse(JSON.stringify(ling));
+    // 武器要带基伤
+    if (c.t === 'weapon') c.ling.base = { min: host.min || 0, max: host.max || 0 };
+    // 重算词条
+    yaoItemFix(c);
+    // 交给游戏算
+    return yaoTryRows(c) || [];
+  } catch (e) {
+    // 出错就不显示
+    return [];
+  }
+}
+// 一条灵技在 +15 后的实际数值（词条值 × plusM；灵器不吃 ilvl 之外的加成）
+function ypAffAt(aff, plus) {
+  // 没词条
+  if (!aff) return [];
+  // 逐条
+  return aff.map(f => ({ k: f.k, raw: f.v, at: Math.round(f.v * ypPlusM(plus) * 10) / 10, pct: !!(typeof AFF !== 'undefined' && AFF[f.k] && AFF[f.k].p) }));
+}
+// 材料池体检：成长达标几只、魂几只、被硬门槛排掉几只
+function ypPoolStat() {
+  // 底子
+  const base = ypBase();
+  // 全部可炼
+  const all = base ? ypMats(base) : [];
+  // 达标
+  const ok = all.filter(s => ypGrowthOk(s)).length;
+  // 魂
+  const soul = A.yao.pot.filter(s => ypIsSoul(s)).length;
+  // 返回
+  return { all: all.length, ok, low: all.length - ok, soul };
+}
+// 全壶残页总量（普通 + 高级）
+function ypPageStock() {
+  // 残页表
+  const P = (A.yao && A.yao.pages) || {};
+  // 累加
+  let n = 0;
+  // 逐 key
+  for (const k of Object.keys(P)) {
+    // 双档
+    n += (P[k][0] || 0) + (P[k][1] || 0);
+  }
+  // 返回
+  return n;
+}
+// 批命棘轮缓存：键覆盖全部输入，命中就直接复用上一帧结果
+let ypBookRatCk = '', ypBookRatVal = null;
+// 缓存键：底子词条 + 画押 + 目标与逐条档位 + 每条目标两档残页是否有货
+// 棘轮只用「有没有残页」决定 lackPages，数量变化不影响结果，故按可用性摘要即可
+function ypBookRatKey(base) {
+  // 底子词条与高级标记（骊珠 / 秘技数都在里面）
+  const sk = base.sk.map(x => x.k + (x.hi ? 1 : 0)).join('.');
+  // 目标 + 全局档位 + 逐条档位
+  const ts = ypTargetSig(YP.targets, YP.onlyHi, YP.loSet, YP.hiSet);
+  // 残页可用性摘要
+  const pg = [...YP.targets].sort().map(k => {
+    // 这一条的残页
+    const p = (A.yao.pages || {})[k];
+    // 普通 / 高级是否有货
+    return k + (p && p[0] > 0 ? 'L' : '') + (p && p[1] > 0 ? 'H' : '');
+  }).join(',');
+  // 拼起来
+  return `${base.id}|${sk}|${base.lock || ''}|${ts}|${pg}`;
+}
+// 批命直写：条数只增不减（失败 = 顶掉一条未画押的，条数不变），用蒙特卡洛估期望残页
+function ypBookRatchet(base) {
+  // 没底子
+  if (!base) return null;
+  // 状态签名
+  const ck = ypBookRatKey(base);
+  // 命中缓存
+  if (ck === ypBookRatCk && ypBookRatVal) return ypBookRatVal;
+  // 目标
+  const T = ypT();
+  // 底子已有秘技
+  const mi = base.sk.filter(x => ypIsMi(x.k)).length;
+  // 格子上限
+  const cap = base.sk.some(x => x.k === 'x:m.lilong') ? 18 : 16;
+  // 灵技可用格
+  const room = Math.max(0, cap - mi);
+  // 已有目标
+  const has = T.filter(k => ypHit(base, k, YP.onlyHi));
+  // 缺的
+  const miss = T.filter(k => !ypHit(base, k, YP.onlyHi));
+  // 残页表
+  const P = (A.yao && A.yao.pages) || {};
+  // 每条缺口需要哪种残页：0 普通 / 1 高级（逐条判断，不再全局一刀切）
+  const needOf = k => ypHiReq(k) ? 1 : 0;
+  // 缺高级残页的目标
+  const needHi = miss.filter(k => needOf(k) === 1);
+  // 缺普通残页的目标
+  const needLo = miss.filter(k => needOf(k) === 0);
+  // 按各自需要的档位判断有没有残页
+  const lackPages = miss.filter(k => { const p = P[k]; return !p || !(p[needOf(k)] > 0); });
+  // 灵技现有条数
+  const ling0 = base.sk.filter(x => !ypIsMi(x.k)).length;
+  // 结果骨架
+  const out = { cap, room, ling0, mi, start: has.length, need: T.length, miss: miss.length, lackPages, needHi, needLo, pages: 0, pagesHi: 0, pagesLo: 0, p50: 0, p90: 0, p90Hi: 0, p90Lo: 0, per: [], ok: false, why: '' };
+  // 目标条数超过可用格
+  if (T.length > room) {
+    // 说明
+    out.why = `目标 ${T.length} 条 + 秘技 ${mi} 条 > ${cap} 格，最多只能 ${room} 条灵技`;
+    // 写缓存并返回
+    ypBookRatCk = ck; ypBookRatVal = out;
+    return out;
+  }
+  // 已经齐了
+  if (!miss.length) {
+    // 可行
+    out.ok = true;
+    // 写缓存并返回
+    ypBookRatCk = ck; ypBookRatVal = out;
+    return out;
+  }
+  // 有 key 没残页
+  if (lackPages.length) {
+    // 说明
+    out.why = `缺 ${lackPages.length} 条没有残页：${lackPages.map(k => ypKn(k)).join('、')}`;
+    // 写缓存并返回
+    ypBookRatCk = ck; ypBookRatVal = out;
+    return out;
+  }
+  // 伪随机（独立于游戏 RNG）
+  let seed = 20261113;
+  // LCG
+  const rnd = () => { seed = (seed * 1103515245 + 12345) % 2147483648; return seed / 2147483648; };
+  // 加格率
+  const pAt = n => (typeof yaoBookChance === 'function') ? yaoBookChance({ sk: new Array(n).fill({ k: '_', hi: 0 }) }) : (n >= 10 ? .1 : [1, 1, 1, 1, .7, .55, .4, .3, .2, .15][n] || .1);
+  // 一轮模拟
+  const one = () => {
+    // 灵技槽：目标下标或 -1
+    const slots = [];
+    // 先填已有的
+    for (let i = 0; i < ling0; i++) slots.push(-1);
+    // 把已有目标放进槽
+    for (let i = 0; i < Math.min(has.length, slots.length); i++) slots[i] = i;
+    // 残页总数
+    let pages = 0;
+    // 高级残页消耗
+    let ph = 0;
+    // 普通残页消耗
+    let pl = 0;
+    // 逐条消耗：每条目标自己吃掉的残页数（残页按词条一一对应，不能跨条均摊）
+    const per = new Array(T.length).fill(0);
+    // 安全阀
+    for (let g = 0; g < 20000; g++) {
+      // 缺的目标下标
+      const missing = [];
+      // 逐个
+      for (let i = 0; i < T.length; i++) if (slots.indexOf(i) < 0) missing.push(i);
+      // 齐了
+      if (!missing.length) return { pages, ph, pl, per };
+      // 挑一条
+      const k = missing[Math.floor(rnd() * missing.length)];
+      // 消耗
+      pages++;
+      // 这条自己吃掉一张
+      per[k]++;
+      // 按这条需要的档位计数
+      if (needOf(T[k]) === 1) ph++; else pl++;
+      // 条数（灵技）
+      const n = slots.length;
+      // 成功加格
+      if (mi + n < cap && rnd() < pAt(n)) { slots.push(k); continue; }
+      // 失败：顶掉一条随机灵技
+      if (!n) continue;
+      // 随机位置
+      slots[Math.floor(rnd() * n)] = k;
+    }
+    // 超时
+    return { pages: 20000, ph: 20000, pl: 0, per };
+  };
+  // 取样
+  const R = 1200;
+  // 收集
+  const arr = [];
+  // 累加
+  for (let i = 0; i < R; i++) arr.push(one());
+  // 总页数排序
+  const tot = arr.map(x => x.pages).sort((a, b) => a - b);
+  // 高级页数排序
+  const his = arr.map(x => x.ph).sort((a, b) => a - b);
+  // 普通页数排序
+  const los = arr.map(x => x.pl).sort((a, b) => a - b);
+  // 取分位
+  out.pages = Math.round(tot.reduce((a, b) => a + b, 0) / R);
+  out.pagesHi = Math.round(his.reduce((a, b) => a + b, 0) / R);
+  out.pagesLo = Math.round(los.reduce((a, b) => a + b, 0) / R);
+  // 逐条平均消耗：每条目标自己要吃多少张（残页按词条一一对应）
+  out.per = T.map((k, i) => arr.reduce((n, x) => n + (x.per[i] || 0), 0) / R);
+  out.p50 = tot[Math.floor(R * .5)];
+  out.p90 = tot[Math.floor(R * .9)];
+  out.p90Hi = his[Math.floor(R * .9)];
+  out.p90Lo = los[Math.floor(R * .9)];
+  out.ok = true;
+  // 写缓存
+  ypBookRatCk = ck; ypBookRatVal = out;
+  // 返回
+  return out;
+}
+// 批命预算：期望 × 4，并保证普通 / 高级两类各自 p90 的 1.5 倍之和（混合目标两类都要吃），下限 20
+function ypBookBudget(r) {
+  // 没有预估
+  if (!r) return 0;
+  // 普通 p90：取不到按 0
+  const lo = Number.isFinite(r.p90Lo) ? r.p90Lo : 0;
+  // 高级 p90：取不到按 0
+  const hi = Number.isFinite(r.p90Hi) ? r.p90Hi : 0;
+  // 两类长尾相加：只取较紧的一类，混合目标时会低估另一类的消耗
+  const tail = Math.ceil(lo * 1.5) + Math.ceil(hi * 1.5);
+  // 预算
+  return Math.max(20, r.pages * 4, tail);
+}
+// 批命 p90 需求文案：只列真的有该类目标的那一种残页
+function ypBookP90Tip(o) {
+  // 没有数据
+  if (!o) return '';
+  // 普通类目标数（兼容数组与数字）
+  const nLo = Array.isArray(o.needLo) ? o.needLo.length : (o.nLo || 0);
+  // 高级类目标数
+  const nHi = Array.isArray(o.needHi) ? o.needHi.length : (o.nHi || 0);
+  // 普通 p90
+  const pLo = Number.isFinite(o.p90Lo) ? o.p90Lo : 0;
+  // 高级 p90
+  const pHi = Number.isFinite(o.p90Hi) ? o.p90Hi : 0;
+  // 文案片段
+  const parts = [];
+  // 只列有需求的类型
+  if (nLo) parts.push(`普通够到 p90 需 ${Math.ceil(pLo * 1.5)} 张`);
+  // 只列有需求的类型
+  if (nHi) parts.push(`高级够到 p90 需 ${Math.ceil(pHi * 1.5)} 张`);
+  // 返回
+  return parts.join(' / ');
+}
+// 批命直写每批写几张：写完让出事件循环，避免长循环卡住界面
+const YP_BOOK_STEP = 3;
+// 批写作业令牌：每次开写 / 停止都自增，已排队的下一批看到令牌变了就立刻退出
+let ypBookTok = 0;
+// 执行：按批命直写把缺口补齐（只走 yaoBook，单步，自带存档）
+function ypBookWriteRun() {
+  // 已经在写：不允许再开一条循环（否则两条循环会同时写同一只底子）
+  if (YP.bw > 0) { YP.note = '正在批命写入，等它结束或先点「停止写入」'; YP.noteKind = ''; ypRender(); return; }
+  // 炼妖在跑时先别写：两个流程会同时改同一只底子（先判断，避免自动升高级已经动了底子）
+  if (YP.running) { YP.note = '先暂停炼妖再批命直写'; YP.noteKind = 'bad'; ypRender(); return; }
+  // 直接点开写时重置本轮兑换计数；由「开始」转入时保留（soulKeep）
+  if (!YP.soulKeep) { YP.soulBuy = { n: 0, soul: 0 }; YP.pageBuy = { n: 0, jade: 0 }; }
+  // 底子
+  const base = ypBase();
+  // 预估（开了自动升高级就先升，再按升完的档位重算）
+  let r = ypBookRatchet(base);
+  // 普通残页不足：按需用魂玉换，换完重算
+  if (r && !r.ok && ypAutoPageBuy(base, r)) r = ypBookRatchet(base);
+  // 自动升高级
+  if (base && r && r.ok && YP.autoBookUp) {
+    // 升
+    const n = ypBookUpSilent();
+    // 有升成就重算
+    if (n) r = ypBookRatchet(base);
+  }
+  // 不可行
+  if (!base || !r || !r.ok) { YP.note = r ? r.why : '没有底子'; YP.noteKind = 'bad'; ypRender(); return; }
+  // 开写前按需用妖魄补该族妖灵（补到 3 只；不足 / 壶满 / 失败都不拦开写）
+  ypAutoSoul(base);
+  // 预算：期望 × 4，并覆盖两类残页里较紧的那个 p90 长尾（下限 20）
+  const budget = ypBookBudget(r);
+  // 本轮基线：残页总量与计时（过程页三数用实际差值）
+  YP.pages0 = ypPageStock(); YP.t0 = Date.now(); YP.a0 = 0; YP.attempts = 0;
+  // 作业状态：预算、已用、起点条数；目标与档位在开工时快照，写入中途改目标不影响本批
+  const T0 = ypT();
+  // 逐条档位快照
+  const hi0 = new Map(T0.map(k => [k, ypHiReq(k)]));
+  // 作业对象（tok：停止时用来作废已排队的下一批）
+  const job = { id: base.id, budget, used: 0, added: 0, before: r.start, T: T0, hi: hi0, tok: ++ypBookTok, stop: '' };
+  // 进度态：总量进 YP，过程页据此画进度条、禁用操作按钮
+  YP.bw = budget; YP.bwN = 0;
+  // 切到过程页，让进度条可见
+  YP.step = 3;
+  // 记到过的最远步骤
+  if (YP.reached < 3) YP.reached = 3;
+  // 先刷一句
+  YP.note = `写入中 0 / ${budget} 张 · 目标 ${r.start} → ${r.start} 条`; YP.noteKind = '';
+  // 先重画：挂上进度条与按钮置灰，再开始写
+  ypRender();
+  // 逐批推进
+  ypBookWriteTick(job);
+}
+// 按开工快照统计已写条数（不受中途改目标影响）
+function ypJobHit(base, job) {
+  // 逐条判定
+  return job.T.filter(k => base.sk.some(x => x.k === k && (!job.hi.get(k) || x.hi))).length;
+}
+// 写一张：返回 false 表示停止（齐了 / 没残页 / 出错误）
+function ypBookStep(job) {
+  // 实时取底子（写词条只改这只，不换 id）
+  const base = yaoFind(job.id);
+  // 不在了
+  if (!base) { job.stop = '底子已不在壶中'; return false; }
+  // 还缺（按开工快照）
+  const miss = job.T.filter(k => !base.sk.some(x => x.k === k && (!job.hi.get(k) || x.hi)));
+  // 齐了
+  if (!miss.length) return false;
+  // 有「该条所需档位」残页的缺口（普通 / 高级分开判断）
+  const P = A.yao.pages || {};
+  const ok = miss.filter(k => { const p = P[k]; const need = ypHiReq(k) ? 1 : 0; return p && (p[need] || 0) > 0; });
+  // 没有
+  if (!ok.length) { job.stop = '该条所需档位的残页已用完'; return false; }
+  // 排序：升级优先；其余按该条所需档位的残页存量降序（失败风险对每条相同，不需要额外加权）
+  ok.sort((a, b) => {
+    // 已有普通版、只差升高级的：写上去是原地升级，0 风险，优先做
+    const ua = base.sk.some(x => x.k === a) ? 1 : 0;
+    const ub = base.sk.some(x => x.k === b) ? 1 : 0;
+    // 升级优先
+    if (ua !== ub) return ub - ua;
+    // 该条所需档位的存量
+    const sa = (P[a][ypHiReq(a) ? 1 : 0] || 0);
+    const sb = (P[b][ypHiReq(b) ? 1 : 0] || 0);
+    // 存量多的先写
+    return sb - sa;
+  });
+  // 写之前快照
+  const snap = base.sk.map(x => x.k);
+  // 这条需要的残页档位：0 普通 / 1 高级（按开工快照）
+  const tier = job.hi.get(ok[0]) ? 1 : 0;
+  // 写
+  const res = yaoBook(base.id, ok[0], tier);
+  // 游戏拒绝（没这张残页 / 已满）：立刻停，避免空转
+  if (res && res.err) { job.stop = '游戏拒绝写入（残页不足或灵技已满）'; return false; }
+  // 写之后
+  const now = base.sk.map(x => x.k);
+  // 被顶掉的
+  YP.lastEvict = snap.filter(k => now.indexOf(k) < 0);
+  // 新加的
+  YP.lastAdd = now.filter(k => snap.indexOf(k) < 0);
+  // 计数
+  job.used++;
+  // 成功
+  if (res && (res.kind === 'add' || res.kind === 'over')) job.added++;
+  // 继续
+  return true;
+}
+// 一批一批写：每批之间让出事件循环并刷新文字
+function ypBookWriteTick(job) {
+  // 已被用户停止（或又开了新作业）：排队的这一批直接作废，不写、不改状态
+  if (job.tok !== ypBookTok) return;
+  // 面板已关：写入不像炼妖那样可以无损续跑，停了就是停了，直接收尾
+  if (!YP.open) {
+    // 清进度态，避免重开面板时进度条残留
+    YP.bw = 0; YP.bwN = 0;
+    // 实时底子
+    const cur0 = yaoFind(job.id);
+    // 已写条数（按开工快照）
+    const hit0 = cur0 ? ypJobHit(cur0, job) : job.before;
+    // 收尾说明
+    YP.note = `写入已停止（面板已关闭）：用了 ${job.used} 张残页，目标 ${job.before} → ${hit0} 条`;
+    // 有进展算好，否则中性
+    YP.noteKind = hit0 > job.before ? 'good' : '';
+    // 清缓存
+    YP.mc = null; YP.mcKey = ''; YP.why = false;
+    // 重画（面板已隐藏，只把状态落下来）
+    ypRender();
+    // 结束本批，不再写、不再消耗残页
+    return;
+  }
+  // 本批异常原因（空 = 没有异常）
+  let err = '';
+  // 批循环兜底：任何异常都必须走收尾，避免三个按钮被永久置灰
+  try {
+    // 本批
+    for (let i = 0; i < YP_BOOK_STEP; i++) {
+      // 到预算就停
+      if (job.used >= job.budget) break;
+      // 写一张，失败 / 齐了就停
+      if (!ypBookStep(job)) break;
+    }
+  } catch (e) {
+    // 原因（太长就截断）
+    err = String((e && e.message) || e || '未知错误').slice(0, 40);
+    // 写进状态，不静默吞掉
+    YP.note = '写入中断：' + err;
+    // 标记失败
+    YP.noteKind = 'bad';
+  }
+  // 当前条数，用于进度文案
+  const cur = yaoFind(job.id);
+  // 已写条数（按开工快照）
+  const hit = cur ? ypJobHit(cur, job) : job.before;
+  // 已写张数回写进度态
+  YP.bwN = job.used;
+  // 没有异常才更新进度文案（异常时保留中断原因）
+  if (!err) {
+    // 进度文案
+    YP.note = `写入中 ${job.used} / ${job.budget} 张 · 目标 ${job.before} → ${hit} 条`;
+    // 正常色
+    YP.noteKind = '';
+  }
+  // 只改文字节点，不整页重画
+  // DOM 更新兜底：这里抛错也不能断掉收尾，否则会留下静止的「写入中」和未清的进度态
+  try {
+    // 说明文字
+    for (const el of document.querySelectorAll('#yfp footer .note')) el.textContent = YP.note;
+    // 进度条宽度：只改这一处 style，不碰其他节点
+    const pct = job.budget > 0 ? Math.min(100, job.used / job.budget * 100) : 0;
+    for (const el of document.querySelectorAll('#yfp [data-yp-bookbar]')) el.style.width = pct.toFixed(1) + '%';
+  } catch (e) {
+    // 写入本身没出错时，才把 DOM 失败作为中断原因（写入异常更值得保留）
+    if (!err) {
+      // 原因（太长就截断）
+      err = String((e && e.message) || e || '未知错误').slice(0, 40);
+      // 写进状态
+      YP.note = '写入中断：' + err;
+      // 标记失败
+      YP.noteKind = 'bad';
+    }
+  }
+  // 没齐、没到预算且没有异常：让出事件循环继续
+  if (!err && job.used < job.budget && hit < job.T.length) { setTimeout(() => ypBookWriteTick(job), 0); return; }
+  // 收尾：清进度态，过程页隐藏进度条并恢复按钮
+  YP.bw = 0; YP.bwN = 0;
+  // 收尾后的条数（按开工快照）
+  const after = cur ? ypJobHit(cur, job) : job.before;
+  // 没有异常才写正常结束说明
+  if (!err) {
+    // 有明确停止原因（底子没了 / 残页用完 / 游戏拒绝）：写清原因，别伪装成「正常结束」
+    if (job.stop) {
+      // 说明
+      YP.note = `批命直写停止：${job.stop}（已用 ${job.used} 张，目标 ${job.before} → ${after} 条）`;
+      // 异常色
+      YP.noteKind = 'bad';
+    } else {
+      // 正常写完
+      YP.note = `批命直写结束：用了 ${job.used} 张残页，目标 ${job.before} → ${after} 条（${job.T.length} 条为满）`;
+      // 有进展算好
+      YP.noteKind = after > job.before ? 'good' : 'bad';
+    }
+  }
+  // 清缓存
+  YP.mc = null; YP.mcKey = ''; YP.why = false; ypPotDirty();
+  // 重画
+  ypRender();
+}
+// 停止批命直写：作废当前作业（已排队的下一批会立刻退出），清进度并恢复按钮
+function ypBookStop() {
+  // 没在写
+  if (!(YP.bw > 0)) return false;
+  // 记下进度
+  const n = YP.bwN, total = YP.bw;
+  // 作废作业：令牌一变，已排队的 ypBookWriteTick 直接 return
+  ypBookTok++;
+  // 清进度态：进度条消失、按钮恢复可点
+  YP.bw = 0; YP.bwN = 0;
+  // 说明（写清停在哪，不伪装成正常结束）
+  YP.note = `已停止批命直写：本次写到 ${n} / ${total} 张`; YP.noteKind = '';
+  // 重画
+  ypRender();
+  // 已处理
+  return true;
+}
+
+/* ---------- 方案 ---------- */
+// 定向合成缓存：键覆盖全部输入，命中就不再枚举 C(n,3)
+let ypSynthCk = '', ypSynthVal = null;
+// 缓存键：壶指纹 + 目标与逐条档位 + 资质门槛 + 种族 / 五行 + 成长硬门槛 + 选材口径
+function ypSynthKey() {
+  // 资质下限
+  const apt = YP.aptMin.join('.');
+  // 种族 / 五行
+  const race = (YP.useSp ? 1 : 0) + ':' + (YP.sp || '') + ':' + YP.wx;
+  // 成长硬门槛
+  const g = (YP.gHard ? 1 : 0) + ':' + YP.gMin;
+  // 拼起来
+  return `${ypPotSig()}|${ypTargetSig(YP.targets, YP.onlyHi, YP.loSet, YP.hiSet)}|${apt}|${race}|${g}|${YP.scoreMode}`;
+}
+// 写定向合成缓存并返回
+function ypSynthSave(ck, val) {
+  // 记下
+  ypSynthCk = ck; ypSynthVal = val;
+  // 返回
+  return val;
+}
+// 定向合成方案：三只覆盖全部目标，手选最多 3 条
+function ypSynthPlan() {
+  // 状态签名
+  const ck = ypSynthKey();
+  // 命中缓存
+  if (ck === ypSynthCk && ypSynthVal) return ypSynthVal;
+  // 参与判定的目标
+  const T = ypT();
+  // 没目标
+  if (!T.length) return ypSynthSave(ck, { ok: false, reason: '先勾目标词条', best: null });
+  // 合成材料要求
+  let cands = A.yao.pot.filter(s => !s.keep && !s.bind && !(typeof yaoIsSoul === 'function' && yaoIsSoul(s)));
+  // 有五行 / 种族要求就只留符合的
+  cands = cands.filter(s => ypRaceOk(s));
+  // 不够三只
+  if (cands.length < 3) return ypSynthSave(ck, { ok: false, reason: `可当合成材料的妖灵只有 ${cands.length} 只，需要 3 只`, best: null });
+  // 覆盖数
+  const cov = s => {
+    // key 集合
+    const set = new Set(s.sk.map(x => x.k));
+    // 命中数
+    let c = 0;
+    // 统计
+    for (const k of T) if (set.has(k)) c++;
+    // 返回
+    return c;
+  };
+  // 排序：覆盖多、资质/成长好、条数少优先（好的资质进候选池，别被覆盖数挤出去）
+  // 成长口径：覆盖 → 加权数值 → 旧系数 → 条数少；旧口径保持原样
+  cands.sort((a, b) => ypScoreNew()
+    ? (cov(b) - cov(a) || ypValHead(b.apt, b.g, T) - ypValHead(a.apt, a.g, T) || ypValF(b.apt, b.g, T) - ypValF(a.apt, a.g, T) || a.sk.length - b.sk.length)
+    : (cov(b) - cov(a) || ypValF(b.apt, b.g, T) - ypValF(a.apt, a.g, T) || a.sk.length - b.sk.length));
+  // 候选池，控制组合数量
+  const pool = cands.slice(0, 24);
+  // 可行组合
+  let best = null;
+  // 最接近的组合（不可行时用来解释）
+  let near = null;
+  // 被资质/成长校验拦下的原因：apt 资质 / g 成长
+  let gateWhy = '';
+  // 枚举三元组
+  for (let i = 0; i < pool.length; i++) {
+    // 第二只
+    for (let j = i + 1; j < pool.length; j++) {
+      // 第三只
+      for (let k = j + 1; k < pool.length; k++) {
+        // 三只
+        const trio = [pool[i], pool[j], pool[k]];
+        // 共有词条（自动必带）
+        const auto = new Set(trio[0].sk.map(x => x.k).filter(x => trio.every(m => m.sk.some(y => y.k === x))));
+        // 并集
+        const uni = new Set(trio.flatMap(m => m.sk.map(x => x.k)));
+        // 还需要手选的
+        const manual = T.filter(x => !auto.has(x));
+        // 目标种族：优先用户要求的，否则取品阶最高的材料
+        const spId = ypSpReq() || trio.slice().sort((a, b) => b.kind - a.kind)[0].sp;
+        // 记录最接近的组合
+        if (!near || auto.size > near.auto.length) near = { trio, auto: [...auto], manual, spId, near: true };
+        // 有目标拿不到
+        if (T.some(x => !uni.has(x))) continue;
+        // 手选上限 3
+        if (manual.length > 3) continue;
+        // 合成后的期望资质：三只最大 ×1.00~1.05（这是唯一能拔资质的一步）
+        const exApt = ypSynthApt(trio);
+        // 合成后的期望成长：三只最大
+        const exG = ypSynthG(trio);
+        // 用户设的资质下限：这一组做不出达标成品就跳过
+        if (!ypAptGate(null, exApt)) { if (gateWhy !== 'apt') gateWhy = 'apt'; continue; }
+        // 用户设了成长硬门槛：三只最高都不到线就跳过
+        if (YP.gHard && YP.gMin > 0 && exG < YP.gMin - 1e-9) { if (!gateWhy) gateWhy = 'g'; continue; }
+        // 期望数值：成长口径用封顶降权后的加权值，旧口径用原系数
+        const val = ypScoreNew() ? ypValHead(exApt, exG, T) : ypValF(exApt, exG, T);
+        // 数值偏移夹到 ±0.5，只在基础分相近时微调，不能翻转「自动必带 / 手选余量」的主导地位
+        const vbias = Math.max(-0.5, Math.min(0.5, (val - 1) * 5));
+        // 打分：自动必带越多越好，期望数值越高越好，材料越干净越好
+        const sc = auto.size * 10 + (3 - manual.length) * 4 + vbias - trio.reduce((n, m) => n + m.sk.length, 0) * .01;
+        // 更优
+        if (!best || sc > best.sc) best = { trio, auto: [...auto], manual, spId, sc, near: false, exApt, exG };
+      }
+    }
+  }
+  // 可行
+  if (best) return ypSynthSave(ck, { ok: true, reason: '', best });
+  // 全壶并集，用来判断到底缺什么
+  const uniAll = new Set(cands.flatMap(s => s.sk.map(x => x.k)));
+  // 一条都没有的词条
+  const lack = T.filter(k => !uniAll.has(k));
+  // 原因
+  let reason;
+  // 完全没有来源
+  if (lack.length) reason = `壶里没有能当材料的妖灵带「${lack.map(k => ypKn(k)).join('、')}」`;
+  // 资质门槛把组合全拦了
+  else if (gateWhy === 'apt') reason = `按当前「资质 ≥」要求没有可行的三只：合成资质 = 三只最大 ×1.00–1.05，只校验目标词条对应的维度`;
+  // 成长硬门槛把组合全拦了
+  else if (gateWhy === 'g') reason = `按成长 ≥ ${YP.gMin}（直接排除）没有可行的三只：合成成长取三只最大`;
+  // 手选放不下
+  else reason = `目标 ${T.length} 条，手选最多 3 条，需要至少 ${T.length - 3} 条被三只同时带上；目前最多共有 ${near ? near.auto.length : 0} 条`;
+  // 返回
+  return ypSynthSave(ck, { ok: false, reason, best: near });
+}
+// 批命可用的目标
+function ypBookPlan(base) {
+  // 结果
+  const out = [];
+  // 没底子
+  if (!base) return out;
+  // 残页表
+  const P = (A.yao && A.yao.pages) || {};
+  // 残页成功率只与底子有关，循环外算一次
+  const chance = typeof yaoBookChance === 'function' ? yaoBookChance(base) : 1;
+  // 逐条目标（所有目标都参与判定）
+  for (const k of ypT()) {
+    // 已有
+    const cur = base.sk.find(x => x.k === k);
+    // 已经满足（逐条档位）
+    if (cur && (!ypHiReq(k) || cur.hi)) continue;
+    // 需要高级
+    const needHi = ypHiReq(k) ? 1 : 0;
+    // 页面
+    const pg = P[k];
+    // 有对应残页
+    const has = !!(pg && (cur ? (pg[needHi] || 0) > 0 : (pg[needHi] || 0) > 0));
+    // 记下来
+    out.push({ k, has, needHi, cur: !!cur, chance });
+  }
+  // 未画押的条数（画押的那条不会被顶掉，其余都可能）
+  const unlocked = base.sk.filter(x => x.k !== base.lock).length;
+  // 边界警告：只剩 1 条未画押时，失败必定顶掉它
+  if (unlocked <= 1 && base.sk.length > 0) out.warn = '只剩 1 条未画押，批命失败必定顶掉它';
+  // 还没画押时，提醒先锁住「补回来最难」的那条目标（该档残页最少的）
+  if (out.length && !base.lock) {
+    // 候选按难度排序，取第一条
+    const top = ypLockCand(base)[0];
+    // 残页为 0 的也要提示：那条一旦被顶掉就补不回来
+    if (top) out.warn = (out.warn ? out.warn + '；' : '') + `建议先画押「${ypKn(top.k)}」再写：它需要的${top.need ? '朱批' : '普通'}残页只剩 ${top.n} 张，被顶掉后最难补回来`;
+  }
+  // 返回
+  return out;
+}
+// 画押候选：底子身上、属于目标、当前已满足的词条，按「补回来有多难」排序
+// 难度 = 该条所需档位（高级要朱批 / 普通要普通）的残页剩余张数，越少越难补；同数量时满足的优先、高级优先、再按 key 定序
+function ypLockCand(base) {
+  // 没底子
+  if (!base) return [];
+  // 残页表
+  const P = (A.yao && A.yao.pages) || {};
+  // 目标集合
+  const T = new Set(ypT());
+  // 结果
+  const list = [];
+  // 逐条看底子身上的词条
+  for (const x of base.sk) {
+    // 不是目标不锁
+    if (!T.has(x.k)) continue;
+    // 需要哪一档：1 高级 / 0 普通（秘技恒为普通）
+    const need = ypHiReq(x.k) ? 1 : 0;
+    // 该词条残页
+    const st = P[x.k] || null;
+    // 普通张数
+    const lo = st ? (st[0] || 0) : 0;
+    // 朱批张数
+    const hi = st ? (st[1] || 0) : 0;
+    // 记一条
+    list.push({ k: x.k, need, lo, hi, n: need ? hi : lo, sat: ypHit(base, x.k, YP.onlyHi) });
+  }
+  // 已满足的优先（锁住的是有效进度），再比该档库存升序，再高级优先，最后按 key 稳定排序
+  list.sort((a, b) => (b.sat - a.sat) || (a.n - b.n) || (b.need - a.need) || String(a.k).localeCompare(String(b.k)));
+  // 返回
+  return list;
+}
+// 画押建议：遵循用户手动指定（'' 自动 / 'none' 不锁 / 具体 key），否则取「最难补」的第一条
+function ypLockPlan(base) {
+  // 没底子
+  if (!base) return null;
+  // 资源（与 yaoLock 的消耗一致）
+  const cost = (typeof YAO_BAL !== 'undefined' && YAO_BAL.jade && YAO_BAL.jade.lock) || 30;
+  if (A.yao.jade < cost || A.yao.cinnabar < 1) return null;
+  // 已经画押
+  if (base.lock) return null;
+  // 用户选择不画押
+  if (YP.lockPick === 'none') return null;
+  // 候选
+  const cand = ypLockCand(base);
+  // 没有
+  if (!cand.length) return null;
+  // 手动指定优先（指定的那条不在了就退回自动，避免锁到不存在的词条）
+  if (YP.lockPick) {
+    // 还在候选里
+    const hit = cand.find(c => c.k === YP.lockPick);
+    // 用指定的
+    if (hit) return hit.k;
+  }
+  // 自动：最难补的那条
+  return cand[0].k;
+}
+// 批命残页缺口：逐条判断需要普通还是高级，再按类型汇总
+function ypBookGap(base, rat0) {
+  // 没底子
+  if (!base) return [];
+  // 棘轮预估（优先复用整页已算好的）
+  const rat = rat0 || ypBookRatchet(base);
+  // 完全不可行
+  if (!rat) return [];
+  // 残页表
+  const P = (A.yao && A.yao.pages) || {};
+  // 还缺的目标
+  const miss = ypT().filter(k => !ypHit(base, k, YP.onlyHi));
+  // 每条需要的档位：0 普通 / 1 高级
+  const needOf = k => ypHiReq(k) ? 1 : 0;
+  // 缺高级的
+  const hiKeys = miss.filter(k => needOf(k) === 1);
+  // 缺普通的
+  const loKeys = miss.filter(k => needOf(k) === 0);
+  // 结果
+  const out = [];
+  // 不可行：只有「缺残页」还能给补页指引，格数 / 已齐等其它原因不归这里
+  if (!rat.ok) {
+    // 不是缺残页
+    if (!rat.lackPages || !rat.lackPages.length) return [];
+    // 按档位分组列出
+    const hiLack = hiKeys.filter(k => !(((P[k] || [])[1]) > 0));
+    const loLack = loKeys.filter(k => !(((P[k] || [])[0]) > 0));
+    // 高级
+    if (hiLack.length) out.push(`高级残页不足：${hiLack.map(k => ypKn(k)).join('、')} 没有高级残页（需高级）`);
+    // 普通
+    if (loLack.length) out.push(`普通残页不足：${loLack.map(k => ypKn(k)).join('、')} 没有普通残页（需普通）`);
+    // 返回
+    return out;
+  }
+  // 不需要补
+  if (!(rat.pages > 0)) return [];
+  // 逐条算缺口：残页按词条一一对应，每条只用它自己的库存，不能跨条均摊
+  const Ti = ypT();
+  // 这条自己平均需要多少张（模拟时按目标下标累计）
+  const needOfKey = k => { const i = Ti.indexOf(k); return i >= 0 && rat.per ? rat.per[i] : 0; };
+  // 同类型缺口 = 各条缺口之和
+  const deficit = keys => keys.reduce((n, k) => {
+    // 这条需要的张数
+    const need = Math.ceil(needOfKey(k));
+    // 这条现有的对应档位
+    const have = ((P[k] || [])[needOf(k)]) || 0;
+    // 累加这条自己的缺口
+    return n + Math.max(0, need - have);
+  }, 0);
+  // 高级缺口
+  const dHi = deficit(hiKeys);
+  // 普通缺口
+  const dLo = deficit(loKeys);
+  // 高级不足：去合成
+  if (dHi > 0) out.push(`高级残页不足：还差约 ${dHi} 张（需高级：${hiKeys.map(k => ypKn(k)).join('、')}）`);
+  // 普通不足：去刷 / 超度，不能合成
+  if (dLo > 0) out.push(`普通残页不足：还差约 ${dLo} 张（需普通：${loKeys.map(k => ypKn(k)).join('、')}）`);
+  // 返回
+  return out;
+}
+// 缺口清单
+function ypGaps(base, mate, p, rat0) {
+  // 结果
+  const out = [];
+  // 批命残页缺口（普通 / 高级分开），复用同一帧已算好的棘轮
+  const pgGap = ypBookGap(base, rat0);
+  // 单次费用
+  const cost = typeof yaoFuseCost === 'function' ? yaoFuseCost() : { jade: 6, gold: 0 };
+  // 没底子
+  if (!base) {
+    // 提示
+    out.push('壶里没有可当主灵的妖灵');
+    // 返回
+    return out;
+  }
+  // 概率为 0：说明缺什么
+  if (!(p > 0)) {
+    // 池：底子 + 全部材料
+    const pool = ypPool(base, mate);
+    // 逐条目标（所有目标都参与判定）
+    for (const k of ypT()) {
+      // 池里没有
+      if (!pool.has(k)) {
+        // 没有高级来源
+        out.push(`壶里没有任何可当材料的妖灵带「${ypKn(k)}」`);
+        // 下一条
+        continue;
+      }
+      // 这条要高级但壶里只有普通（逐条判断）
+      if (ypHiReq(k) && !pool.get(k)) out.push(`「${ypKn(k)}」只有普通版，需要朱批残页升成高级`);
+    }
+    // 种族要求
+    if (ypSpReq() && !A.yao.pot.some(s => s.sp === ypSpReq() && s.id !== base.id && ypMatOk(s, base))) out.push(`没有别的「${ypSpReq()}」可以当材料`);
+    // 没有材料
+    if (!ypMats(base).length) out.push('没有可用材料（收藏 / 誓约 / 魂 / 画押 都不参与）');
+    // 批命缺页也要说出来（普通 / 高级动作不同）
+    out.push(...pgGap);
+    // 返回
+    return out;
+  }
+  // 期望次数
+  const need = 1 / p;
+  // 材料数
+  const mats = ypMats(base).length;
+  // 材料不够
+  if (mats < need) out.push(`材料约缺 ${Math.ceil(need - mats)} 只（期望 ${need.toFixed(1)} 次）`);
+  // 魂玉缺口
+  if (A.yao.jade < need * cost.jade) out.push(`魂玉约缺 ${ypNum(Math.ceil(need * cost.jade - A.yao.jade))}`);
+  // 金币缺口
+  if (cost.gold > 0 && S.gold < need * cost.gold) out.push(`金币约缺 ${ypNum(Math.ceil(need * cost.gold - S.gold))}`);
+  // 批命缺页
+  out.push(...pgGap);
+  // 返回
+  return out;
+}
+// 最终目标：能不能入器
+function ypGoal(spirit, host) {
+  // 词条是否齐
+  const miss = [...ypT()].filter(k => !spirit || !ypHit(spirit, k, YP.onlyHi));
+  // 种族
+  const spOk = !ypSpReq() || (spirit && spirit.sp === ypSpReq());
+  // 品阶
+  const kindOk = YP.kindMin < 0 || (spirit && spirit.kind >= YP.kindMin);
+  // 资质：只查目标词条对应维度
+  const aptOk = !!spirit && ypAptGate(spirit);
+  // 宿主
+  const hosts = ypHosts();
+  // 魂玉
+  const jadeOk = A.yao.jade >= (typeof YAO_BAL !== 'undefined' && YAO_BAL.jade ? YAO_BAL.jade.imbue : 10);
+  // 誓约
+  const bindOk = typeof yaoBoundElse === 'function' && spirit ? !yaoBoundElse(spirit) : true;
+  // 汇总
+  return { miss, spOk, kindOk, aptOk, hosts, jadeOk, bindOk, ok: !!(spirit && !miss.length && spOk && kindOk && aptOk && hosts.length && jadeOk && bindOk) };
+}
+// 装备词条预览（按宿主 ilvl 算）
+function ypPreview(s, host) {
+  // 没东西
+  if (!s || !host || typeof yaoLine !== 'function') return [];
+  // 逐条算
+  const out = [];
+  // 遍历词条
+  for (const x of s.sk) {
+    // 只算普通灵技
+    if (ypIsMi(x.k)) continue;
+    // 算值
+    let v = 0;
+    // 出错就当 0
+    try { v = yaoLine(x, s, host.ilvl || 1).v; } catch (e) { v = 0; }
+    // 记下来
+    out.push({ k: x.k, hi: x.hi, v });
+  }
+  // 按值排
+  out.sort((a, b) => b.v - a.v);
+  // 返回
+  return out;
+}
+// 方案签名，用于判断蒙特卡洛结果是否过期
+function ypSig() {
+  // 目标 + 开关 + 底子
+  return [...YP.targets].sort().join(',') + '|' + YP.onlyHi + '|' + [...YP.loSet].sort().join(',') + '|' + [...YP.hiSet].sort().join(',') + '|' + ypSpReq() + '|' + YP.wx + '|' + YP.kindMin + '|' + YP.aptMin.join(',') + '|' + (YP.baseId || '') + '|' + YP.gMin + '|' + YP.gHard + '|' + [...YP.plans].sort().join(',');
+}
+
+/* ---------- 蒙特卡洛（只跑模型，不碰游戏状态） ---------- */
+// 模拟「用最优材料一直炼，底子每次换成孩子」
+function ypSimulate(trials) {
+  // 底子
+  const base0 = ypBase();
+  // 没底子
+  if (!base0 || !ypT().length) return null;
+  // 目标
+  const T = ypT();
+  // 种族
+  const spReq = ypSpReq();
+  // 材料池：取最优的 40 只，按概率排序
+  const mats = ypMats(base0).map(s => ({ s, p: ypFuseP(base0, s, YP.onlyHi, spReq) })).sort((a, b) => b.p - a.p).slice(0, 40);
+  // 没材料
+  if (!mats.length) return null;
+  // 固定种子：同一底子 / 材料 / 目标 / 设置下结果稳定，且不推进游戏随机数
+  const rnd = ypRndOf([base0.id, base0.apt, base0.g, base0.kind, mats.map(m => m.s.id).join(','), ypTargetSig()].join('|'));
+  // 次数样本
+  const counts = [];
+  // 上限
+  const MAX = 200;
+  // 逐个样本
+  for (let t = 0; t < trials; t++) {
+    // 虚拟池
+    let pool = ypPool(base0, null);
+    // 虚拟画押
+    let lock = base0.lock || '';
+    // 虚拟种族
+    let sp = base0.sp;
+    // 虚拟品阶
+    let kind = base0.kind;
+    // 虚拟资质
+    let apt = base0.apt.slice();
+    // 虚拟成长
+    let g = base0.g;
+    // 轮次
+    let n = 0;
+    // 是否命中
+    let hit = false;
+    // 一直炼
+    while (n < MAX) {
+      // 每次都用当前最合适的材料（列表已按概率降序）
+      const mate = mats[0];
+      // 虚拟炼一次
+      const r = ypVirtFuse(pool, lock, sp, kind, apt, g, mate.s, spReq, rnd);
+      // 池 / 锁 / 状态
+      pool = r.pool;
+      // 画押
+      lock = r.lock;
+      // 种族
+      sp = r.sp;
+      // 品阶
+      kind = r.kind;
+      // 资质
+      apt = r.apt;
+      // 成长
+      g = r.g;
+      // 次数
+      n++;
+      // 判定
+      if (ypVirtHit(pool, lock, sp, kind, apt, g, T, spReq)) { hit = true; break; }
+    }
+    // 记录（没命中记为 MAX）
+    counts.push(hit ? n : MAX);
+  }
+  // 排序取分位
+  counts.sort((a, b) => a - b);
+  // 分位
+  const q = f => counts[Math.min(counts.length - 1, Math.floor(counts.length * f))];
+  // 单次费用
+  const cost = typeof yaoFuseCost === 'function' ? yaoFuseCost() : { jade: 6, gold: 0 };
+  // 返回
+  return {
+    trials,
+    p50: q(.5),
+    p90: q(.9),
+    jade50: q(.5) * cost.jade,
+    jade90: q(.9) * cost.jade,
+    gold50: q(.5) * cost.gold,
+    gold90: q(.9) * cost.gold,
+    fail: counts.filter(x => x >= MAX).length / trials,
+  };
+}
+// 本地随机数：FNV 哈希做种子 + LCG；只给模型模拟用，绝不碰游戏随机数
+function ypRndOf(key) {
+  // 初始种子
+  let seed = 2166136261;
+  // 统一转字符串
+  const s = String(key == null ? '' : key);
+  // 逐字符混入
+  for (let i = 0; i < s.length; i++) { seed ^= s.charCodeAt(i); seed = Math.imul(seed, 16777619) >>> 0; }
+  // 返回 0–1 的取数函数
+  return () => {
+    // 线性同余
+    seed = (Math.imul(seed, 1103515245) + 12345) >>> 0;
+    // 取高 31 位归一化
+    return (seed & 0x7fffffff) / 0x80000000;
+  };
+}
+// 虚拟炼妖：只复刻词条 / 画押 / 品阶 / 资质的规则
+function ypVirtFuse(pool, lock, sp, kind, apt, g, mate, spReq, rnd) {
+  // 新池
+  const out = new Map(pool);
+  // 合并材料
+  for (const x of mate.sk) {
+    // 旧值
+    const h = out.get(x.k);
+    // 高级取最大
+    if (h === undefined || (x.hi || 0) > h) out.set(x.k, x.hi || 0);
+  }
+  // 合并画押
+  const must = [];
+  // 底子画押
+  if (lock && out.has(lock)) must.push(lock);
+  // 材料画押
+  if (mate.lock && out.has(mate.lock) && mate.lock !== lock) must.push(mate.lock);
+  // 上限
+  const cap = out.has('x:m.lilong') ? 18 : 16;
+  // 池大小
+  const u = out.size;
+  // 权重
+  const rows = (typeof YAO_BAL !== 'undefined' && YAO_BAL.fuse && YAO_BAL.fuse.r) || YP_R;
+  // 权重和
+  let tot = 0;
+  // 抽样
+  let x = rnd() * rows.reduce((n, r) => n + r[1], 0);
+  // 命中档
+  let w = rows[rows.length - 1][0];
+  // 找档
+  for (const [a, b] of rows) { tot += b; if (x < tot) { w = a; break; } }
+  // 保留条数
+  const n = Math.max(1, Math.min(cap, Math.round(u * w)));
+  // 必带
+  const keys = must.slice();
+  // 其余打乱
+  const rest = [...out.keys()].filter(k => !must.includes(k));
+  // 洗牌
+  for (let i = rest.length - 1; i > 0; i--) {
+    // 随机交换
+    const j = Math.floor(rnd() * (i + 1));
+    // 交换
+    const tmp = rest[i]; rest[i] = rest[j]; rest[j] = tmp;
+  }
+  // 补齐
+  for (const k of rest) {
+    // 够了
+    if (keys.length >= n) break;
+    // 加一条
+    keys.push(k);
+  }
+  // 秘技截断
+  const mis = keys.filter(k => ypIsMi(k));
+  // 超过 4 条
+  if (mis.length > 4) {
+    // 必带秘技先留
+    const keepMi = [...mis.filter(k => must.includes(k)), ...mis.filter(k => !must.includes(k))].slice(0, 4);
+    // 过滤
+    for (let i = keys.length - 1; i >= 0; i--) if (ypIsMi(keys[i]) && !keepMi.includes(keys[i])) keys.splice(i, 1);
+  }
+  // 新词条池
+  const np = new Map();
+  // 写回
+  for (const k of keys) np.set(k, out.get(k));
+  // 游戏平衡（炼妖的资质区间 / 异色权重都从这里读，读不到才用兜底）
+  const FB = (typeof YAO_BAL !== 'undefined' && YAO_BAL.fuse) || {};
+  // 资质区间系数：原版 yao.js:300 是「较低 × lo ~ 较高 × hi」
+  const AL = Number.isFinite(FB.lo) ? FB.lo : .95;
+  // 资质区间上限
+  const AH = Number.isFinite(FB.hi) ? FB.hi : 1.03;
+  // 异色权重表：原版 yao.js:320 用 YAO_BAL.fuse.alt，下标按父母里异色的只数
+  const ALT = Array.isArray(FB.alt) ? FB.alt : [.02, .1, .3];
+  // 种族二选一
+  const nsp = rnd() < .5 ? sp : mate.sp;
+  // 品阶
+  const nkind = rnd() < (ALT[(kind === 2 ? 1 : 0) + (mate.kind === 2 ? 1 : 0)] || 0) ? 2 : 1;
+  // 资质：每维在原版区间里取，材料资质会一起拉高上限 / 拉低下限（yao.js:300）
+  const napt = apt.map((v, i) => {
+    // 材料这一维的资质
+    const mv = mate.apt && Number.isFinite(mate.apt[i]) ? mate.apt[i] : v;
+    // 区间下限：较低者
+    const lo = Math.min(v, mv) * AL;
+    // 区间上限：较高者
+    const hi = Math.max(v, mv) * AH;
+    // 区间内均匀取整，并按存档归一化的 3000 上限截断
+    return Math.min(3000, Math.round(lo + (hi - lo) * rnd()));
+  });
+  // 成长取其一
+  let ng = rnd() < .5 ? g : mate.g;
+  // 异色：父母都不是异色时成长 +0.04（yao.js:321；炼妖不给异色额外资质倍率，那个只在收妖时算）
+  if (nkind === 2 && kind !== 2 && mate.kind !== 2) ng = Math.min(1.5, Math.round((ng + .04) * 1000) / 1000);
+  // 画押继承：主灵的优先
+  const nlock = lock && np.has(lock) ? lock : mate.lock && np.has(mate.lock) ? mate.lock : '';
+  // 种族要求不满足时也算失败（孩子种族随机）
+  return { pool: np, lock: nlock, sp: nsp, kind: nkind, apt: napt, g: ng, spReq };
+}
+// 虚拟命中判定
+function ypVirtHit(pool, lock, sp, kind, apt, g, T, spReq) {
+  // 种族
+  if (spReq && sp !== spReq) return false;
+  // 词条
+  for (const k of T) {
+    // 池里没有
+    if (!pool.has(k)) return false;
+    // 这条要高级（逐条判断）
+    if (ypHiReq(k) && !pool.get(k)) return false;
+  }
+  // 品阶
+  if (YP.kindMin >= 0 && kind < YP.kindMin) return false;
+  // 资质：只查目标词条对应维度
+  if (!ypAptGate(null, apt)) return false;
+  // 通过
+  return true;
+}
+
+/* ---------- 结果 ---------- */
+// 快照，后面还会继续炼，必须复制
+function ypSnap(s) {
+  // 只留卡片需要的
+  return { id: s.id, sp: s.sp, kind: s.kind, apt: s.apt.slice(), g: s.g, sk: s.sk.map(x => ({ k: x.k, hi: x.hi })), lock: s.lock };
+}
+// 生成结果数据
+function ypMakeResult(child, reason, matched) {
+  // 单次费用
+  const cost = typeof yaoFuseCost === 'function' ? yaoFuseCost() : { jade: 6, gold: 0 };
+  // 目标快照
+  const targets = ypT();
+  // 返回
+  return {
+    child: ypSnap(child),
+    serial: YP.serial,
+    attempts: YP.attempts,
+    jadeSpent: Math.max(0, YP.jade0 - A.yao.jade),
+    goldSpent: Math.max(0, YP.gold0 - S.gold),
+    matched,
+    reason,
+    targets,
+    missing: targets.filter(k => !ypHit(child, k, YP.onlyHi)),
+    cost,
+  };
+}
+// 设置结果并记进最近产出
+function ypSetResult(res) {
+  // 存卡片
+  YP.result = res;
+  // 达成目标后不再提供续跑
+  if (res && res.matched) ypRunClear();
+  // 上一条
+  const last = YP.history[YP.history.length - 1];
+  // 同一只不重复记
+  if (last && last.childId === res.child.id && last.serial === res.serial) return;
+  // 记一条
+  YP.history.push({ serial: res.serial, childId: res.child.id, kind: res.child.kind, matched: res.matched, sk: res.child.sk.map(x => ({ k: x.k, hi: x.hi })) });
+  // 只留 8 条
+  if (YP.history.length > 8) YP.history.shift();
+}
+// 能否继续炼
+function ypCanContinue() {
+  // 没有结果 / 已命中 / 没目标 / 没勾炼妖
+  if (!YP.result || YP.result.matched || !ypT().length || !YP.plans.has('fuse')) return false;
+  // 到上限
+  if (YP.attempts >= YP.limit) return false;
+  // 孩子还在
+  const child = yaoFind(YP.result.child.id);
+  // 不在了
+  if (!child || (typeof yaoFuseOk === 'function' && !yaoFuseOk(child))) return false;
+  // 资源
+  const cost = typeof yaoFuseCost === 'function' ? yaoFuseCost() : { jade: 6, gold: 0 };
+  // 不够
+  if (A.yao.jade < cost.jade || S.gold < cost.gold) return false;
+  // 至少一只材料
+  return ypMats(child).length > 0;
+}
+// 自动收藏
+function ypKeep(s) {
+  // 没这只
+  if (!s) return;
+  // 已经收藏
+  if (s.keep) return;
+  // 走游戏接口（内部会 save）
+  if (typeof yaoKeep === 'function') yaoKeep(s.id);
+  // 兜底
+  else s.keep = 1;
+  // 收藏状态变了：指纹缓存失效
+  ypPotDirty();
+}
+
+/* ---------- 执行 ---------- */
+// 开始一轮
+// 自动补该族妖灵：只走「花妖魄买该族」，绝不自动超度；补到 3 只、妖魄不足或壶满即停
+function ypAutoSoul(base) {
+  // 开关关掉就不动
+  if (!YP.autoSoul) return 0;
+  // 运行中一律不兑换，避免和炼妖 / 批写同时改壶
+  if (YP.running) return 0;
+  // 游戏函数不在就不做
+  if (typeof yaoEssenceBuy !== 'function') return 0;
+  // 目标种族：优先面板的种族过滤，其次当前底子种族（最保守，不新增选择项）
+  const sp = ypSpReq() || (base && base.sp) || '';
+  // 没有种族
+  if (!sp) return 0;
+  // 魂族不能兑换，静默跳过
+  if (typeof yaoSpecies === 'function' && yaoSpecies()[sp] && yaoSpecies()[sp].ming) return 0;
+  // 每次兑换消耗的妖魄
+  const need = (typeof YAO_BAL === 'object' && YAO_BAL && YAO_BAL.essence && YAO_BAL.essence.need) || 10;
+  // 该族现有只数
+  const cnt = () => A.yao.pot.filter(s => s.sp === sp).length;
+  // 补到 3 只
+  const want = 3;
+  // 本轮买了几只
+  let n = 0;
+  // 本轮花了多少妖魄
+  let soul = 0;
+  // 逐只补
+  while (cnt() < want) {
+    // 妖魄不足就停，不强行凑
+    if ((A.yao.soul[sp] || 0) < need) break;
+    // 壶满就停
+    if (typeof yaoCap === 'function' && A.yao.pot.length >= yaoCap()) break;
+    // 兑换一只（游戏内部会存档）
+    const r = yaoEssenceBuy(sp);
+    // 失败就停，原因写进说明，不阻塞主流程
+    if (!r || r.err) { YP.note = `自动兑换中止：${(r && r.err) || '未知原因'}`; YP.noteKind = 'warn'; break; }
+    // 计数
+    n++; soul += need;
+  }
+  // 有兑换就失效壶指纹并累计消耗，补一次存档
+  if (n) {
+    ypPotDirty();
+    YP.soulBuy.n += n;
+    YP.soulBuy.soul += soul;
+    if (typeof save === 'function') save();
+    YP.note = `自动兑换：用 ${soul} 个妖魄补了 ${n} 只「${ypKn(sp)}」`;
+    YP.noteKind = 'good';
+  }
+  // 返回买到的只数
+  return n;
+}
+// 自动用魂玉换普通残页：只在批命因「普通残页」不足时换；高级缺口买不到，直接放弃
+function ypAutoPageBuy(base, rat) {
+  // 开关关着就不动
+  if (!YP.autoPageBuy) return 0;
+  // 批命已可行就不用换
+  if (!rat || rat.ok) return 0;
+  // 游戏没有这条入口
+  if (typeof yaoBuyPage !== 'function') return 0;
+  // 缺的残页清单
+  const lack = rat.lackPages || [];
+  // 没有残页缺口（比如格子不够），换也没用
+  if (!lack.length) return 0;
+  // 只要有一条要高级，买普通补不上，直接放弃并说明
+  if (lack.some(k => ypHiReq(k))) {
+    YP.note = '自动换残页已跳过：缺的是高级（朱批）残页，魂玉只能换随机普通残页';
+    YP.noteKind = 'warn';
+    return 0;
+  }
+  // 单价读游戏平衡表，兜底 12
+  const cost = (typeof YAO_BAL === 'object' && YAO_BAL && YAO_BAL.jade && YAO_BAL.jade.page) || 12;
+  // 保留线：不低于安全阀的魂玉阈值，也不低于一次单价
+  const floor = Math.max(cost, (YP.guard && YP.guard.jade) || 0);
+  // 还缺普通残页的 key（前面已整体排除高级缺口，每轮换完重算）
+  const lackNow = () => lack.filter(k => ypPageN(k, 0) <= 0);
+  // 一次最多换多少张：每条缺口按 10 张估，最多 40 张
+  const max = Math.min(40, Math.max(1, lackNow().length) * 10);
+  // 计数
+  let n = 0, jade = 0;
+  // 是否因为魂玉低于保留线而没换
+  let low = false;
+  // 换到补齐、到上限或触到保留线为止
+  while (n < max && lackNow().length) {
+    // 留够保底线，不把魂玉花光
+    if (A.yao.jade - cost < floor) { low = true; break; }
+    // 换一张随机普通残页（游戏内部会存档）
+    const p = yaoBuyPage();
+    // 失败中止，不静默吞掉
+    if (!p || p.err) { YP.note = `自动换残页中止：${(p && p.err) || '未知原因'}`; YP.noteKind = 'warn'; break; }
+    // 计数
+    n++; jade += cost;
+    // 累计到本轮
+    YP.pageBuy.n++; YP.pageBuy.jade += cost;
+  }
+  // 一张都没换且是魂玉不够：和「缺朱批」分支一样给出说明
+  if (!n && low && lackNow().length) {
+    YP.note = '自动换残页已跳过：魂玉低于保留线';
+    YP.noteKind = 'warn';
+  }
+  // 有消耗才写说明，换到的可能是别的词条，如实说
+  if (n) {
+    // 剩余缺口条数
+    const left = lackNow().length;
+    YP.note = `自动换残页：用 ${jade} 魂玉换了 ${n} 张普通残页` + (left ? `，还差 ${left} 条没有对应残页` : '，缺口已补齐');
+    YP.noteKind = left ? 'warn' : 'good';
+  }
+  // 返回换的张数
+  return n;
+}
+// 某条残页张数：hi 为真看高级档（[普通, 高级]）
+function ypPageN(k, hi) {
+  // 残页表
+  const p = (A.yao && A.yao.pages || {})[k];
+  // 没有就是 0
+  return p ? (p[hi ? 1 : 0] || 0) : 0;
+}
+// 全壶残页总数
+function ypPagesSum() {
+  // 合计
+  let n = 0;
+  // 逐条
+  for (const k of Object.keys((A.yao && A.yao.pages) || {})) n += ypPageN(k, 0) + ypPageN(k, 1);
+  // 返回
+  return n;
+}
+// 壶里是否有人带这条（不看档位与筛选）
+function ypPotHas(k) {
+  // 逐只
+  return A.yao.pot.some(s => s.sk && s.sk.some(x => x.k === k));
+}
+// 材料全空时说明被哪道门槛筛掉
+function ypSelfWhy(base) {
+  // 计数
+  const c = { race: 0, kind: 0, apt: 0, soul: 0, grow: 0, n: 0 };
+  // 逐只（底子自己不算）
+  for (const s of A.yao.pot) {
+    // 跳过底子
+    if (s === base) continue;
+    // 总数
+    c.n++;
+    // 种族 / 五行
+    if (!ypRaceOk(s)) { c.race++; continue; }
+    // 品阶
+    if (YP.kindMin >= 0 && s.kind < YP.kindMin) { c.kind++; continue; }
+    // 资质
+    if (!ypAptGate(s)) { c.apt++; continue; }
+    // 魂
+    if (!YP.allowSoul && typeof ypIsSoul === 'function' && ypIsSoul(s)) { c.soul++; continue; }
+    // 成长
+    if (YP.gHard && !ypGrowthOk(s)) { c.grow++; continue; }
+  }
+  // 拼说明
+  const out = [];
+  if (c.race) out.push(`种族 / 五行过滤 ${c.race} 只`);
+  if (c.kind) out.push(`品阶 ${c.kind} 只`);
+  if (c.apt) out.push(`资质 ${c.apt} 只`);
+  if (c.soul) out.push(`魂 ${c.soul} 只`);
+  if (c.grow) out.push(`成长 ${c.grow} 只`);
+  // 没有可用的
+  return `${c.n} 只材料里：${out.join('、') || '没有可用材料'}`;
+}
+// 开跑前自检缓存：键覆盖全部输入（含两档残页是否有货）
+let ypSelfCk = '', ypSelfVal = null;
+// 缓存键：壶指纹 + 目标与档位 + 底子 + 各项筛选门槛 + 残页可用性
+function ypSelfKey() {
+  // 资质下限
+  const apt = YP.aptMin.join('.');
+  // 种族 / 五行
+  const race = (YP.useSp ? 1 : 0) + ':' + (YP.sp || '') + ':' + YP.wx;
+  // 底子（指定 id；自动挑的那种由壶指纹 + 目标覆盖）
+  const bid = (YP.baseId || '') + ':' + (YP.result ? YP.result.child.id : '');
+  // 残页可用性
+  const pg = [...YP.targets].sort().map(k => {
+    // 这一条的残页
+    const p = (A.yao.pages || {})[k];
+    // 普通 / 高级是否有货
+    return k + (p && p[0] > 0 ? 'L' : '') + (p && p[1] > 0 ? 'H' : '');
+  }).join(',');
+  // 拼起来
+  return [ypPotSig(), ypTargetSig(YP.targets, YP.onlyHi, YP.loSet, YP.hiSet), bid, apt, race,
+    YP.kindMin, YP.gMin, YP.gHard ? 1 : 0, YP.allowSoul ? 1 : 0, YP.scoreMode, YP.allowCoverLoss ? 1 : 0, YP.mateId || '', pg].join('|');
+}
+// 开跑前自检：只读计算，不修改任何状态（第 5 类不走 ypBookRatchet，避免每次渲染都模拟）
+function ypSelfQuick() {
+  // 状态签名
+  const ck = ypSelfKey();
+  // 命中缓存
+  if (ck === ypSelfCk && ypSelfVal) return ypSelfVal;
+  // 结果
+  const issues = [];
+  // 目标
+  const T = ypT();
+  // 壶内词条索引：key -> { n 只数, hi 是否有高级版 }，一次扫描供后面复用
+  const cnt = new Map();
+  // 逐只
+  for (const s of A.yao.pot) {
+    // 逐条词条
+    for (const x of (s.sk || [])) {
+      // 旧值
+      const o = cnt.get(x.k) || { n: 0, hi: false };
+      // 计数
+      o.n++;
+      // 见过高级
+      if (x.hi) o.hi = true;
+      // 写回
+      cnt.set(x.k, o);
+    }
+  }
+  // 第 1 类：需要高级、高级残页为 0
+  const down = [], downOnly = [];
+  // 逐条目标
+  for (const k of T) {
+    // 不需要高级或还有高级残页就不管
+    if (!ypHiReq(k) || ypPageN(k, 1) > 0) continue;
+    // 普通档有残页：直接降档可写
+    if (ypPageN(k, 0) > 0) { down.push(k); continue; }
+    // 两档残页都为 0、壶里只有普通版：也归可修（降档后靠普通版做材料）
+    const c = cnt.get(k);
+    // 只有普通版
+    if (c && c.n > 0 && !c.hi) downOnly.push(k);
+  }
+  // 有普通残页可降
+  if (down.length) issues.push({ id: 'down', level: 'fix', keys: down, text: `缺高级残页、普通档有：${down.map(ypKn).join('、')}` });
+  // 壶里只有普通版
+  if (downOnly.length) issues.push({ id: 'downonly', level: 'fix', keys: downOnly, text: `需高级但没有高级残页、壶里只有普通版：${downOnly.map(ypKn).join('、')}` });
+  // 可修项的 key 集合（后面第 3 类跳过，避免重复报）
+  const fixKeys = down.concat(downOnly);
+  // 第 2 类：两档都没有、壶里也没有（逐条）
+  const dead = T.filter(k => ypPageN(k, 0) + ypPageN(k, 1) === 0 && !cnt.has(k));
+  for (const k of dead) issues.push({ id: 'dead:' + k, level: 'block', key: k, text: `「${ypKn(k)}」普通/高级残页都没有，壶里也没有` });
+  // 第 3 类：覆盖不到（跳过已在第 2 类 / 可降档的，避免重复）
+  const cov = ypCoverage();
+  for (const k of cov.lack) {
+    // 已归到别的类
+    if (dead.indexOf(k) >= 0 || fixKeys.indexOf(k) >= 0) continue;
+    // 有残页就说明批命能写进去，不算死路
+    if (ypPageN(k, 0) + ypPageN(k, 1) > 0) continue;
+    // 壶内情况
+    const c = cnt.get(k) || { n: 0, hi: false };
+    // 文案分三种：有高级但被筛 / 只要普通也被筛 / 完全没有
+    const text = !c.n ? `「${ypKn(k)}」壶里没有来源`
+      : c.hi ? `「${ypKn(k)}」壶里有 ${c.n} 只，但被当前筛选排除`
+        : `「${ypKn(k)}」壶里有 ${c.n} 只普通版，但被当前筛选排除`;
+    // 记录
+    issues.push({ id: 'cover:' + k, level: 'block', key: k, hi: c.hi, text });
+  }
+  // 第 4 类：两个选材都为空（批命还能写就不算死路）
+  const miss = cov.base ? T.filter(k => !ypHit(cov.base, k, YP.onlyHi)) : [];
+  // 缺的每一条都有残页（任意档；不够档位的由第 1 类提示降档）→ 批命可写，不阻断
+  const writable = miss.length > 0 && miss.every(k => ypPageN(k, 0) + ypPageN(k, 1) > 0);
+  // 只有「确实缺词条」时才判断死路；词条齐但门槛不满足属于「继续炼去赌门槛」，不拦
+  if (cov.base && miss.length > 0 && !writable && !ypBestMate(ypBestCfg(cov.base)) && !ypProgressMate(ypProgCfg(cov.base))) {
+    issues.push({ id: 'nomate', level: 'block', text: '没有可用材料：' + ypSelfWhy(cov.base) });
+  }
+  // 写缓存
+  ypSelfCk = ck; ypSelfVal = issues;
+  // 返回
+  return issues;
+}
+// 只应用可自动修的部分：逐条降为普通（不碰目标集合与其它设置）
+function ypSelfApply(keys) {
+  // 改了几条
+  let n = 0;
+  // 逐条
+  for (const k of keys || []) {
+    // 已经不需要高级就跳过
+    if (!ypHiReq(k)) continue;
+    // 降为普通
+    YP.loSet.add(k); YP.hiSet.delete(k);
+    // 记进运行态（同一 key 不重复记）
+    if (!YP.selfCheck.downgrades.some(x => x.k === k)) YP.selfCheck.downgrades.push({ k, from: '高', to: '普' });
+    // 计数
+    n++;
+  }
+  // 有改动就重算方案并存配置
+  if (n) { YP.replan = true; YP.selfCheck.live = true; ypExecSave(); }
+  // 返回
+  return n;
+}
+// 自检清单的一行提示：四个页面共用
+function ypSelfLine() {
+  // 记录
+  const dg = YP.selfCheck.downgrades;
+  // 没有记录
+  if (!dg.length) return '';
+  // 本轮 / 上次
+  const when = YP.selfCheck.live ? '本轮' : '上次';
+  // 摘要
+  const brief = dg.slice(0, 3).map(x => `${ypKn(x.k)} ${x.from}→${x.to}`).join('、') + (dg.length > 3 ? ` 等 ${dg.length} 条` : '');
+  // 输出
+  return `<div class="hint" style="color:#f0d070">${when}自检自动降档 ${dg.length} 条：${ypEsc(brief)}（<a data-yp="selfopen" style="cursor:pointer">${YP.selfOpen ? '收起' : '查看'}</a>${when === '上次' ? ' · <a data-yp="selfclear" style="cursor:pointer">清除记录</a>' : ''}）</div>`;
+}
+// 自检清单
+function ypSelfList() {
+  // 当前问题
+  const list = YP.selfIssues || [];
+  // 收起
+  if (!YP.selfOpen || !list.length) return '';
+  // 逐条
+  const rows = list.map(it => {
+    // 动作
+    let act = '';
+    // 第 2 类：逐条移除
+    if (it.level === 'block' && it.key && it.id.indexOf('dead:') === 0) act = `<button class="btn" data-yp="selfrm" data-k="${ypEsc(it.key)}">移除「${ypEsc(ypKn(it.key))}」（1 条目标）</button>`;
+    // 第 3 类：有高级但被筛 → 取消过滤；只有普通版 → 直接可降档；没有来源 → 换途径
+    if (it.level === 'block' && it.key && it.id.indexOf('cover:') === 0) act = it.hi || !ypHiReq(it.key) ? `<button class="btn" data-yp="selfrace">取消种族过滤（当前：${ypEsc(YP.sp || '不限')}）</button>` : `<button class="btn" data-yp="selfdown" data-k="${ypEsc(it.key)}">把「${ypEsc(ypKn(it.key))}」降为普通</button><span class="hint">换获取途径：收妖 / 兑换 / 合成</span>`;
+    // 第 1 类：只降这一行
+    if (it.level === 'fix') act = `<button class="btn" data-yp="selfdown" data-i="${ypEsc(it.id)}">把 ${it.keys.length} 条降为普通</button>`;
+    // 第 4 类：放宽门槛
+    if (it.id === 'nomate') act = '<span class="hint">可用上面「取消种族过滤 / 品阶 / 资质」逐项放宽</span>';
+    // 行
+    return `<div class="row" style="gap:8px;align-items:center"><span>${it.level === 'block' ? '⛔' : '⚠'} ${ypEsc(it.text)}</span>${act}</div>`;
+  }).join('');
+  // 有阻断、且存在可自动修的部分：给一个「只降档」的批量按钮
+  const anyFix = list.some(x => x.level === 'fix');
+  const anyBlock = list.some(x => x.level === 'block');
+  const bulk = anyFix && anyBlock ? `<div class="row"><button class="btn" data-yp="selfapply">一键应用（只降档，不动目标）</button></div>` : '';
+  // 输出
+  return `<div style="margin:6px 0;padding:8px;border:1px solid #a04040;border-radius:6px">${rows}${bulk}</div>`;
+}
+// 开始前跑一次自检：返回 true 表示被拦住（已切到方案页并展开清单）
+function ypSelfRun(base) {
+  // 只读清单
+  let list = ypSelfQuick();
+  // 可自动修的（降档）
+  const fixes = list.filter(x => x.level === 'fix');
+  // 多行可修项一次降完，与「一键应用」语义一致
+  const fixKeys = fixes.reduce((a, x) => a.concat(x.keys), []);
+  // 默认自动降档
+  if (fixKeys.length && YP.autoDown) ypSelfApply(fixKeys);
+  // 应用后复检
+  list = ypSelfQuick();
+  // 存下来给面板
+  YP.selfIssues = list;
+  // 阻断类
+  const blocks = list.filter(x => x.level === 'block');
+  // 有阻断就停：不进执行态，running / attempts 都不动
+  if (blocks.length) {
+    // 回方案页
+    YP.step = 2;
+    // 清单展开
+    YP.selfOpen = true;
+    // 说明
+    YP.note = `开跑前自检发现 ${blocks.length} 项无法推进，按提示处理后重试`; YP.noteKind = 'bad';
+    // 重画
+    ypRender();
+    // 被拦
+    return true;
+  }
+  // 能开跑
+  return false;
+}
+function ypStart() {
+  // 开跑前自检：开始 / 继续 / 再来一轮三个入口共用；被拦住就不进执行态
+  const scBase = ypBase();
+  // 有底子且有目标才检（否则走下面的常规报错）
+  if (scBase && ypT().length && !ypStopDone() && ypSelfRun(scBase)) return;
+  // 段末暂停后按「继续」：不重置累计，直接接着炼
+  if (!YP.running && YP.result && !YP.result.matched && YP.attempts && ypCanContinue()) { ypContinue(); return; }
+  // 底子
+  const base = ypBase();
+  // 没底子
+  if (!base) { YP.note = '壶里没有可当主灵的妖灵'; YP.noteKind = 'bad'; ypRender(); return; }
+  // 没目标（可能一条都没勾）
+  if (!ypT().length) { YP.note = '先勾至少一条目标词条'; YP.noteKind = 'bad'; YP.step = 1; ypRender(); return; }
+  // 目标已达成：直接出达成结果，不再要求勾方案或继续炼
+  if (ypStopDone()) {
+    // 停循环
+    YP.running = false;
+    // 写达成结果卡
+    ypSetResult(ypMakeResult(base, '已达成', true));
+    // 自动收藏
+    if (YP.autoKeep) ypKeep(base);
+    // 说明
+    YP.note = '目标已达成：当前底子已经满足全部目标，不需要再炼'; YP.noteKind = 'good';
+    // 记到过的最远步骤
+    YP.reached = 4;
+    // 进结果页
+    YP.step = 4;
+    // 重画
+    ypRender();
+    // 结束
+    return;
+  }
+  // 本轮自动兑换计数归零
+  YP.soulBuy = { n: 0, soul: 0 };
+  // 本轮换残页计数归零
+  YP.pageBuy = { n: 0, jade: 0 };
+  // 开跑前按需用妖魄补该族妖灵（只买不超度；不足 / 壶满 / 失败都只写说明，不拦开跑）
+  ypAutoSoul(base);
+  // 没勾炼妖 + 开了自动开写：批命可行就直接开写（预算 / 安全阀 / 目标达成时停）
+  if (!YP.plans.has('fuse') && YP.plans.has('book') && YP.autoBookWrite) {
+    // 批命预估
+    let rat = ypBookRatchet(base);
+    // 普通残页不足：按需用魂玉换，换完重算
+    if (rat && !rat.ok && ypAutoPageBuy(base, rat)) rat = ypBookRatchet(base);
+    // 可行
+    if (rat && rat.ok) { YP.soulKeep = true; ypBookWriteRun(); YP.soulKeep = false; return; }
+  }
+  // 没勾炼妖方案：按实际勾选状态逐项说明
+  if (!YP.plans.has('fuse')) {
+    // 已勾方案名
+    const on = ypPlanNames(YP.plans);
+    // 逐项状态
+    const bits = [];
+    // 批命
+    if (YP.plans.has('book')) {
+      // 预估
+      const rat = ypBookRatchet(base);
+      // 记录
+      bits.push(`批命直写${rat && rat.ok ? '可行' : '不可行：' + (rat ? rat.why : '没有底子')}`);
+    }
+    // 合成
+    if (YP.plans.has('synth')) {
+      // 方案
+      const sp = ypSynthPlan();
+      // 记录
+      bits.push(`定向合成${sp.ok ? '可行（去结果页点「直接合成」）' : '不可行：' + sp.reason}`);
+    }
+    // 画押 / 兑换只是单步
+    if (YP.plans.has('lock')) bits.push('画押保底只是单步操作，不能自动连跑');
+    // 兑换
+    if (YP.plans.has('sp')) bits.push('魂玉兑换只是单步操作');
+    // 什么都没勾
+    if (!on.length) bits.push('当前没有勾选任何方案');
+    // 词条已齐但门槛没达：给出换策略方向
+    if (base && ypT().every(k => ypHit(base, k, YP.onlyHi))) bits.push('词条已经齐了，但品阶 / 资质 / 种族门槛还没满足；勾「炼妖」去赌门槛，或换一个已满足门槛的底子');
+    // 组合成一句
+    YP.note = `未勾「炼妖」；已勾：${on.join('、') || '无'}。${bits.join('；')}。勾上「炼妖」，或先处理上面不可行的项`;
+    // 标记为警告
+    YP.noteKind = 'bad';
+    // 回方案页
+    YP.step = 2;
+    // 重画
+    ypRender();
+    // 结束
+    return;
+  }
+  // 已经满足
+  if (ypMatch(base, YP.onlyHi, ypSpReq())) {
+    // 记底子
+    YP.baseId = base.id;
+    // 清零
+    YP.attempts = 0; YP.serial = 0; YP.segDone = 0; YP.dirty = false;
+    // 费用基线
+    YP.jade0 = A.yao.jade; YP.gold0 = S.gold;
+    // 残页基线与计时起点
+    YP.pages0 = ypPageStock(); YP.t0 = Date.now(); YP.a0 = 0;
+    // 说明
+    YP.note = '当前底子已经达标'; YP.noteKind = 'good';
+    // 结果卡
+    YP.last = null;
+    // 写卡片
+    ypSetResult(ypMakeResult(base, '已达标', true));
+    // 自动收藏
+    if (YP.autoKeep) ypKeep(base);
+    // 记到过的最远步骤
+    YP.reached = 4;
+    // 进结果页
+    YP.step = 4;
+    // 重画
+    ypRender();
+    // 结束
+    return;
+  }
+  // 单次费用
+  const cost = typeof yaoFuseCost === 'function' ? yaoFuseCost() : { jade: 6, gold: 0 };
+  // 资源不够
+  if (A.yao.jade < cost.jade || S.gold < cost.gold) { YP.note = '魂玉或金币不够'; YP.noteKind = 'bad'; ypRender(); return; }
+  // 没材料
+  if (!ypMats(base).length) { YP.note = '没有可用材料'; YP.noteKind = 'bad'; ypRender(); return; }
+  // 先算一次最优单步
+  const first = ypBestMate(ypBestCfg(base));
+  // 全壶覆盖
+  const cov = ypCoverage();
+  // 单次保留上限
+  const lim = ypFuseLimit(base);
+  // 单步凑不齐且并集缺词条 / 条数放不下：真的不可行
+  if ((!first || !(first.p > 0)) && (cov.lack.length || ypT().length > lim.nEff)) {
+    // 缺来源
+    if (cov.lack.length) YP.note = `壶里没有「${cov.lack.map(k => ypKn(k)).join('、')}」的来源，先看原因或换目标`;
+    // 条数放不下
+    else YP.note = `目标 ${ypT().length} 条超过单次保留上限 ${lim.nEff} 条，多轮也攒不起来；先压目标`;
+    // 颜色
+    YP.noteKind = 'bad';
+    // 展开原因
+    YP.why = true;
+    // 回方案页
+    YP.step = 2;
+    // 重画
+    ypRender();
+    // 结束
+    return;
+  }
+  // 单步凑不齐但能分步：至少要有一只材料能补缺口
+  if (!first || !(first.p > 0)) {
+    // 推进材料
+    const g = ypProgressMate(ypProgCfg(base));
+    // 连一步都推不动
+    if (!g) { YP.note = '没有能补目标词条的材料'; YP.noteKind = 'bad'; YP.step = 2; ypRender(); return; }
+  }
+  // 记底子
+  YP.baseId = base.id;
+  // 记续跑起点（只存 id / 目标，进度按实时状态算）
+  ypRunSave(base, YP.targets);
+  // 清零
+  YP.attempts = 0; YP.serial = 0; YP.segDone = 0; YP.dirty = false;
+  // 进度基线
+  YP.best = 0; YP.stall = 0;
+  // 费用基线
+  YP.jade0 = A.yao.jade; YP.gold0 = S.gold;
+  // 残页基线与计时起点
+  YP.pages0 = ypPageStock(); YP.t0 = Date.now(); YP.a0 = 0;
+  // 清说明
+  YP.note = ''; YP.noteKind = '';
+  // 方案已经按当前目标算过，去掉「已重算」提示
+  YP.replan = false;
+  // 清状态
+  YP.last = null; YP.result = null; YP.history = []; YP.trace = []; YP.mc = null; YP.mcKey = '';
+  // 进入运行
+  YP.running = true;
+  // 切到过程页
+  YP.step = 3;
+  // 存基线
+  if (typeof save === 'function') save();
+  // 重画
+  ypRender();
+  // 立刻跑
+  ypTick();
+}
+// 跑一批
+function ypTick() {
+  // 不在跑
+  if (!YP.running) return;
+  // 面板关了：只暂停，不算停止（停止必须由用户点「停止」）
+  if (!YP.open) { ypPauseNow(); return; }
+  // 主灵
+  let cur = yaoFind(YP.baseId);
+  // 没了
+  if (!cur) { ypStop('主灵不见了'); ypRender(); return; }
+  // 单次费用
+  const cost = typeof yaoFuseCost === 'function' ? yaoFuseCost() : { jade: 6, gold: 0 };
+  // 这一小步
+  let step = 0;
+  // 批内不逐次存档
+  yaoNoSave++;
+  // 出错也要恢复开关
+  try {
+    // 小步循环
+    while (step < YP_STEP && YP.segDone < YP_CHUNK && YP.running && YP.attempts < YP.limit) {
+      // 重新取主灵
+      cur = yaoFind(YP.baseId);
+      // 没了
+      if (!cur) { ypStop('主灵不见了'); break; }
+      // 资源不够
+      if (A.yao.jade < cost.jade || S.gold < cost.gold) { ypStop('魂玉或金币不够'); break; }
+      // 安全阀：资源下限
+      if (YP.guard.on) {
+        // 魂玉低于安全线
+        if (A.yao.jade - cost.jade < YP.guard.jade) { ypStop(`触发安全阀：魂玉将低于 ${YP.guard.jade}`); break; }
+        // 金币低于安全线
+        if (cost.gold > 0 && S.gold - cost.gold < YP.guard.gold) { ypStop(`触发安全阀：金币将低于 ${ypNum(YP.guard.gold)}`); break; }
+        // 朱砂检查（只有勾了画押才管）
+        if (YP.guard.cinnabar > 0 && YP.plans.has('lock') && (A.yao.cinnabar || 0) < YP.guard.cinnabar) { ypStop('触发安全阀：朱砂不足'); break; }
+      }
+      // 挑材料
+      const pick = ypBestMate(ypBestCfg(cur));
+      // 单步凑不齐就用推进材料
+      const prog = (!pick || !(pick.p > 0)) ? ypProgressMate(ypProgCfg(cur)) : null;
+      // 优先用能一次命中的材料
+      const mate = (pick && pick.p > 0 && pick.mate) ? pick.mate : (prog ? prog.mate : null);
+      // 一个都挑不出来
+      if (!mate) { ypStop(prog === null && !(pick && pick.mate) ? '没有可用材料' : '目标补不上：试试取消「只认高级」，或先用残页批命'); break; }
+      // 真炼
+      const r = yaoFuse(cur.id, mate.id);
+      // 出错
+      if (!r || r.err) { ypStop((r && r.err) || '炼妖失败'); break; }
+      // 记录
+      YP.last = r;
+      // 次数
+      YP.attempts++;
+      // 序号
+      YP.serial++;
+      // 换底子
+      YP.baseId = r.child.id;
+      // 壶内容变了：指纹缓存失效
+      ypPotDirty();
+      // 有改动
+      YP.dirty = true;
+      // 命中
+      const win = ypMatch(r.child, YP.onlyHi, ypSpReq());
+      // 记产出摘要
+      ypTrace(r.child, win);
+      // 命中就收尾
+      if (win) { ypWin(r); break; }
+      // 目标条数进展
+      const hitN = ypT().filter(k => ypHit(r.child, k, YP.onlyHi)).length;
+      // 有进展就清零连续计数
+      if (hitN > YP.best) { YP.best = hitN; YP.stall = 0; }
+      // 否则累加
+      else YP.stall++;
+      // 安全阀：连续无进展
+      if (YP.guard.on && YP.guard.stall > 0 && YP.stall >= YP.guard.stall) { ypStop(`触发安全阀：连续 ${YP.guard.stall} 次没有新增目标词条`); break; }
+      // 小步 +1
+      step++;
+      // 本段 +1
+      YP.segDone++;
+    }
+  } catch (e) {
+    // 出错就停
+    ypStop('炼妖出错：' + ((e && e.message) || e));
+  } finally {
+    // 恢复开关
+    yaoNoSave--;
+  }
+  // 段末 / 停止 / 到上限才存
+  if (YP.dirty && (YP.segDone >= YP_CHUNK || !YP.running || YP.attempts >= YP.limit)) {
+    // 存档
+    if (typeof save === 'function') save();
+    // 清脏
+    YP.dirty = false;
+  }
+  // 到上限
+  if (YP.running && YP.attempts >= YP.limit) ypStop('达到次数上限');
+  // 本段没跑满，让出事件循环
+  if (YP.running && YP.segDone < YP_CHUNK) {
+    // 只在过程页刷进度；在别的页就不动 DOM，避免打断阅读
+    if (YP.step === 3 || YP.mini) ypProgress();
+    // 下一步
+    YP.timer = setTimeout(ypTick, 0);
+    // 结束
+    return;
+  }
+  // 跑满一段：正在看过程页才停下来展示；在别的页继续跑（离开视图不等于暂停）
+  if (YP.running) {
+    // 过程页 / 悬浮条：段末停下看一眼
+    if (YP.step === 3 || YP.mini) ypPause();
+    // 其他页：清段计数继续，后台不中断
+    else {
+      // 新段
+      YP.segDone = 0;
+      // 让出事件循环再跑
+      YP.timer = setTimeout(ypTick, 0);
+    }
+  }
+  // 停止 / 命中 / 出错
+  else ypRender();
+}
+// 命中
+function ypWin(r) {
+  // 停
+  YP.running = false;
+  // 清定时器
+  if (YP.timer) { clearTimeout(YP.timer); YP.timer = 0; }
+  // 说明
+  YP.note = `命中目标 · 共炼 ${YP.attempts} 次`;
+  // 颜色
+  YP.noteKind = 'good';
+  // 记录
+  YP.last = r;
+  // 底子
+  YP.baseId = r.child.id;
+  // 壶内容变了
+  ypPotDirty();
+  // 卡片
+  ypSetResult(ypMakeResult(r.child, '命中目标', true));
+  // 自动收藏
+  if (YP.autoKeep) ypKeep(r.child);
+  // 切到结果页
+  YP.step = 4;
+  // 音效
+  if (typeof sfx === 'function') sfx('legend');
+}
+// 本段跑满，暂停
+function ypPause() {
+  // 停
+  YP.running = false;
+  // 清定时器
+  if (YP.timer) { clearTimeout(YP.timer); YP.timer = 0; }
+  // 有结果
+  if (YP.last) {
+    // 底子
+    YP.baseId = YP.last.child.id;
+    // 说明
+    YP.note = `本段结束 · 累计 ${YP.attempts} 次`;
+    // 颜色
+    YP.noteKind = '';
+    // 卡片
+    ypSetResult(ypMakeResult(YP.last.child, '本段结束', false));
+  }
+  // 有改动就存
+  if (YP.dirty) {
+    // 存档
+    if (typeof save === 'function') save();
+    // 清脏
+    YP.dirty = false;
+  }
+  // 重画
+  ypRender();
+}
+// 用结果继续
+function ypContinue() {
+  // 不能继续
+  if (!ypCanContinue()) return;
+  // 孩子
+  const child = yaoFind(YP.result.child.id);
+  // 不在了
+  if (!child) return;
+  // 底子
+  YP.baseId = child.id;
+  // 结果页「以此结果继续炼」也要先跑自检（否则改过目标会绕过）
+  if (ypSelfRun(child)) return;
+  // 续跑起点跟着孩子走
+  ypRunSave(child, YP.targets);
+  // 运行
+  YP.running = true;
+  // 新段
+  YP.segDone = 0;
+  // 继续时重新计时（暂停时间不算速度）
+  YP.t0 = Date.now(); YP.a0 = YP.attempts;
+  // 上一段已存
+  YP.dirty = false;
+  // 清说明
+  YP.note = ''; YP.noteKind = '';
+  // 回过程页
+  YP.step = 3;
+  // 重画
+  ypRender();
+  // 跑
+  ypTick();
+}
+// 停止
+// 停止前先看是否已达成：达成优先于手动停止
+function ypStopDone() {
+  // 当前底子
+  const b = ypBase();
+  // 已达成
+  return !!(b && ypMatch(b, YP.onlyHi, ypSpReq()));
+}
+function ypStop(reason) {
+  // 停
+  YP.running = false;
+  // 清定时器
+  if (YP.timer) { clearTimeout(YP.timer); YP.timer = 0; }
+  // 有改动先存
+  if (YP.dirty) {
+    // 存档
+    if (typeof save === 'function') save();
+    // 清脏
+    YP.dirty = false;
+  }
+  // 说明
+  YP.note = YP.attempts ? `${reason} · 已炼 ${YP.attempts} 次` : reason;
+  // 颜色
+  YP.noteKind = 'bad';
+  // 有产出就出卡片
+  if (YP.last) {
+    // 底子
+    YP.baseId = YP.last.child.id;
+    // 卡片
+    ypSetResult(ypMakeResult(YP.last.child, reason, false));
+    // 没达标也要收藏，否则用户在包里找不到
+    if (YP.autoKeep) ypKeep(YP.last.child);
+  }
+  // 停止后：正看过程页 / 悬浮条才跳结果；在别的页就留在原页，只给说明
+  if (YP.step === 3 || YP.mini) YP.step = 4;
+}
+// 手动停止：达成优先；无论从哪个页面触发，都结束本轮并进结果页
+function ypStopManual() {
+  // 当前底子
+  const b = ypBase();
+  // 已达成：直接出达成结果
+  if (ypStopDone()) {
+    // 停循环
+    YP.running = false;
+    // 清定时器
+    if (YP.timer) { clearTimeout(YP.timer); YP.timer = 0; }
+    // 说明
+    YP.note = '已达成目标'; YP.noteKind = 'good';
+    // 不再用旧的炼妖卡片
+    YP.last = null;
+    // 写达成结果卡
+    ypSetResult(ypMakeResult(b, '已达成', true));
+    // 自动收藏
+    if (YP.autoKeep) ypKeep(b);
+    // 进结果页
+    YP.step = 4;
+    // 续跑记录已不需要
+    ypRunClear();
+    // 完成
+    return 'done';
+  }
+  // 未达成：普通停止
+  ypStop('手动停止');
+  // 用户主动放弃，清掉续跑
+  ypRunClear();
+  // 停止后无论从哪个页面触发，都跳到结果页
+  YP.step = 4;
+  // 完成
+  return 'stop';
+}
+// 重开
+function ypReset() {
+  // 停
+  YP.running = false;
+  // 清定时器
+  if (YP.timer) { clearTimeout(YP.timer); YP.timer = 0; }
+  // 清状态
+  YP.result = null; YP.history = []; YP.serial = 0; YP.baseId = null; YP.mateId = null;
+  // 次数 / 费用
+  YP.attempts = 0; YP.segDone = 0; YP.dirty = false;
+  // 进展基线
+  YP.best = 0; YP.stall = 0;
+  // 说明
+  YP.note = ''; YP.noteKind = ''; YP.last = null;
+  // 图表
+  YP.mc = null; YP.mcKey = ''; YP.arm = '';
+  // 批命直写进度归零（避免进度条残留）
+  YP.bw = 0; YP.bwN = 0;
+  // 自检记录与清单一起清掉，新一轮从干净状态开始
+  YP.selfCheck = { downgrades: [], live: false };
+  YP.selfIssues = []; YP.selfOpen = false;
+  // 本轮计时与采样基线清掉，过程页显示「未开始」而不是「采样中」
+  YP.t0 = 0; YP.pages0 = 0; YP.a0 = 0;
+  // 诊断摘要一并清掉，避免上一轮的数据混进新一轮
+  YP.trace = [];
+  // 悬浮关掉
+  YP.mini = false;
+  // 回配置页
+  YP.step = 1;
+  // 重画
+  ypRender();
+}
+// 再来一轮：保留目标 / 底子 / 方案 / 安全阀，清掉本轮运行态，直接开跑
+function ypRedo() {
+  // 清续跑记录（lastRun / done）
+  ypRunClear();
+  // 记下要保留的配置
+  const keepBase = YP.baseId, keepHost = YP.hostId;
+  const keepT = new Set(YP.targets), keepLo = new Set(YP.loSet), keepHi = new Set(YP.hiSet);
+  const keepPlans = new Set(YP.plans), keepMate = YP.mateId;
+  // 完整重置本轮状态（会清底子与目标）
+  ypReset();
+  // 还原目标与逐条档位
+  YP.targets = keepT; YP.loSet = keepLo; YP.hiSet = keepHi;
+  // 还原底子 / 宿主 / 材料 / 方案
+  YP.baseId = keepBase; YP.hostId = keepHost; YP.mateId = keepMate; YP.plans = keepPlans;
+  // 步骤标记回到最初
+  YP.reached = 1;
+  // 清缓存
+  YP.mc = null; YP.mcKey = '';
+  // 直接进执行页
+  YP.step = 3;
+  // 重画
+  ypRender();
+  // 立即开始（安全阀、预算、目标达成停止条件都保留）
+  ypStart();
+}
+// 搜索框防抖：输入时先不回显重画，80ms 后合并成一次（窗口短于一次点击间隔，减少旧列表停留）
+let ypQTimer = 0;
+// 过程页读数节流：只影响展示，不参与选材 / 执行判定
+// display-only：ypTick / ypStepOnce / ypBookWriteRun 等执行路径一律不得读这份缓存
+let ypProgCk = '', ypProgVal = null, ypProgAt = 0;
+// 只更新进度条文字
+function ypProgress() {
+  // 消耗
+  const j = Math.max(0, YP.jade0 - A.yao.jade);
+  // 金币
+  const g = Math.max(0, YP.gold0 - S.gold);
+  // 当前主灵
+  const b = YP.baseId ? yaoFind(YP.baseId) : null;
+  // 最优材料（500ms 内同一只底子复用读数；真正选材在 ypTick 里另算，不读这里）
+  const now = Date.now();
+  // 节流键
+  const ck = b ? b.id : '';
+  // 命中节流窗口
+  let pick;
+  if (ck === ypProgCk && now - ypProgAt < 500) pick = ypProgVal;
+  // 重新算（缓存只存概率，不持有材料对象；材料可能已被消耗）
+  else { pick = b ? ypBestMate(ypBestCfg(b)) : null; ypProgCk = ck; ypProgVal = pick ? { p: pick.p } : null; ypProgAt = now; }
+  // 单次概率
+  const p = pick ? pick.p : 0;
+  // 单次费用
+  const cost = typeof yaoFuseCost === 'function' ? yaoFuseCost() : { jade: 6, gold: 0 };
+  // 期望剩余次数（几何分布无记忆，直接用 1/p）
+  const n = p > 0 ? Math.ceil(1 / p) : 0;
+  // ETA 文案
+  const eta = p > 0 ? `预计还需约 ${n} 次 / ${ypNum(n * cost.jade)} 魂玉` : '当前凑不齐目标（不可行）';
+  // 文案
+  const txt = `本段 ${YP.segDone}/${YP_CHUNK} · 累计 ${YP.attempts}/${YP.limit} 次 · 魂玉 -${ypNum(j)} · 金币 -${ypNum(g)} · ${eta}`;
+  // 目标达成度
+  const T = ypT();
+  // 底子
+  const base = b || ypBase();
+  // 已有
+  const hit = base ? T.filter(k => ypHit(base, k, YP.onlyHi)).length : 0;
+  // 达成文案
+  const mm = `${hit}/${T.length} 条`;
+  // 残页
+  const pg = ypPageStock();
+  // 所有进度行（过程页 + 悬浮条）
+  const list = document.querySelectorAll('#yfp [data-yp-progress]');
+  // 逐个更新
+  for (const el of list) el.textContent = txt;
+  // 达成度
+  const l2 = document.querySelectorAll('#yfp [data-yp-mm]');
+  // 逐个更新
+  for (const el of l2) el.textContent = mm;
+  // 残页数
+  const l3 = document.querySelectorAll('#yfp [data-yp-pg]');
+  // 逐个更新
+  for (const el of l3) el.textContent = `${pg} 张`;
+  // 已写条数
+  const hitTx = `${hit}/${T.length}`;
+  // 逐个更新
+  for (const el of document.querySelectorAll('#yfp [data-yp-hit]')) el.textContent = hitTx;
+  // 还差条数
+  const missTx = `还差 ${Math.max(0, T.length - hit)} 条`;
+  // 逐个更新
+  for (const el of document.querySelectorAll('#yfp [data-yp-miss]')) el.textContent = missTx;
+  // 已消耗（残页按本轮差额，魂玉 / 金币按实际差额）
+  const usedTx = `残页 ${Math.max(0, (YP.pages0 || 0) - pg)} 张 · 魂玉 ${ypNum(j)}${g ? ` · 金币 ${ypNum(g)}` : ''}`;
+  // 逐个更新
+  for (const el of document.querySelectorAll('#yfp [data-yp-used]')) el.textContent = usedTx;
+  // 实测每次耗时
+  const per = YP.t0 && YP.attempts > (YP.a0 || 0) ? (Date.now() - YP.t0) / (YP.attempts - (YP.a0 || 0)) : 0;
+  // 期望剩余次数
+  const remN = p > 0 ? Math.max(0, n - YP.attempts) : 0;
+  // 预计剩余文案（单步概率为 0 时不能再说「已够」）
+  const etaTx = !YP.t0 ? '未开始' : (p <= 0 ? '单步无法达成' : (remN <= 0 ? '期望次数已够' : (per > 0 ? `约 ${ypDur(remN * per)}` : '采样中')));
+  // 逐个更新
+  for (const el of document.querySelectorAll('#yfp [data-yp-eta]')) el.textContent = etaTx;
+}
+
+/* ---------- 单步操作 ---------- */
+// 批命一条
+function ypDoBook(k) {
+  // 没勾批命方案
+  if (!YP.plans.has('book')) { YP.note = '批命方案没勾选'; YP.noteKind = 'bad'; ypRender(); return; }
+  // 底子
+  const s = YP.result ? yaoFind(YP.result.child.id) : ypBase();
+  // 底子已不在壶中：明确提示，不静默返回（与 ypDoLock 对齐）
+  if (!s) { YP.note = '底子已不在壶中'; YP.noteKind = 'bad'; ypRender(); return; }
+  // 判断该不该朱批
+  const cur = s.sk.find(x => x.k === k);
+  // 已有普通就想升高级（逐条判断）
+  const hi = cur && !cur.hi && ypHiReq(k) ? 1 : 0;
+  // 执行
+  const r = typeof yaoBook === 'function' ? yaoBook(s.id, k, hi) : { err: '不可用' };
+  // 结果
+  YP.note = r && r.err ? r.err : r.kind === 'up' ? `${ypKn(k)} 升为高级` : r.kind === 'add' ? `加出新格：${ypKn(k)}` : `顶掉了：${ypKn(r.lost)} → ${ypKn(k)}`;
+  // 颜色
+  YP.noteKind = r && r.err ? 'bad' : 'good';
+  // 重画
+  ypRender();
+}
+// 画押
+function ypDoLock() {
+  // 没勾画押方案
+  if (!YP.plans.has('lock')) { YP.note = '画押方案没勾选'; YP.noteKind = 'bad'; ypRender(); return; }
+  // 底子
+  const s = YP.result ? yaoFind(YP.result.child.id) : ypBase();
+  // 用户明确选了不画押
+  if (YP.lockPick === 'none') { YP.note = '已选择不画押（方案页可改回「自动」）'; YP.noteKind = ''; ypRender(); return; }
+  // 建议
+  const k = ypLockPlan(s);
+  // 没有
+  if (!k) { YP.note = '现在没有可画押的目标'; YP.noteKind = 'bad'; ypRender(); return; }
+  // 执行
+  const r = typeof yaoLock === 'function' ? yaoLock(s.id, k) : { err: '不可用' };
+  // 说明
+  YP.note = r && r.err ? r.err : `画押：${ypKn(k)}`;
+  // 颜色
+  YP.noteKind = r && r.err ? 'bad' : 'good';
+  // 画押改变了底子状态（lock 进最优材料缓存键），显式让壶指纹失效，不只依赖 ypRender 兜底
+  if (!(r && r.err)) ypPotDirty();
+  // 重画
+  ypRender();
+}
+// 定向合成
+function ypDoSynth() {
+  // 没勾合成方案
+  if (!YP.plans.has('synth')) { YP.note = '合成方案没勾选'; YP.noteKind = 'bad'; ypRender(); return; }
+  // 方案
+  const plan = ypSynthPlan();
+  // 不可行
+  if (!plan.ok) { YP.note = '合成不可行：' + plan.reason; YP.noteKind = 'bad'; ypRender(); return; }
+  // 具体组合
+  const best = plan.best;
+  // 费用
+  const c = typeof yaoSynthCost === 'function' ? yaoSynthCost() : { jade: 20, gold: 0 };
+  // 不够
+  if (A.yao.jade < c.jade || S.gold < c.gold) { YP.note = '魂玉或金币不够'; YP.noteKind = 'bad'; ypRender(); return; }
+  // 执行
+  const r = typeof yaoSynth === 'function' ? yaoSynth(best.trio.map(m => m.id), best.spId, best.manual) : { err: '不可用' };
+  // 出错
+  if (!r || r.err) { YP.note = (r && r.err) || '合成失败'; YP.noteKind = 'bad'; ypRender(); return; }
+  // 记结果
+  YP.last = null;
+  // 底子
+  YP.baseId = r.child.id;
+  // 壶内容变了
+  ypPotDirty();
+  // 卡片
+  ypSetResult(ypMakeResult(r.child, '定向合成', ypMatch(r.child, YP.onlyHi, ypSpReq())));
+  // 记一条产出摘要
+  ypTrace(r.child, YP.result.matched);
+  // 命中就收藏
+  if (YP.autoKeep && YP.result.matched) ypKeep(r.child);
+  // 说明
+  YP.note = '合成完成'; YP.noteKind = 'good';
+  // 进结果页
+  YP.step = 4;
+  // 音效
+  if (typeof sfx === 'function') sfx('legend');
+  // 重画
+  ypRender();
+}
+// 入器
+function ypDoImbue() {
+  // 妖灵
+  const s = YP.result ? yaoFind(YP.result.child.id) : ypBase();
+  // 宿主
+  const hosts = ypHosts();
+  // 指定的或第一件
+  const host = (YP.hostId && hosts.find(x => x.id === YP.hostId)) || hosts[0];
+  // 缺东西
+  if (!s || !host) { YP.note = '没有可用的白色宿主装备'; YP.noteKind = 'bad'; ypRender(); return; }
+  // 执行
+  const r = typeof yaoImbue === 'function' ? yaoImbue(s.id, host.id) : { err: '不可用' };
+  // 出错
+  if (!r || r.err) { YP.note = (r && r.err) || '入器失败'; YP.noteKind = 'bad'; ypRender(); return; }
+  // 说明
+  YP.note = `已入器：${r.it.name || ''}`; YP.noteKind = 'good';
+  // 清结果
+  YP.result = null; YP.last = null; YP.baseId = null;
+  // 音效
+  if (typeof sfx === 'function') sfx('legend');
+  // 重画
+  ypRender();
+}
+
+/* ---------- 渲染 ---------- */
+// 注入样式
+function ypStyle() {
+  // 已经有
+  if (document.getElementById('yfp-style')) return;
+  // 建 style
+  const st = document.createElement('style');
+  // id
+  st.id = 'yfp-style';
+  // 规则
+  st.textContent = `
+/* 字号等级：全部用 em 相对 .win 的 12px 基准，随 zoom 一起缩放，不再混用 px
+   标题 1.12em / 正文 1em / 次要 .92em / 辅助 .86em / 极小 .8em */
+#yfp{position:fixed;inset:0;z-index:9000;display:none;--ypz:clamp(1,var(--z,1),2.2);color:#e6e3ee}
+#yfp.on{display:block}
+#yfp .mask{position:absolute;inset:0;background:rgba(6,5,10,.66)}
+#yfp .win{position:relative;width:calc(1000px / var(--ypz));height:calc(88vh / var(--ypz));max-width:calc(96vw / var(--ypz));max-height:calc(92vh / var(--ypz));margin:calc(4vh / var(--ypz)) auto;zoom:var(--ypz);font-family:-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;font-size:var(--fs,12px);line-height:1.5;background:#15141c;border:1px solid #3b3849;border-radius:10px;display:flex;flex-direction:column;box-shadow:0 16px 48px rgba(0,0,0,.65);overflow:hidden}
+#yfp header{display:flex;align-items:center;gap:8px;padding:7px 10px;border-bottom:1px solid #2c2a38;background:#1b1a24;flex:none;flex-wrap:wrap}
+#yfp header b{font-size:1.12em}
+#yfp header .sub{color:#8b8799;font-size:.86em}
+#yfp header .res{margin-left:auto;display:flex;gap:8px;color:#b9b5c8;font-size:.86em}
+#yfp header .res em{color:#f0d070;font-style:normal}
+#yfp .steps{display:flex;gap:3px;margin-left:4px}
+#yfp .steps .btn{padding:2px 7px;font-size:.92em}
+#yfp .steps .btn.on{background:#8a6d1f;border-color:#c9a227;color:#fff6d8}
+#yfp .body{flex:1;overflow:auto;padding:8px 10px;min-height:0}
+#yfp .grid{display:flex;flex-direction:column;gap:10px}
+#yfp .grid>div{min-width:0}
+#yfp .grid>div+div{border-top:1px dashed #2c2a38;padding-top:9px}
+#yfp h3{margin:0 0 5px;font-size:.92em;color:#a9a4bb;font-weight:600;letter-spacing:.04em}
+#yfp .hint{color:#7f7a90;font-size:.86em;margin:3px 0}
+/* 次要说明的 ? 徽标 */
+#yfp .help{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;margin-left:4px;border:1px solid #4a455e;border-radius:50%;color:#a9a4bb;font-size:10px;line-height:1;cursor:pointer;vertical-align:middle}
+/* 计算进度条 */
+#yfp .pbar{height:6px;margin:6px 0;border-radius:3px;background:#242232;overflow:hidden}
+#yfp .pbar>i{display:block;height:100%;background:linear-gradient(90deg,#5a8f6a,#8fd6a4);transition:width .2s}
+/* 可折叠标题 */
+#yfp .foldh{display:flex;align-items:center;gap:6px;cursor:pointer;user-select:none}
+#yfp .chips{border:1px solid #262433;border-radius:6px;padding:2px}
+#yfp .prog{height:8px;border-radius:4px;background:#262433;overflow:hidden}
+#yfp .prog>i{display:block;height:100%;background:linear-gradient(90deg,#c9a227,#e7c964)}
+#yfp .chip{display:inline-flex;align-items:center;gap:4px;padding:2px 7px;margin:2px;border:1px solid #3a3650;border-radius:999px;background:#211f2b;color:#cfcbdd;font-size:.86em;cursor:pointer;user-select:none}
+#yfp .chip.on{border-color:#c9a227;background:rgba(201,162,39,.18);color:#f4dd8a}
+#yfp .btn.done{border-color:#3f7a55;color:#bfe3c9}
+#yfp .chips .chip{font-size:.8em;padding:1px 6px;margin:1px}
+#yfp .chip small{color:#8d88a0;font-size:.8em}
+#yfp .chip.on small{color:#d8c37a}
+#yfp .row{display:flex;align-items:center;gap:6px;padding:3px 5px;border-radius:6px;cursor:pointer;font-size:.92em}
+#yfp .row:hover{background:#211f2b}
+#yfp .row.on{background:rgba(201,162,39,.14);outline:1px solid rgba(201,162,39,.5)}
+#yfp .row .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#yfp .row .p{color:#8fd6a4;font-size:.86em;font-variant-numeric:tabular-nums}
+#yfp .kv{display:flex;justify-content:space-between;font-size:.92em;padding:1px 0;color:#b7b2c6}
+#yfp .kv b{color:#ece9f4;font-weight:600;font-variant-numeric:tabular-nums}
+#yfp .box{border:1px solid #2f2c3d;border-radius:7px;padding:5px 8px;margin:5px 0;background:#1d1c26}
+#yfp .box.good{border-color:rgba(120,220,150,.55);background:rgba(60,160,90,.10)}
+#yfp .box.warn{border-color:rgba(240,200,90,.5);background:rgba(180,150,40,.10)}
+#yfp .box.bad{border-color:rgba(220,110,130,.5);background:rgba(160,50,70,.10)}
+#yfp .box .t{font-weight:600;font-size:.92em;margin-bottom:2px;display:flex;align-items:center;gap:5px}
+#yfp .box .d{color:#9d98ad;font-size:.86em;line-height:1.5}
+#yfp .btn{background:#262435;border:1px solid #3d3a4f;color:#d9d5e6;border-radius:6px;padding:2px 8px;font-size:.92em;cursor:pointer}
+#yfp .btn:hover{background:#302d42}
+#yfp .btn.pri{background:#8a6d1f;border-color:#c9a227;color:#fff6d8}
+#yfp .btn.danger{background:#5a2330;border-color:#8d3a4c;color:#ffd9e1}
+#yfp .btn:disabled{opacity:.4;cursor:not-allowed}
+#yfp .tag{display:inline-block;padding:0 5px;margin:1px;border-radius:4px;font-size:.8em;background:#252333;border:1px solid #3a3750;color:#c8c4d6}
+#yfp .tag.hi{border-color:#3f6fa8;color:#9ecbff}
+#yfp .tag.tgt{border-color:#c9a227;background:rgba(201,162,39,.16);color:#f6e08f}
+#yfp .tag.tgt.hi{border-color:#c9a227;color:#ffe9a3}
+#yfp .tag.miss{border-color:#8d3a4c;color:#ff9fb2}
+#yfp .tag.ign{border-color:#5a5566;color:#8d88a0;text-decoration:line-through}
+#yfp footer{flex:none;display:flex;flex-direction:column;align-items:stretch;gap:6px;padding:7px 10px;border-top:1px solid #2c2a38;background:#1b1a24}
+/* 底栏按钮行：按钮多时换行，不挤压提示 */
+#yfp .fbtns{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
+#yfp .note{display:block;font-size:.92em;color:#a9a4bb;min-width:0;line-height:1.45}
+#yfp .note.good{color:#8fd6a4}
+#yfp .note.bad{color:#ff9fb2}
+#yfp .sp{display:flex;gap:4px;align-items:center;font-size:.92em;color:#b7b2c6}
+#yfp select,#yfp input{background:#211f2b;border:1px solid #3a3750;color:#ddd9e8;border-radius:5px;padding:1px 5px;font-size:.92em;outline:none}
+#yfp .hist{width:100%;border-collapse:collapse;font-size:.8em}
+#yfp .hist td,#yfp .hist th{border-bottom:1px solid #2a2837;padding:2px 4px;text-align:left;color:#b0abbd}
+#yfp .hist th{color:#7f7a90;font-weight:500}
+#yfp .sw{display:flex;align-items:center;gap:5px;font-size:.92em;color:#b7b2c6;cursor:pointer}
+#yfp .plan{border:1px solid #2f2c3d;border-radius:7px;padding:4px 7px;margin:4px 0;background:#1d1c26}
+#yfp .plan.off{opacity:.62}
+#yfp .plan .t{font-size:.92em;display:flex;align-items:center;gap:6px}
+#yfp .plan .d{color:#8d88a0;font-size:.8em;margin-left:1.4em}
+#yfp .minibar{position:fixed;right:10px;bottom:10px;zoom:var(--ypz);display:flex;align-items:center;gap:8px;padding:5px 10px;background:#1b1a24;border:1px solid #c9a227;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.6);font:var(--fs,12px)/1.4 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;color:#e6e3ee}
+#yfp .minibar .p{color:#f0d070;font-variant-numeric:tabular-nums}
+`;
+  // 挂到 head
+  document.head.appendChild(st);
+}
+// 词条名 + 高级标记
+function ypTag(k, cls) {
+  // 高级标记
+  const hi = cls && cls.indexOf('hi') >= 0;
+  // 返回
+  return `<span class="tag ${cls || ''}">${ypEsc(ypKn(k))}${hi ? ' ↑' : ''}</span>`;
+}
+// 结果卡片
+function ypCard(res) {
+  // 没结果
+  if (!res) return '';
+  // 词条
+  let tags = '';
+  // 遍历全部词条
+  for (const x of res.child.sk) {
+    // 是否目标
+    const tgt = res.targets.indexOf(x.k) >= 0;
+    // 拼
+    tags += ypTag(x.k, [tgt ? 'tgt' : '', x.hi ? 'hi' : ''].filter(Boolean).join(' '));
+  }
+  // 缺失
+  const miss = res.missing.length ? `<div class="hint">还缺：${res.missing.map(k => ypTag(k, 'miss')).join('')}</div>` : '';
+  // 品阶
+  const kind = ypKind(res.child.kind);
+  // 预览
+  const host = ypHosts().find(x => x.id === YP.hostId) || ypHosts()[0];
+  // 预览值
+  const pv = ypPreview(yaoFind(res.child.id) || res.child, host);
+  // 预览行
+  const pvLine = pv.length && host ? `<div class="hint">按宿主 ilvl ${host.ilvl || 1} 预计：${pv.slice(0, 4).map(x => `${ypEsc(ypKn(x.k))} +${ypV1(x.v)}`).join(' · ')}</div>` : '';
+  // 返回
+  return `<div class="box ${res.matched ? 'good' : 'warn'}" data-yp-result="1">
+    <div class="t">${res.matched ? '✓ 命中目标' : (YP.running ? '上一轮产出' : (res.reason === '本段结束' ? '本段产出' : '本次产出'))}
+      <span class="tag">${kind}</span>
+      <span class="hint" style="float:right">${res.serial ? '第 ' + res.serial + ' 只' : '初始底子'}</span></div>
+    <div class="hint">资质 攻${res.child.apt[0]} 御${res.child.apt[1]} 灵${res.child.apt[2]} · 成长 ${res.child.g.toFixed(3)} · 词条 ${res.child.sk.length} 条</div>
+    <div>${tags}</div>
+    ${miss}
+    ${pvLine}
+    <div class="hint">${ypEsc(res.reason)} · 累计 ${res.attempts} 次 · 魂玉 -${ypNum(res.jadeSpent)} · 金币 -${ypNum(res.goldSpent)}${res.child.lock ? ' · 画押 ' + ypEsc(ypKn(res.child.lock)) : ''}</div>
+  </div>`;
+}
+// 最近产出表
+function ypHist() {
+  // 没记录
+  if (!YP.history.length) return '';
+  // 倒序
+  const list = YP.history.slice().reverse();
+  // 行
+  const rows = list.map(h => {
+    // 摘要
+    const sum = h.sk.slice(0, 4).map(x => ypEsc(ypKn(x.k)) + (x.hi ? '↑' : '')).join('、') + (h.sk.length > 4 ? ' …' : '');
+    // 返回
+    return `<tr><td>${h.serial}</td><td>${ypKind(h.kind)}</td><td>${h.matched ? '✓' : ''}</td><td>${sum}</td></tr>`;
+  }).join('');
+  // 返回
+  return `<h3>最近产出</h3><table class="hist"><tr><th>#</th><th>品阶</th><th></th><th>词条</th></tr>${rows}</table>`;
+}
+// 方案中文名
+const YPM = { sp: '兑换', book: '批命', lock: '画押', synth: '合成', fuse: '炼妖' };
+// 方案数据：概率、期望、各方案可行性
+function ypPlanData() {
+  // 底子
+  const base = ypBase();
+  // 最优材料：展示口径不做「补缺口」硬门槛，避免没有能一步补齐的材料时读数全空
+  const pick = base ? ypBestMate(ypBestCfg(base, true)) : null;
+  // 单次概率
+  const p = pick ? pick.p : 0;
+  // 单次费用
+  const cost = typeof yaoFuseCost === 'function' ? yaoFuseCost() : { jade: 6, gold: 0 };
+  // 期望次数
+  const need = p > 0 ? 1 / p : 0;
+  // 可用材料数
+  const mats = base ? ypMats(base).length : 0;
+  // 合成
+  const syn = ypSynthPlan();
+  // 批命
+  const book = base ? ypBookPlan(base) : [];
+  // 画押
+  const lock = base ? ypLockPlan(base) : null;
+  // 种族要求
+  const spId = ypSpReq();
+  // 该族妖魄
+  const soul = spId && A.yao.soul ? (A.yao.soul[spId] || 0) : 0;
+  // 兑换需要多少
+  const essence = (typeof YAO_BAL !== 'undefined' && YAO_BAL.essence && YAO_BAL.essence.need) || 10;
+  // 合成费用
+  const scost = typeof yaoSynthCost === 'function' ? yaoSynthCost() : { jade: 20, gold: 0 };
+  // 全壶覆盖
+  const cov = ypCoverage();
+  // 单次保留上限
+  const lim = ypFuseLimit(base);
+  // 批命直写的真实期望（条数棘轮）
+  const ratchet = ypBookRatchet(base);
+  // 返回
+  return { base, pick, p, cost, need, mats, syn, book, lock, spId, soul, essence, scost, cov, lim, ratchet };
+}
+// 当前勾选组合能不能达成目标
+function ypCombo(d) {
+  // 勾选判断
+  const on = id => YP.plans.has(id);
+  // 参与判定的目标
+  const T = ypT();
+  // 一条目标都没有
+  if (!T.length) {
+    // 没勾
+    return { ok: false, why: '还没勾选目标词条' };
+  }
+  // 单次保留上限
+  const lim = d.lim || ypFuseLimit(d.base);
+  // 魂当底子：只能批命/拓印，炼妖和合成都不吃它
+  if (d.base && ypIsSoul(d.base)) {
+    // 还缺几条
+    const need = T.filter(k => !ypHit(d.base, k, YP.onlyHi));
+    // 已齐
+    if (!need.length) return { ok: true, how: '魂底子已经带齐目标：先画押关键条，再入器' };
+    // 残页够不够
+    const pgOk = need.every(k => { const p = (A.yao.pages || {})[k]; return !!(p && (p[0] + p[1] > 0)); });
+    // 不可行说明
+    return { ok: false, why: `魂不能当主灵炼妖（yao.js:280 直接拒绝），炼妖/合成对这只无效；还缺 ${need.length} 条，${pgOk ? '只能用批命逐条补，失败会顶掉未画押词条' : '其中一部分没有残页，补不齐，换底子或减目标'}` };
+  }
+  // 合成确定性
+  if (on('synth') && d.syn.ok) return { ok: true, how: '定向合成必定带上全部目标（100%）' };
+  // 批命直写：条数只增不减（失败只顶掉一条，条数不变），所以按「期望残页」判，不按连乘概率判
+  const rat = d.ratchet;
+  if (on('book') && rat && rat.ok && ypPageStock() >= rat.pages) {
+    return { ok: true, how: `批命直写：条数只增不减，期望 ${rat.pages} 张残页（中位 ${rat.p50} / 90% 分位 ${rat.p90}；普通 p90 ${rat.p90Lo} / 高级 p90 ${rat.p90Hi}），0 魂玉` };
+  }
+  // 残页不够 / 缺残页：只在「只勾了批命」时直接下结论，否则继续看别的方案
+  if (on('book') && rat && rat.ok && YP.plans.size === 1) {
+    return { ok: false, why: `批命直写可行，但残页不够：期望 ${rat.pages} 张，现有 ${ypPageStock()} 张，还差 ${rat.pages - ypPageStock()} 张` };
+  }
+  // 批命不可行的具体原因（缺残页 / 超格）
+  if (on('book') && rat && !rat.ok && rat.why && YP.plans.size === 1) {
+    return { ok: false, why: rat.why };
+  }
+  // 兼容旧的连乘口径（只用于展示）
+  const able = d.book.filter(x => x.has);
+  const miss = d.base ? T.filter(k => !ypHit(d.base, k, YP.onlyHi)) : T;
+  // 残页够不够补满
+  const bookCover = on('book') && miss.length > 0 && able.length >= miss.length;
+  // 连续批命的累计成功率
+  const chain = bookCover ? ypBookChain(d.base, miss.length) : 0;
+  // 成功率太低就不算「可行」，只在原因里说明
+  if (bookCover && chain >= .01) return { ok: true, how: `批命 ${miss.length} 次可补齐（累计成功率约 ${ypPct(chain)}，每次失败会顶掉一条，建议先画押）` };
+  // 炼妖：单步就能凑齐
+  if (on('fuse') && d.p > 0) return { ok: true, how: `炼妖单次 ${ypPct(d.p)}，期望 ${d.need.toFixed(1)} 次` };
+  // 炼妖：单步凑不齐，还要看条数放不放得下
+  if (on('fuse') && d.cov && !d.cov.lack.length) {
+    // 条数超过单次能稳定保留的上限
+    if (T.length > lim.nEff) {
+      // 返回不可行，写清数字
+      return { ok: false, why: `目标 ${T.length} 条放不下：单次最多稳定保留 ${lim.nEff} 条（底子 ${lim.bN} + 最肥材料 ${lim.mMax}），多轮炼妖的主灵会稳定在 4 条左右` };
+    }
+    // 这一步先补几条
+    const g = d.base ? ypProgressMate(ypProgCfg(d.base)) : null;
+    // 还差几条
+    const left = d.base ? T.filter(k => !ypHit(d.base, k, YP.onlyHi)).length : T.length;
+    // 返回
+    return { ok: true, multi: true, how: `分步炼妖：单步只补 ${g ? g.gain : 1} 条，还差 ${left} 条；需要在 ${lim.nEff} 条以内才攒得起来` };
+  }
+  // 不行：给一句最短的原因
+  let why;
+  // 两种产出方案都没勾
+  if (!on('fuse') && !on('synth')) why = '没勾「炼妖」或「合成」，没有能产出妖灵的方案';
+  // 全壶没有来源（残页能补时一并说明，避免误以为完全没救）
+  else if (d.cov && d.cov.lack.length) why = `壶里没有「${d.cov.lack.slice(0, 3).map(k => ypKn(k)).join('、')}」的妖灵来源` + (bookCover ? `；残页可补，但 ${miss.length} 连批命累计只有 ${ypPct(chain)}` : '');
+  // 没材料
+  else if (!d.mats) why = '没有可用材料（收藏 / 誓约 / 魂 / 画押 都不参与）';
+  // 批命能补但成功率太低
+  else if (bookCover) why = `批命虽能补齐 ${miss.length} 条，但连续成功 ${miss.length} 次的累计概率只有 ${ypPct(chain)}`;
+  // 目标过多
+  else if (T.length > lim.nEff) why = `目标 ${T.length} 条超过单次上限 ${lim.nEff} 条`;
+  // 其他
+  else why = '勾选的方案在当前库存下达不成目标';
+  // 返回
+  return { ok: false, why };
+}
+// 批命某条能把单次概率从多少提到多少
+function ypBookGain(base) {
+  // 结果
+  const out = [];
+  // 没底子
+  if (!base) return out;
+  // 残页
+  const P = (A.yao && A.yao.pages) || {};
+  // 当前概率
+  const before = (ypBestMate(ypBestCfg(base)) || { p: 0 }).p;
+  // 缺的目标
+  for (const k of ypT()) {
+    // 已有就不算
+    if (ypHit(base, k, YP.onlyHi)) continue;
+    // 残页
+    const pg = P[k];
+    // 要高级还是普通（逐条判断）
+    const needHi = ypHiReq(k) ? 1 : 0;
+    // 没有可用残页
+    if (!pg || !((pg[needHi] || 0) > 0)) continue;
+    // 克隆底子并补上这条
+    const clone = { id: base.id, sp: base.sp, kind: base.kind, apt: base.apt, g: base.g, lock: base.lock, sk: base.sk.concat([{ k, hi: needHi }]) };
+    // 批命后的概率
+    const after = (ypBestMate(ypBestCfg(clone)) || { p: 0 }).p;
+    // 记下来
+    out.push({ k, before, after, needHi });
+  }
+  // 返回
+  return out;
+}
+// 不可行的逐条原因 + 可执行建议（带量化）
+function ypReasons(d) {
+  // 数据
+  const D = d || ypPlanData();
+  // 主灵
+  const base = D.base;
+  // 覆盖
+  const cov = D.cov;
+  // 结果
+  const out = [];
+  // 没勾目标
+  if (!YP.targets.size) out.push({ t: '还没勾选任何目标词条', s: '在「1 目标」页点词条芯片，或粘贴装备文本导入' });
+  // 没底子
+  if (!base) out.push({ t: '壶里没有可当主灵的妖灵', s: '先留一只没收藏、没誓约的妖灵当主灵' });
+  // 没材料
+  if (base && !D.mats) out.push({ t: '没有可用材料', s: '收藏 / 誓约 / 魂 / 画押 的妖灵都不参与炼妖；解掉其中一只的限制，或取消种族过滤' });
+  // 逐条目标
+  for (const k of ypT()) {
+    // 全壶记录
+    const o = cov.all.get(k);
+    // 主灵已有（逐条档位）
+    const onBase = !!base && base.sk.some(x => x.k === k && (!ypHiReq(k) || x.hi));
+    // 全壶完全没有
+    if (!o) {
+      // 这条的残页：按普通 / 高级分档
+      const pg = (A.yao && A.yao.pages && A.yao.pages[k]) || null;
+      // 普通（生死簿）张数
+      const lo = pg ? (pg[0] || 0) : 0;
+      // 高级（朱批）张数
+      const hi = pg ? (pg[1] || 0) : 0;
+      // 按目标档位写清楚够不够：要高级就不能拿普通的充数
+      const tier = ypHiReq(k)
+        ? (hi > 0 ? `高级残页 ${hi} 张，够批命写；` : `高级残页 0 张、普通 ${lo} 张——普通残页不能升成高级，朱批只能靠精英 / 秘境 / 幽冥掉落，或把这条降为普通；`)
+        : (lo > 0 ? `普通残页 ${lo} 张，够批命写；` : `普通残页 0 张、高级 ${hi} 张——高级残页不能当普通用，需刷生死簿残页，或把这条改成高级；`);
+      out.push({ t: `「${ypKn(k)}」在壶里没有任何来源`, s: `全壶 ${A.yao.pot.length} 只里 0 只带这条；${tier}也可以去收带「${ypKn(k)}」的妖灵，或换掉这条目标`, k: ypReasonDownOk(k) ? k : '' });
+      // 下一条
+      continue;
+    }
+    // 主灵已经有，来源判断跳过
+    if (onBase) continue;
+    // 条件过滤后拿不到
+    if (!cov.union.has(k)) {
+      // 全壶带这条的只数
+      const all = (o.ids || []).length;
+      // 高级只数
+      const hiN = (o.ids || []).filter(id => { const s = yaoFind(id); return s && s.sk.some(x => x.k === k && x.hi); }).length;
+      // 来源种族
+      const sps = [...new Set((o.ids || []).map(id => { const s = yaoFind(id); return s ? s.sp : ''; }).filter(Boolean))].map(id => yaoSilentName(id));
+      // 这条的高级（朱批）残页张数
+      const hiPg = ypPageN(k, 1);
+      // 有高级但被排除
+      if (o.hi > 0) out.push({ t: `「${ypKn(k)}」有高级来源，但都被过滤掉了`, s: `全壶 ${all} 只带（高级 ${hiN} 只），可用 0 只；检查种族限制与收藏/誓约状态` + (sps.length ? `（带这条的是 ${sps.join('、')}）` : '') });
+      // 只有普通
+      else out.push({ t: `「${ypKn(k)}」只有普通版，当前要求高级`, s: `全壶 ${all} 只带这条，可用 0 只；朱批残页现有 ${hiPg} 张，够的话批命 1 张就能升高级，否则取消「只认高级」`, k: ypReasonDownOk(k) ? k : '' });
+    }
+  }
+  // 合成不可行
+  if (!D.syn.ok) out.push({ t: `定向合成不可行：${D.syn.reason}`, s: '先合成一次减少缺口，或把目标压到 3 条以内' });
+  // 妖魄不够
+  if (D.spId && D.soul < D.essence) out.push({ t: `妖魄不够兑换：${D.soul}/${D.essence}`, s: `还差 ${D.essence - D.soul} 妖魄；继续分解同族妖灵，或取消种族限制` });
+  // 目标条数超过单次可保留上限
+  const lim = D.lim || ypFuseLimit(base);
+  if (base && ypT().length > lim.nEff) out.push({ t: `目标 ${ypT().length} 条，超过单次能稳定保留的 ${lim.nEff} 条`, s: `底子 ${lim.bN} 条 + 最肥材料 ${lim.mMax} 条 → 池约 ${lim.uMax} 条；权重 10% 以上的档最多保留 ${lim.nEff} 条，多轮炼妖的主灵会稳定在 4 条左右，攒不到 ${ypT().length} 条` });
+  // 单只材料覆盖不足（参考信息）
+  if (base && lim.cover < ypT().length) out.push({ t: `最后一步需要主灵 + 材料一次覆盖 ${ypT().length} 条，目前单只材料最多提供 ${lim.cover} 条`, s: `所以要先把其中 ${ypT().length - lim.cover} 条攒到主灵身上；可主灵每次只保留约 ${lim.nEff} 条，这就是卡点` });
+  // 批命单条提升
+  const gains = ypBookGain(base).filter(g => g.after > 0);
+  for (const g of gains) out.push({ t: `批命「${ypKn(g.k)}」后单次概率 ${ypPct(g.before)} → ${ypPct(g.after)}`, s: `消耗 1 张残页；在「2 方案 → 批命」点一下就能升${g.needHi ? '高级' : '格'}，再回来跑` });
+  // 缺的词条没有残页
+  const missNow = base ? ypT().filter(k => !ypHit(base, k, YP.onlyHi)) : [];
+  // 有残页的
+  const withPage = D.book.filter(x => x.has);
+  // 缺词条且一张残页都没有
+  if (missNow.length && !withPage.length) out.push({ t: `缺的 ${missNow.length} 条词条都没有对应残页`, s: '去刷朱批残页，或改为炼妖/合成产出' });
+  // 残页够但单条批命救不回来
+  if (!gains.length && missNow.length > 1 && withPage.length >= missNow.length) out.push({ t: `批命可逐条补 ${missNow.length} 条，但要连续成功 ${missNow.length} 次`, s: `累计成功率约 ${ypPct(ypBookChain(base, missNow.length))}；从 ${base ? base.sk.length : 0} 条加到 ${(base ? base.sk.length : 0) + missNow.length} 条，每次失败都会顶掉一条已有词条，建议先画押保住一条` });
+  // 目标压小后的真实概率
+  const trims = ypTrimSuggest(base).slice(0, 2);
+  for (const g of trims) out.push({ t: `把目标压到 ${g.n} 条后单次约 ${ypPct(g.p)}`, s: `建议保留：${g.keys.map(k => ypKn(k)).join('、')}；期望约 ${(1 / g.p).toFixed(1)} 次` });
+  // 合成可行时给出具体三只
+  if (D.syn.ok) out.push({ t: '定向合成可以 100% 收尾', s: `用 ${D.syn.best.trio.map(s => yaoName(s)).join(' / ')} 三只，自动必带 ${D.syn.best.auto.length} 条 + 手选 ${D.syn.best.manual.length} 条` });
+  // 魂玉不够单次
+  if (D.cost && A.yao.jade < D.cost.jade) out.push({ t: `魂玉不够一次炼妖：${A.yao.jade}/${D.cost.jade}`, s: `先攒到至少 ${D.cost.jade} 魂玉` });
+  // 没有任何具体原因
+  if (!out.length) out.push({ t: '勾选的方案组合在当前库存下达不成目标', s: '勾上「炼妖」兜底，或点「按推荐勾选」' });
+  // 返回
+  return out;
+}
+// 这条目标就地降为普通是否能解决：要高级，且普通残页能写 / 壶里有可用普通版
+function ypReasonDownOk(k) {
+  // 不需要高级就没有降档一说
+  if (!k || !ypHiReq(k)) return false;
+  // 普通残页够批命写进去
+  if (ypPageN(k, 0) > 0) return true;
+  // 壶里有能当主灵或材料的普通版
+  const b = ypBase();
+  // 可用池
+  const list = b ? [b, ...ypMats(b)] : [];
+  // 找普通版
+  return list.some(s => s && s.sk.some(x => x.k === k && !x.hi));
+}
+// 降档后的底栏文案：按重算结果区分「已可行」与「仍不可行」
+function ypDownNote(k, d) {
+  // 组合是否已经可行（ypPlanData 不返回 combo，必须现算）
+  const c = ypCombo(d);
+  // 重算后的原因
+  const nr = ypReasons(d);
+  // 仍不可行：直接给下一条与做法
+  if (!c.ok && nr.length) return { note: `已把「${ypKn(k)}」降为普通；仍不可行：${nr[0].t}；下一步：${nr[0].s}`, kind: 'warn' };
+  // 已可行
+  return { note: `已把「${ypKn(k)}」降为普通，方案已重算`, kind: 'good' };
+}
+// 把单条目标降为普通：语义等同目标页的手动切换，一次只降这一条
+function ypDownOne(k) {
+  // 降了也没用的不给降，避免白点
+  if (!ypReasonDownOk(k)) return false;
+  // 只动这一条
+  YP.loSet.add(k); YP.hiSet.delete(k);
+  // 目标档位变了，方案要重算
+  ypTargetChanged();
+  // 手动操作：清掉自检自动降档记录，不冒充自检
+  YP.selfCheck = { downgrades: [], live: false };
+  // 落盘，重开后仍生效
+  ypExecSave();
+  // 成功
+  return true;
+}
+// 时间戳：20261112_2130
+function ypStamp() {
+  // 现在
+  const d = new Date();
+  // 补零
+  const p = n => String(n).padStart(2, '0');
+  // 返回
+  return `${d.getFullYear()}${p(d.getMonth() + 1)}${p(d.getDate())}_${p(d.getHours())}${p(d.getMinutes())}`;
+}
+// 诊断数据：配置 + 概率中间量 + 各方案可行性 + 最近产出 + 根因
+function ypDiag() {
+  // 数据
+  const d = ypPlanData();
+  // 底子
+  const base = d.base;
+  // 最优材料
+  const mate = d.pick ? d.pick.mate : null;
+  // 单次概率中间量
+  const ft = ypFuseTrace(base, mate);
+  // 蒙特卡洛诊断（精确模式下为 null）
+  const mcDiag = mate ? ypMCDiag(base, mate) : null;
+  // 词条统计
+  const stat = ypAffixStat();
+  // 残页
+  const pages = (A.yao && A.yao.pages) || {};
+  // 宿主
+  const hosts = ypHosts();
+  // 选定宿主
+  const host = (YP.hostId && hosts.find(x => x.id === YP.hostId)) || hosts[0] || null;
+  // 种族计数
+  const bySp = {};
+  // 扫可用材料
+  for (const s of d.cov.mats) bySp[s.sp] = (bySp[s.sp] || 0) + 1;
+  // 组合结论
+  const combo = ypCombo(d);
+  // 推进材料排行（验证 gain 到底能不能 >1）
+  const progTop = base ? ypProgressTop(base, 3) : [];
+  // 一次性取最优推进材料，避免重复扫描
+  const prog = base ? ypProgressMate(ypProgCfg(base)) : null;
+  // 压目标后的真实概率（带期望次数）
+  const trims = (base ? ypTrimSuggest(base) : []).map(x => ({ n: x.n, keys: x.keys, p: x.p, mate: x.mate, expect: Math.round(1 / x.p) }));
+  // 批命缺几条
+  const missN = base ? ypT().filter(k => !ypHit(base, k, YP.onlyHi)).length : 0;
+  // 批命累计成功率
+  const chain = base && missN > 1 ? ypBookChain(base, missN) : 0;
+  // 返回
+  return {
+    tool: 'yao_plan_fuse',
+    uiVersion: YP_VER,
+    modVersion: YP_VER,
+    generatedAt: new Date().toISOString(),
+    game: {
+      version: (typeof GAME_VER !== 'undefined' && GAME_VER) || (typeof VERSION !== 'undefined' && VERSION) || 'unknown',
+      jade: A.yao.jade,
+      gold: S.gold,
+      cinnabar: A.yao.cinnabar || 0,
+      soul: A.yao.soul || {},
+      pot: A.yao.pot.length,
+      cap: typeof yaoCap === 'function' ? yaoCap() : 0,
+      pages: Object.keys(pages).reduce((n, k) => n + (pages[k][0] || 0) + (pages[k][1] || 0), 0),
+    },
+    targets: [...YP.targets].map(k => ({
+      key: k,
+      name: ypKn(k),
+      requireHi: ypHiReq(k),
+      inPot: stat.has(k) ? stat.get(k).n : 0,
+      inPotHi: stat.has(k) ? stat.get(k).hi : 0,
+      onBase: !!base && base.sk.some(x => x.k === k),
+      union: d.cov.union.has(k),
+      pages: pages[k] ? (pages[k][0] || 0) + (pages[k][1] || 0) : 0,
+    })),
+    settings: {
+      onlyHi: YP.onlyHi,
+      kindMin: YP.kindMin,
+      aptMin: YP.aptMin,
+      useSp: YP.useSp,
+      sp: YP.sp,
+      plans: ['sp', 'book', 'lock', 'synth', 'fuse'].reduce((o, id) => { o[id] = YP.plans.has(id); return o; }, {}),
+      step: YP.step,
+      limit: YP.limit,
+      autoKeep: YP.autoKeep,
+      sortMode: YP.sortMode,
+      targetSource: YP.src,
+    },
+    paste: YP.pasteData ? {
+      name: YP.pasteData.name,
+      slot: YP.pasteData.slot,
+      affixes: YP.pasteData.affixes.length,
+      keys: YP.pasteData.keys,
+      gems: YP.pasteData.gems,
+      dup: YP.pasteData.dup,
+      unknown: YP.pasteData.unknown,
+      msg: YP.pasteMsg,
+    } : null,
+    // 宿主固有剔除：dataSource 说明这套判定是从哪儿来的
+    inherent: {
+      dataSource: 'items.js genItem(): it.imp 只在 t==="offhand" 生成，orb→dmgPct / quiver→ias / shield→无；职业表见 web/heroes/*.js，孟萤见 dlc/yao/envoy.js:141',
+      slot: YP.pasteData ? (ypSlotOf(YP.pasteData.slot || '') || ypSlotOf(YP.pasteData.name || '')) : '',
+      bname: YP.pasteData ? ypBaseName(YP.pasteData.name || YP.pasteData.slot || '') : '',
+      offKind: YP.pasteData ? ypOffKind(ypBaseName(YP.pasteData.name || YP.pasteData.slot || '')) : '',
+      cut: (YP.pasteCut || []).map(x => ({ k: x.k, text: x.text, why: x.why, sure: !!x.sure })),
+      suspect: (YP.pasteSuspect || []).map(x => ({ k: x.k, text: x.text, why: x.why })),
+    },
+    capCheck: Object.assign({}, ypCapCheck(ypT())),
+    base: base ? { id: base.id, name: yaoName(base), sp: base.sp, kind: base.kind, apt: base.apt, g: base.g, lock: base.lock, sk: base.sk.map(x => x.k + (x.hi ? '↑' : '')) } : null,
+    host: host ? { id: host.id, name: host.name || host.bname || '', slot: host.t, ilvl: host.ilvl || 1 } : null,
+    // 宿主候选：0 只 = 背包里没有可入器的白装；>0 但 host 为空 = 用户没选
+    hostPool: { candidates: hosts.length, picked: YP.hostId || '', reason: hosts.length ? (YP.hostId ? '' : '有候选但未选定') : '背包里没有可入器的宿主（白装 / 无器灵 / 部位合法）' },
+    materials: { usable: d.cov.mats.length, bySpecies: bySp, excludedBySpecies: !!ypSpReq() },
+    // 部位预检 + 灵技/秘技共用格子预算
+    slotBudget: ypSlotBudget(),
+    hostSlots: ypHostSlots(),
+    // 教程对齐：成长门槛 / 魂保护 / 先升高级
+    growth: Object.assign({ gMin: YP.gMin, hard: YP.gHard, allowSoul: YP.allowSoul, scoreMode: YP.scoreMode, allowCoverLoss: YP.allowCoverLoss }, ypPoolStat()),
+    bookUpgrade: ypBookUp(base),
+    ling: base ? { pow: ypLingPow(base), lingF: 1 + ypLingPow(base) / 100, plusM15: ypPlusM(15) } : null,
+    fuse: {
+      mateId: mate ? mate.id : null,
+      p: d.p,
+      // 概率算法：exact = 精确超几何；mc = 池超过上限后的蒙特卡洛
+      approxMethod: mate ? ypProbMethod(base, mate) : 'n/a',
+      // 蒙特卡洛统计量：mcRuns 抽样次数 / mcSE 标准误（0~1） / mcP 抽样概率
+      mcRuns: mcDiag ? mcDiag.runs : 0,
+      mcSE: mcDiag ? mcDiag.se : 0,
+      mcP: mcDiag ? mcDiag.p : 0,
+      expect: d.need,
+      cost: d.cost,
+      trace: ft,
+      limit: d.lim,
+      targetCount: ypT().length,
+      cover: d.lim.cover,
+      fallback: d.p > 0 ? '' : (d.cov.lack.length ? '全壶并集缺目标，无法靠轮次合并' : (ypT().length > d.lim.nEff ? `目标条数 ${ypT().length} > 单次稳定保留 ${d.lim.nEff}，多轮攒不起来` : '单步凑不齐，走分步合并（先补缺口）')),
+      progressMate: prog ? { id: prog.mate.id, gain: prog.gain } : null,
+      // 推进材料前三名：gain 恒为 1 说明材料词条太散，一次只能补一条
+      progressTop: progTop,
+      progressGainMax: progTop.length ? progTop[0].gain : 0,
+      trim: trims,
+    },
+    runState: {
+      // 炼妖是否在跑
+      running: YP.running,
+      // 本轮次数
+      attempts: YP.attempts,
+      // 次数上限
+      limit: YP.limit,
+      // 本段已炼次数
+      segDone: YP.segDone,
+      // 本轮最多命中条数
+      bestHit: YP.best,
+      // 连续没进展次数
+      stall: YP.stall,
+      // 批命直写预算张数（0 = 没在写）
+      bw: YP.bw,
+      // 批命直写已写张数
+      bwN: YP.bwN,
+      // 本轮用魂玉换普通残页的张数与消耗
+      pageBuy: { n: YP.pageBuy.n, jade: YP.pageBuy.jade },
+      // 定时器只导出是否存在与间隔，不导出函数本身；loop 指明是哪条链
+      timer: { on: !!(YP.timer || YP.bw > 0), ms: 0, loop: YP.timer ? 'fuse' : (YP.bw > 0 ? 'book' : 'none') },
+      // 当前状态说明与颜色
+      note: YP.note,
+      noteKind: YP.noteKind,
+    },
+    guard: {
+      on: YP.guard.on,
+      jade: YP.guard.jade,
+      gold: YP.guard.gold,
+      cinnabar: YP.guard.cinnabar,
+      stall: YP.guard.stall,
+      wouldTrigger: !YP.guard.on ? '' : (A.yao.jade <= YP.guard.jade ? '魂玉低于下限' : (S.gold <= YP.guard.gold ? '金币低于下限' : (YP.guard.cinnabar > 0 && YP.plans.has('lock') && (A.yao.cinnabar || 0) < YP.guard.cinnabar ? '朱砂低于下限' : ''))),
+    },
+    bookChain: missN > 1 ? {
+      missing: missN,
+      pages: d.book.filter(x => x.has).length,
+      // 现有残页总数（够不够刷完这一串）
+      owned: Object.keys(pages).reduce((n, k) => n + (pages[k][0] || 0) + (pages[k][1] || 0), 0),
+      chance: chain,
+      // 期望批命次数（每次吃 1 张残页）
+      expect: chain > 0 ? Math.round(1 / chain) : 0,
+      // 这条估算只乘了「加格率」，没算「加出来正好是要的那条」，所以是乐观下界
+      note: '这是旧口径（按连续成功连乘），仅作对照；真实机制是条数只增不减，见 bookRatchet',
+    } : null,
+    // 批命直写的真实期望：失败只替换一条，条数不变
+    bookRatchet: d.ratchet ? {
+      ok: d.ratchet.ok,
+      why: d.ratchet.why,
+      pages: d.ratchet.pages,
+      p50: d.ratchet.p50,
+      p90: d.ratchet.p90,
+      cap: d.ratchet.cap,
+      room: d.ratchet.room,
+      mi: d.ratchet.mi,
+      start: d.ratchet.start,
+      need: d.ratchet.need,
+      stock: ypPageStock(),
+      // 未画押条数：画押的那条不会被顶掉，其余都可能被替换
+      unlocked: d.base ? d.base.sk.filter(x => x.k !== d.base.lock).length : 0,
+      // 只剩 1 条未画押时的边界警告（与 5.2 ⑦ 对应）
+      unlockedWarn: (ypBookPlan(d.base) || {}).warn || '',
+    } : null,
+    // 底子路线建议（与 5.2 ⑥ 对应）：魂底子重合度与省下的高级残页
+    baseAdv: (() => {
+      // 复用同一套判定
+      const a = ypBaseAdv();
+      // 没底子
+      if (!a) return null;
+      // 返回
+      return { soul: a.soul, soulOverlap: a.soulOverlap, soulPagesSaved: a.hi, upCost: a.upCost, recommend: a.soul ? a.soulOk : true };
+    })(),
+    plans: {
+      sp: { on: YP.plans.has('sp'), spId: d.spId, soul: d.soul, need: d.essence },
+      book: d.book.map(x => ({ key: x.key || x.k, name: ypKn(x.k), hasPage: x.has, needHi: x.needHi, onBase: x.cur })),
+      lock: { on: YP.plans.has('lock'), pick: d.lock, jade: A.yao.jade, cinnabar: A.yao.cinnabar || 0 },
+      synth: { on: YP.plans.has('synth'), ok: d.syn.ok, reason: d.syn.reason, cost: d.scost, candidates: d.cov.mats.length, autoNeeded: Math.max(0, ypT().length - 3) },
+      fuse: { on: YP.plans.has('fuse'), p: d.p, mats: d.mats },
+    },
+    synthDetail: d.syn.best ? {
+      ok: d.syn.ok,
+      // true = 只是「最接近」的参考组合，不满足手选上限，不能当真执行
+      near: !!d.syn.best.near,
+      manualMax: 3,
+      ids: d.syn.best.trio.map(s => s.id),
+      auto: d.syn.best.auto,
+      manual: d.syn.best.manual,
+      autoCount: d.syn.best.auto.length,
+      manualCount: d.syn.best.manual.length,
+      unionSize: new Set(d.syn.best.trio.flatMap(m => m.sk.map(x => x.k))).size,
+      candidates: A.yao.pot.filter(s => !s.keep && !s.bind && !(typeof yaoIsSoul === 'function' && yaoIsSoul(s)) && ypRaceOk(s)).length,
+      spId: d.syn.best.spId,
+    } : { ok: false, reason: d.syn.reason },
+    combo,
+    reasons: ypReasons(d),
+    history: YP.trace.slice(-20),
+    lastResult: YP.result ? { id: YP.result.child.id, matched: YP.result.matched, reason: YP.result.reason, attempts: YP.result.attempts, missing: YP.result.missing } : null,
+    rootCause: 'v2.2.0–v2.4.1 的六处判定修正（单步 p=0 短路、并集覆盖只是必要条件、平手按池最小、批命优先、modVersion 硬编码、话术与 near 标记）已移入 docs/炼妖方案说明 的版本历史，本字段不再重复长文。',
+  };
+}
+// 导出诊断：优先写日志目录 → 下载 → 剪贴板
+function ypDiagSave() {
+  // 内容
+  const text = JSON.stringify(ypDiag(), null, 2);
+  // 文件名
+  const name = 'yao_diag_' + ypStamp() + '.json';
+  // 落地说明
+  let where = '';
+  // 1. 直接写 %APPDATA%\IdleAbyssPrincesses\logs
+  try {
+    // 取 require
+    const req = typeof require === 'function' ? require : (typeof window !== 'undefined' && window.require ? window.require : null);
+    // 有 node 能力
+    if (req && typeof process !== 'undefined' && process.env) {
+      // 模块
+      const fs = req('fs'), path = req('path'), os = req('os');
+      // 应用目录
+      const root = process.env.APPDATA || path.join(os.homedir(), 'AppData', 'Roaming');
+      // 日志目录
+      const dir = path.join(root, 'IdleAbyssPrincesses', 'logs');
+      // 建目录
+      fs.mkdirSync(dir, { recursive: true });
+      // 文件路径
+      const file = path.join(dir, name);
+      // 写文件
+      fs.writeFileSync(file, text, 'utf8');
+      // 记录位置
+      where = '已写入 ' + file;
+    }
+  } catch (e) {
+    // 写不了就走下一步
+    where = '';
+  }
+  // 2. Blob 下载
+  if (!where) {
+    try {
+      // 内容
+      const blob = new Blob([text], { type: 'application/json' });
+      // 临时地址
+      const url = URL.createObjectURL(blob);
+      // 造链接
+      const a = document.createElement('a');
+      // 指向内容
+      a.href = url;
+      // 文件名
+      a.download = name;
+      // 挂上再点
+      document.body.appendChild(a);
+      // 触发下载
+      a.click();
+      // 摘掉
+      if (a.remove) a.remove(); else document.body.removeChild(a);
+      // 释放
+      setTimeout(() => URL.revokeObjectURL(url), 4000);
+      // 记录位置
+      where = '已下载到系统下载目录：' + name;
+    } catch (e) {
+      // 下载不行就下一步
+      where = '';
+    }
+  }
+  // 3. 剪贴板
+  if (!where) {
+    try {
+      // 剪贴板
+      const nav = typeof navigator !== 'undefined' ? navigator : null;
+      // 新 API
+      if (nav && nav.clipboard && nav.clipboard.writeText) nav.clipboard.writeText(text);
+      // 老 API
+      else {
+        // 临时文本框
+        const ta = document.createElement('textarea');
+        // 内容
+        ta.value = text;
+        // 挂上
+        document.body.appendChild(ta);
+        // 选中
+        ta.select();
+        // 复制
+        document.execCommand('copy');
+        // 摘掉
+        if (ta.remove) ta.remove(); else document.body.removeChild(ta);
+      }
+      // 记录
+      where = '已复制到剪贴板（' + name + '），请粘贴保存';
+    } catch (e) {
+      // 全都不行
+      where = '导出失败：' + ((e && e.message) || e);
+    }
+  }
+  // 记到状态里
+  YP.diag = where;
+  // 说明
+  YP.note = where;
+  // 颜色
+  YP.noteKind = where.indexOf('导出失败') === 0 ? 'bad' : 'good';
+  // 重画
+  ypRender();
+}
+
+// 方案行
+function ypPlanRow(id, name, badge, desc) {
+  // 是否勾选
+  const on = YP.plans.has(id);
+  // 返回
+  return `<div class="plan${on ? '' : ' off'}"><div class="t"><label class="sw"><input type="checkbox" data-yp="plan" data-v="${id}"${on ? ' checked' : ''}> ${name}</label>${badge}</div><div class="d">${desc}</div></div>`;
+}
+/* ---------- 配置持久化 / 导入 / 对比 ---------- */
+// localStorage key
+const YP_CFG = 'yfp_cfg_v1';
+// 读配置
+function ypCfg() {
+  // 默认
+  const def = { presets: [], guard: null, lastRun: null, scoreMode: 'growth', allowCoverLoss: true, onlyHi: true, allowSoul: true, autoBookUp: true, autoBookWrite: true, autoSoul: true, autoPageBuy: false, estPlus: true, estAbyss: true, autoDown: true, loSet: [], hiSet: [] };
+  try {
+    // 没有 storage
+    if (typeof localStorage === 'undefined') return def;
+    // 原始值
+    const raw = localStorage.getItem(YP_CFG);
+    // 没有
+    if (!raw) return def;
+    // 解析
+    const o = JSON.parse(raw);
+    // 兜底结构
+    return {
+      // 预设
+      presets: Array.isArray(o && o.presets) ? o.presets : [],
+      // 安全阀
+      guard: (o && o.guard) || null,
+      // 上次跑到哪（只存 id / 目标，进度按读档后的妖灵实时算）
+      lastRun: (o && o.lastRun && o.lastRun.baseId) ? o.lastRun : null,
+      // 选材估值口径：growth 成长优先 / legacy 旧口径
+      scoreMode: (o && o.scoreMode === 'legacy') ? 'legacy' : 'growth',
+      // 是否允许为成长少命中一条目标：存过就尊重，没存过用推荐默认（开）
+      allowCoverLoss: typeof (o && o.allowCoverLoss) === 'boolean' ? o.allowCoverLoss : true,
+      // 新勾选词条默认高级：存过就尊重，没存过用推荐默认（开）
+      onlyHi: typeof (o && o.onlyHi) === 'boolean' ? o.onlyHi : true,
+      // 魂可当炼妖材料：存过就尊重，没存过用推荐默认（开）
+      allowSoul: typeof (o && o.allowSoul) === 'boolean' ? o.allowSoul : true,
+      // 批命前自动升高级
+      autoBookUp: typeof (o && o.autoBookUp) === 'boolean' ? o.autoBookUp : true,
+      // 批命直写自动开写
+      autoBookWrite: typeof (o && o.autoBookWrite) === 'boolean' ? o.autoBookWrite : true,
+      // 开跑前自动用妖魄补该族妖灵
+      autoSoul: typeof (o && o.autoSoul) === 'boolean' ? o.autoSoul : true,
+      // 批命缺普通残页时自动用魂玉换（默认关）
+      autoPageBuy: (o && o.autoPageBuy) === true,
+      // 入器预览的强化 / 深渊加成（默认都勾）
+      estPlus: typeof (o && o.estPlus) === 'boolean' ? o.estPlus : true,
+      estAbyss: typeof (o && o.estAbyss) === 'boolean' ? o.estAbyss : true,
+      // 开跑前自检自动降档
+      autoDown: typeof (o && o.autoDown) === 'boolean' ? o.autoDown : true,
+      // 逐条档位（自检降档要能跨面板重开生效）
+      loSet: Array.isArray(o && o.loSet) ? o.loSet.filter(x => typeof x === 'string') : [],
+      hiSet: Array.isArray(o && o.hiSet) ? o.hiSet.filter(x => typeof x === 'string') : [],
+    };
+  } catch (e) {
+    // 出错返回默认
+    return def;
+  }
+}
+// 写配置
+function ypCfgSet(o) {
+  try {
+    // 没有 storage
+    if (typeof localStorage === 'undefined') return;
+    // 写
+    localStorage.setItem(YP_CFG, JSON.stringify(o));
+  } catch (e) {
+    // 写不了就算了
+  }
+}
+// 目标签名：每条词条 + 它的实际档位；确认与续跑共用同一套
+// 新增 / 删除 / 替换词条都会改变签名，任一条档位变化也会改变；只切全局开关不会
+function ypTargetSig(keys, onlyHi, lo, hi) {
+  // 逐条档位集合
+  const L = lo instanceof Set ? lo : new Set(lo || []);
+  // 高级档位集合
+  const H = hi instanceof Set ? hi : new Set(hi || []);
+  // 关键词列表（兼容 Set 与数组）
+  const arr = Array.isArray(keys) ? keys.slice() : [...(keys || [])];
+  // 排序后逐条带上档位，顺序无关
+  return arr.sort().map(k => {
+    // 秘技没有高级
+    if (ypIsMi(k)) return `${k}:l`;
+    // 实际是否要高级
+    const isHi = onlyHi ? !L.has(k) : H.has(k);
+    // 词条 + 档位
+    return `${k}${isHi ? ':h' : ':l'}`;
+  }).join(',');
+}
+// 续跑：记下本轮起点（只存 id / 目标 / 只认高级，不存妖灵快照）
+function ypRunSave(base, targets) {
+  // 没底子
+  if (!base) return;
+  // 配置
+  const c = ypCfg();
+  // 记录
+  c.lastRun = { baseId: base.id, targets: [...(targets || YP.targets)], onlyHi: !!YP.onlyHi, lo: [...YP.loSet], hi: [...YP.hiSet], ts: Date.now() };
+  // 落盘
+  ypCfgSet(c);
+}
+// 清掉续跑记录
+function ypRunClear() {
+  // 配置
+  const c = ypCfg();
+  // 已经没有
+  if (!c.lastRun) return;
+  // 清
+  c.lastRun = null;
+  // 落盘
+  ypCfgSet(c);
+}
+// 续跑信息：进度必须按读档后妖灵的实际状态算，不用面板旧快照
+function ypResumeInfo() {
+  // 记录
+  const rec = ypCfg().lastRun;
+  // 没有记录
+  if (!rec || !rec.baseId || !Array.isArray(rec.targets) || !rec.targets.length) return null;
+  // 找妖灵：读档 / 换角后可能已经不在了
+  const s = typeof yaoFind === 'function' ? yaoFind(rec.baseId) : null;
+  // 不在了就不提供续跑
+  if (!s) return null;
+  // 当前目标（可能已被用户改过）
+  const cur = [...YP.targets];
+  // 上次的目标
+  const old = rec.targets;
+  // 交集（按词条 key，不含档位）
+  const inter = old.filter(k => cur.indexOf(k) >= 0);
+  // 交集太少视作换了一套目标：至少 2 条，且不低于旧目标的 30%
+  if (cur.length && (inter.length < 2 || inter.length / old.length < .3)) return null;
+  // 统计口径：优先当前目标，当前为空才退回上次的
+  const use = cur.length ? cur : old;
+  // 当前目标用当前的档位，退回上次目标时用记录里的档位
+  const useCur = cur.length > 0;
+  // 逐条档位集合
+  const L = useCur ? YP.loSet : new Set(rec.lo || []);
+  // 高级档位集合
+  const H = useCur ? YP.hiSet : new Set(rec.hi || []);
+  // 全局只作默认：当前目标看当前开关，上次目标看记录开关
+  const onlyHi = useCur ? YP.onlyHi : !!rec.onlyHi;
+  // 这条实际是否要高级
+  const needHi = k => ypIsMi(k) ? false : (onlyHi ? !L.has(k) : H.has(k));
+  // 当前实际带了几条
+  const hit = use.filter(k => s.sk.some(x => x.k === k && (!needHi(k) || x.hi))).length;
+  // 一条没写或已经齐了都不需要续跑
+  if (!hit || hit >= use.length) return null;
+  // 目标签名：和批命确认同一套（词条 + 实际档位），只改档位也算变过
+  const curSig = ypTargetSig(cur, YP.onlyHi, YP.loSet, YP.hiSet);
+  // 上次记录的签名
+  const recSig = ypTargetSig(old, !!rec.onlyHi, rec.lo, rec.hi);
+  // 是否变过
+  const changed = useCur && curSig !== recSig;
+  // 新增的词条数（用于区分「条数变化」与「只改档位」）
+  const addN = cur.filter(k => old.indexOf(k) < 0).length;
+  // 删除的词条数
+  const delN = old.filter(k => cur.indexOf(k) < 0).length;
+  // 单条实际档位：1 高级 / 0 普通
+  const tierOf = (k, only, l, h) => ypIsMi(k) ? 0 : ((only ? !l.has(k) : h.has(k)) ? 1 : 0);
+  // 记录里的档位集合
+  const recL = new Set(rec.lo || []);
+  // 记录里的高级集合
+  const recH = new Set(rec.hi || []);
+  // 两边都有的词条里，档位不同的条数
+  const tierN = cur.filter(k => old.indexOf(k) >= 0 && tierOf(k, YP.onlyHi, YP.loSet, YP.hiSet) !== tierOf(k, !!rec.onlyHi, recL, recH)).length;
+  // 返回（lo / hi / onlyHi 是「继续」时要恢复的那一套）
+  return { s, hit, total: use.length, rec, use, changed, oldN: old.length, curN: cur.length, addN, delN, tierN, lo: [...L], hi: [...H], onlyHi };
+}
+// 续跑点击前的实时校验：返回具体问题，空串表示可以继续
+function ypResumeFail() {
+  // 记录
+  const rec = ypCfg().lastRun;
+  // 没记录
+  if (!rec || !rec.baseId) return '没有可续跑的记录';
+  // 实时找妖灵
+  const s = typeof yaoFind === 'function' ? yaoFind(rec.baseId) : null;
+  // id 不在壶里
+  if (!s) return '底子已不在壶中，本轮无法继续';
+  // 记录里的普通档集合
+  const L = new Set(rec.lo || []);
+  // 记录里的高级档集合
+  const H = new Set(rec.hi || []);
+  // 当前目标优先，当前为空才看记录
+  const useCur = YP.targets.size > 0;
+  // 参与校验的目标
+  const use = useCur ? [...YP.targets] : (rec.targets || []);
+  // 普通档集合
+  const lo = useCur ? YP.loSet : L;
+  // 高级档集合
+  const hi = useCur ? YP.hiSet : H;
+  // 全局开关：当前目标看当前值
+  const onlyHi = useCur ? YP.onlyHi : !!rec.onlyHi;
+  // 这条是否要高级（逐条档位优先）
+  const needHi = k => ypIsMi(k) ? false : (onlyHi ? !lo.has(k) : hi.has(k));
+  // 目标是否都已在身上
+  const done = use.length > 0 && use.every(k => s.sk.some(x => x.k === k && (!needHi(k) || x.hi)));
+  // 已补齐
+  if (done) return '该底子已补齐';
+  // 可以继续
+  return '';
+}
+// 预设列表
+function ypPresets() {
+  // 返回
+  return ypCfg().presets || [];
+}
+// 保存当前为预设
+function ypPresetAdd(name) {
+  // 名字
+  const n = String(name || '').trim();
+  // 空名字
+  if (!n) { YP.note = '先填一个预设名'; YP.noteKind = 'bad'; ypRender(); return; }
+  // 现有配置
+  const c = ypCfg();
+  // 快照：词条 + 附加条件 + 方案勾选（不存 onlyHi：全局开关是用户偏好，载入时也不恢复，见 ypPresetLoad）
+  const snap = { name: n, targets: [...YP.targets], lo: [...YP.loSet], hi: [...YP.hiSet], kindMin: YP.kindMin, aptMin: YP.aptMin.slice(), useSp: YP.useSp, sp: YP.sp, plans: [...YP.plans] };
+  // 同名位置
+  const i = c.presets.findIndex(p => p.name === n);
+  // 同名覆盖
+  if (i >= 0) c.presets[i] = snap; else c.presets.push(snap);
+  // 写回
+  ypCfgSet(c);
+  // 选中
+  YP.presetSel = String(i >= 0 ? i : c.presets.length - 1);
+  YP.presetName = n;
+  // 说明
+  YP.note = `已保存预设「${n}」`; YP.noteKind = 'good';
+  // 重画
+  ypRender();
+}
+// 载入预设
+function ypPresetLoad() {
+  // 全部
+  const list = ypPresets();
+  // 选中项
+  const p = list[+YP.presetSel];
+  // 没选
+  if (!p) { YP.note = '先选一个预设'; YP.noteKind = 'bad'; ypRender(); return; }
+  // 目标
+  YP.targets = new Set(p.targets || []);
+  // 记来源
+  YP.src = 'preset';
+  // 附加条件
+  // 全局「只认高级」是用户偏好，不由预设改写；只恢复目标与逐条档位
+  // 逐条档位
+  YP.loSet = new Set(Array.isArray(p.lo) ? p.lo : []);
+  YP.hiSet = new Set(Array.isArray(p.hi) ? p.hi : []);
+  YP.kindMin = Number.isFinite(+p.kindMin) ? +p.kindMin : -1;
+  YP.aptMin = Array.isArray(p.aptMin) ? p.aptMin.slice(0, 3) : [0, 0, 0];
+  // 资质下限随预设变化，最优材料缓存作废
+  ypBestCk = ''; ypBestVal = null;
+  YP.useSp = !!p.useSp;
+  YP.sp = p.sp || '';
+  // 方案勾选
+  YP.plans = new Set(p.plans || ['sp', 'book', 'lock', 'synth', 'fuse']);
+  // 底子与宿主保持不动（需求要求）
+  // 清模拟、展开与后续 done 标记
+  ypTargetChanged();
+  YP.why = false;
+  // 说明
+  YP.note = `已载入预设「${p.name}」`; YP.noteKind = 'good';
+  // 预设带的逐条档位也要落盘（档位现在会持久化）
+  ypExecSave();
+  // 重画
+  ypRender();
+}
+// 删除选中预设
+function ypPresetDel() {
+  // 全部
+  const list = ypPresets();
+  // 选中项
+  const i = +YP.presetSel;
+  // 没选
+  if (!list[i]) { YP.note = '先选一个预设'; YP.noteKind = 'bad'; ypRender(); return; }
+  // 配置
+  const c = ypCfg();
+  // 名字
+  const name = list[i].name;
+  // 删
+  c.presets.splice(i, 1);
+  // 写回
+  ypCfgSet(c);
+  // 清选择
+  YP.presetSel = '';
+  // 说明
+  YP.note = `已删除预设「${name}」`; YP.noteKind = 'good';
+  // 重画
+  ypRender();
+}
+// 保存安全阀
+function ypGuardSave() {
+  // 配置
+  const c = ypCfg();
+  // 只存安全阀
+  c.guard = { on: YP.guard.on, jade: YP.guard.jade, gold: YP.guard.gold, cinnabar: YP.guard.cinnabar, stall: YP.guard.stall };
+  // 写回
+  ypCfgSet(c);
+}
+// 保存执行类开关（只认高级 / 魂 / 自动升高级 / 自动开写）
+function ypExecSave() {
+  // 配置
+  const c = ypCfg();
+  // 逐项写回
+  c.onlyHi = YP.onlyHi; c.allowSoul = YP.allowSoul; c.autoBookUp = YP.autoBookUp; c.autoBookWrite = YP.autoBookWrite;
+  // 自动用妖魄补该族妖灵
+  c.autoSoul = YP.autoSoul;
+  // 批命缺普通残页时自动用魂玉换
+  c.autoPageBuy = YP.autoPageBuy;
+  // 入器预览的强化 / 深渊加成
+  c.estPlus = YP.estPlus; c.estAbyss = YP.estAbyss;
+  // 开跑前自检自动降档
+  c.autoDown = YP.autoDown;
+  // 逐条档位（自检降档要能跨面板重开生效；预设与续跑记录各自显式写入，不受这里影响）
+  c.loSet = [...YP.loSet];
+  c.hiSet = [...YP.hiSet];
+  // 落盘
+  ypCfgSet(c);
+}
+// 保存选材策略（口径 + 是否允许少命中）
+function ypScoreSave() {
+  // 配置
+  const c = ypCfg();
+  // 口径
+  c.scoreMode = YP.scoreMode;
+  // 覆盖容忍
+  c.allowCoverLoss = YP.allowCoverLoss;
+  // 写回
+  ypCfgSet(c);
+}
+// 记一条产出摘要（只留 20 条）
+function ypTrace(s, matched) {
+  // 空
+  if (!s) return;
+  // 记一条
+  YP.trace.push({ serial: YP.serial, id: s.id, kind: s.kind, matched: !!matched, sk: s.sk.map(x => x.k + (x.hi ? '↑' : '')) });
+  // 超了就丢最早
+  if (YP.trace.length > 20) YP.trace.shift();
+}
+// 当前穿戴的同部位装备
+function ypWorn(slot) {
+  // IAP 不可用
+  if (typeof IAP === 'undefined' || !IAP || typeof IAP.equipment !== 'function') return null;
+  try {
+    // 全部装备
+    const eq = IAP.equipment() || {};
+    // 戒指两个位
+    if (slot === 'ring') return eq.ring1 || eq.ring2 || null;
+    // 其余同名
+    return eq[slot] || null;
+  } catch (e) {
+    // 出错当没有
+    return null;
+  }
+}
+// 入器预览：按宿主 ilvl 算词条值，并与当前同部位装备对比
+function ypCompare(host, spirit) {
+  // 缺参数
+  if (!host || !spirit) return null;
+  // 当前穿戴
+  const worn = ypWorn(host.t);
+  // 入器后的词条值
+  const next = ypPreview(spirit, host);
+  // 当前器灵词条值
+  const old = [];
+  // 有器灵才比
+  if (worn && worn.ling && Array.isArray(worn.ling.sk)) {
+    // 逐条
+    for (const x of worn.ling.sk) {
+      // 算值
+      let v = 0;
+      try { v = yaoLine(x, worn.ling, worn.ilvl || 1).v; } catch (e) { v = 0; }
+      // 记下来
+      old.push({ k: x.k, hi: x.hi, v });
+    }
+  }
+  // 目标词条逐条对照
+  const rows = ypT().map(k => {
+    // 新值
+    const a = next.find(x => x.k === k);
+    // 旧值
+    const b = old.find(x => x.k === k);
+    // 返回
+    return { k, next: a ? a.v : 0, now: b ? b.v : 0 };
+  });
+  // 总值
+  const sumNext = next.reduce((n, x) => n + x.v, 0);
+  // 旧总值
+  const sumOld = old.reduce((n, x) => n + x.v, 0);
+  // 返回
+  return { worn, rows, next, old, sumNext, sumOld, better: sumNext >= sumOld };
+}
+/* ---------- 粘贴装备文本 ---------- */
+// 词条名 → 内部 key（AFF 现算，DLC 加的也认）
+function ypAffByName() {
+  // 结果
+  const m = new Map();
+  // 没有词条表
+  if (typeof AFF === 'undefined') return m;
+  // 逐个
+  for (const k of Object.keys(AFF)) {
+    // 词条
+    const a = AFF[k];
+    // 有名字才记
+    if (a && a.n) m.set(a.n, k);
+  }
+  // 常见别名
+  m.set('伤害', 'dmgPct');
+  m.set('主属性', 'main');
+  m.set('全元素伤害', 'ele');
+  // 返回
+  return m;
+}
+// 解析粘贴的装备描述
+function ypPasteParse(text) {
+  // 行
+  const lines = String(text || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  // 结果
+  const out = { name: '', slot: '', affixes: [], gems: [], unknown: [], keys: [], dup: [] };
+  // 反查表
+  const names = ypAffByName();
+  // 已出现过的 key
+  const seen = new Set();
+  // 头部行序号（0 名称 / 1 部位）
+  let head = 0;
+  // 逐行
+  for (const raw of lines) {
+    // 宝石 / 镶嵌：带冒号且不以数字开头
+    if (/[:：]/.test(raw) && !/^[+＋-]?\s*[0-9]/.test(raw)) {
+      // 拆名字与数值
+      const p = raw.split(/[:：]/);
+      // 记一条
+      out.gems.push({ name: (p[0] || '').trim(), text: raw });
+      // 下一行
+      continue;
+    }
+    // 词条：+90% 伤害 / +263 主属性
+    const m = raw.match(/^[+＋-]?\s*([0-9]+(?:\.[0-9]+)?)\s*%?\s*(.+)$/);
+    // 命中词条
+    if (m) {
+      // 去掉括号注释与空白
+      const label = m[2].replace(/[（(].*?[)）]/g, '').replace(/\s+/g, '').trim();
+      // 反查 key
+      const key = names.get(label) || '';
+      // 记一条
+      out.affixes.push({ raw, label, value: parseFloat(m[1]), key, pct: raw.indexOf('%') >= 0 });
+      // 认不出来
+      if (!key) out.unknown.push(raw);
+      // 同一 key 出现第二次
+      else if (seen.has(key)) out.dup.push(label + '→' + key);
+      // 记 key
+      else { seen.add(key); out.keys.push(key); }
+      // 下一行
+      continue;
+    }
+    // 头部
+    if (head === 0 && !out.name) out.name = raw;
+    else if (head <= 1 && !out.slot) out.slot = raw;
+    // 头部前移
+    head++;
+  }
+  // 返回
+  return out;
+}
+/* ---------- 宿主固有属性（不是器灵词条，导入时要剔除） ----------
+   数据来源（都来自游戏本体，不是猜的）：
+   1) web/js/items.js  genItem()：it.imp 只在 t === 'offhand' 时生成——
+        C.offKind === 'orb'   → { k:'dmgPct', v: 4 + ilvl*0.25, rm }
+        C.offKind === 'quiver'→ { k:'ias',    v: 6~10 }
+        C.offKind === 'shield'→ 不给 imp，只给 armor + block（都不是 AFF 词条）
+      其他部位（weapon/ring/amulet/head/chest/legs/hands/feet）根本没有 imp。
+   2) web/heroes/*.js 的 offKind：法师/死灵/龙裔/机械 = orb，修士/猎人 = quiver，圣骑/战士 = shield。
+   3) dlc/yao/envoy.js:141  registerHero({ id:'envoy', offhands:['陶魂壶','铜魂壶','玉魂壶','炼妖古壶'], offKind:'orb' })
+      —— 所以「炼妖古壶」是孟萤的 orb 副手，它那条 +90% 伤害就是 it.imp，不是器灵词条。
+   ------------------------------------------------------------ */
+// 副手类型 → 固有词条 key
+const YP_IMP_KEY = { orb: 'dmgPct', quiver: 'ias' };
+// 兜底：孟萤的四个副手（registerHero 里注册的，某些版本 CLASSES 里可能读不到）
+const YP_OFF_FALLBACK = { 陶魂壶: 'orb', 铜魂壶: 'orb', 玉魂壶: 'orb', 炼妖古壶: 'orb' };
+// 文本部位关键词 → 内部部位
+const YP_SLOT_KW = [
+  [/副手|法器|盾|箭袋|书|壶/, 'offhand'],
+  [/武器|法杖|长剑|短剑|大剑|弓|镰|锤|索|戟|臂炮/, 'weapon'],
+  [/戒指/, 'ring'],
+  [/护符|项链/, 'amulet'],
+  [/头盔|头饰/, 'head'],
+  [/胸甲|衣服|衣/, 'chest'],
+  [/护腿|裤/, 'legs'],
+  [/手套|手甲/, 'hands'],
+  [/靴|鞋/, 'feet'],
+];
+// 从「副手 · 炼妖古壶 · iLv 100」这种行里取部位
+function ypSlotOf(text) {
+  // 逐条匹配
+  for (const [re, t] of YP_SLOT_KW) if (re.test(String(text || ''))) return t;
+  // 认不出
+  return '';
+}
+// 副手基名 → 副手类型（先查游戏职业表，再查孟萤兜底表）
+function ypOffKind(bname) {
+  // 名字
+  const nm = String(bname || '').trim();
+  // 没名字
+  if (!nm) return '';
+  // 游戏职业表
+  if (typeof CLASSES === 'object' && CLASSES) {
+    // 逐职业
+    for (const id of Object.keys(CLASSES)) {
+      // 该职业
+      const c = CLASSES[id];
+      // 副手列表里有这个名字
+      if (c && Array.isArray(c.offhands) && c.offhands.indexOf(nm) >= 0) return c.offKind || '';
+    }
+  }
+  // 孟萤兜底
+  return YP_OFF_FALLBACK[nm] || '';
+}
+// 从装备名里取基名（灵器名是「霜冠巫妖 · 炼妖古壶」，取最后一段）
+function ypBaseName(name) {
+  // 分段
+  const seg = String(name || '').split(/[·・]/);
+  // 取最后一段
+  return (seg.length > 1 ? seg[seg.length - 1] : seg[0] || '').replace(/[+＋]\s*\d+\s*$/, '').trim();
+}
+// 宿主固有属性：给一组「候选 key」判断哪条其实属于装备本身
+// 返回 { cut:[{k,why,sure,v}], suspect:[{k,why,sure}] }
+function ypHostImp(keys, slot, slotText, bname) {
+  // 结果
+  const cut = [];
+  // 待确认
+  const suspect = [];
+  // 主灵已选宿主：直接读 it.imp，100% 确定
+  const host = YP.hostId ? (ypHosts().find(x => x.id === YP.hostId) || null) : null;
+  // 宿主自带固有
+  if (host && host.imp && host.imp.k) {
+    // 目标里有这条
+    if (keys.indexOf(host.imp.k) >= 0) cut.push({ k: host.imp.k, why: '宿主装备固有（it.imp）', sure: true, v: host.imp.v });
+    // 返回
+    return { cut, suspect };
+  }
+  // 部位
+  const sl = slot || ypSlotOf(slotText);
+  // 只有副手有固有词条
+  if (sl !== 'offhand') return { cut, suspect };
+  // 副手类型
+  const kind = ypOffKind(bname);
+  // 类型未知就无法判定
+  if (!kind) {
+    // 有「伤害 / 攻速」这类可疑项就交给用户确认
+    for (const k of keys) if (k === 'dmgPct' || k === 'ias') suspect.push({ k, why: '副手可能自带这条固有，但认不出副手类型', sure: false });
+    // 返回
+    return { cut, suspect };
+  }
+  // 该类型对应的固有 key
+  const ik = YP_IMP_KEY[kind];
+  // 盾牌没有固有词条
+  if (!ik) return { cut, suspect };
+  // 目标里有这条
+  if (keys.indexOf(ik) >= 0) cut.push({ k: ik, why: `副手（${kind}）固有 +${ik === 'ias' ? '攻速' : '伤害'}`, sure: false });
+  // 返回
+  return { cut, suspect };
+}
+// 灵技上限：cap=16，父母池里带骊珠 x:m.lilong 时 18
+// hasLilong 显式传入时与 ypFuseP 同口径；不传才按壶内是否拥有骊珠估算
+function ypLineCap(hasLilong) {
+  // 平衡
+  let cap = 16;
+  // 池里有骊珠（显式传入优先）
+  const lilong = typeof hasLilong === 'boolean'
+    ? hasLilong
+    : A.yao.pot.some(s => (s.sk || []).some(x => x.k === 'x:m.lilong'));
+  // 加 2
+  if (lilong) cap += 2;
+  // 返回
+  return { cap, lilong };
+}
+// 条数体检：灵技上限 + 单次现实可保留
+function ypCapCheck(keys) {
+  // 条数
+  const n = keys.length;
+  // 底子
+  const base = ypBase();
+  // 单次上限
+  const lim = base ? ypFuseLimit(base) : null;
+  // 池
+  const u = lim ? lim.uMax : 0;
+  // 现实保留
+  const keep = u ? Math.round(u * .4435) : 0;
+  // 骊珠口径：有底子且挑得出材料时看父母池（与 ypFuseP 一致），否则退回壶内估算
+  const pick = base ? ypBestMate(ypBestCfg(base)) : null;
+  const c = pick ? ypLineCap(ypPool(base, pick.mate).has('x:m.lilong')) : ypLineCap();
+  // 估算口径的提示
+  const est = pick ? '' : '（按壶内是否拥有骊珠估算）';
+  // 文案
+  const msg = n > c.cap
+    ? `目标 ${n} 条，超过灵技上限 ${c.cap} 条${est}，最多只能 ${c.cap} 条`
+    : (keep && n > keep ? `目标 ${n} 条没超上限（${c.cap}${est}），但单次现实可保留约 ${keep} 条（池 ${u} × 0.4435），剩下 ${n - keep} 条得靠分步 / 批命 / 换魂` : '');
+  // 返回
+  return { n, cap: c.cap, lilong: c.lilong, u, keep, over: n > c.cap, warn: msg };
+}
+
+// 解析并写入目标，同时存成预设
+function ypPasteImport() {
+  // 解析
+  const p = ypPasteParse(YP.paste);
+  // 一条都没认出来
+  if (!p.keys.length) {
+    // 说明
+    YP.pasteMsg = '没识别出词条：请把「+90% 伤害」这类行整段贴进来';
+    // 颜色
+    YP.noteKind = 'bad';
+    // 重画
+    ypRender();
+    // 结束
+    return;
+  }
+  // 名称 / 部位 / 基名
+  const slot = ypSlotOf(p.slot || '') || ypSlotOf(p.name || '');
+  const bname = ypBaseName(p.name || p.slot || '');
+  // 找出宿主固有的那条（不是器灵词条）
+  const imp = ypHostImp(p.keys, slot, p.slot, bname);
+  // 保留的 key
+  const keep = p.keys.slice();
+  // 真被剔掉的
+  const cut = [];
+  // 待用户确认的
+  const sus = imp.suspect.slice();
+  // 逐条固有
+  for (const c of imp.cut) {
+    // 这条在文本里出现几次
+    const occ = p.affixes.filter(a => a.key === c.k);
+    // 出现 2 次以上：其中一条必然是器灵词条，只剔一条（数值小的那条是 imp）
+    if (occ.length >= 2) {
+      // 数值最小的一条当固有
+      const low = occ.slice().sort((a, b) => a.value - b.value)[0];
+      // 记剔除
+      cut.push(Object.assign({}, c, { text: low.raw, value: low.value, only: false }));
+      // 保留在目标里
+      continue;
+    }
+    // 只出现 1 次：无法判定是固有还是器灵词条，交给用户确认，默认保留
+    sus.push(Object.assign({}, c, { text: occ.length ? occ[0].raw : ypKn(c.k), why: c.why + '，但只有这一条，无法判定' }));
+  }
+  // 存起来给界面用
+  YP.pasteCut = cut;
+  YP.pasteSuspect = sus;
+  // 写成目标（固有那条已排除）
+  YP.targets = new Set(keep);
+  // 目标变了：后续步骤的 done 作废
+  ypTargetChanged();
+  // 条数体检
+  const cc = ypCapCheck(keep);
+  // 记下来源与解析明细（诊断日志要用）
+  YP.src = 'paste';
+  YP.pasteData = p;
+  // 清缓存
+  YP.why = false; YP.mc = null; YP.mcKey = '';
+  // 预设名
+  const nm = '粘贴 ' + (p.name ? p.name.replace(/[+＋]\d+\s*$/, '').trim().slice(0, 14) : ypStamp());
+  // 配置
+  const c = ypCfg();
+  // 快照（不存 onlyHi：全局开关载入时不恢复，与 ypPresetAdd 一致）
+  const snap = { name: nm, targets: [...YP.targets], kindMin: YP.kindMin, aptMin: YP.aptMin.slice(), useSp: YP.useSp, sp: YP.sp, plans: [...YP.plans] };
+  // 同名覆盖
+  const i = c.presets.findIndex(x => x.name === nm);
+  // 写入
+  if (i >= 0) c.presets[i] = snap; else c.presets.push(snap);
+  // 存盘
+  ypCfgSet(c);
+  // 选中
+  YP.presetSel = String(i >= 0 ? i : c.presets.length - 1);
+  YP.presetName = nm;
+  // 摘要
+  YP.pasteMsg = `识别 ${p.affixes.length} 行 → ${keep.length} 条目标`
+    + (cut.length ? `；已剔除 ${cut.length} 条宿主固有：${cut.map(x => `${x.text}（${x.why}）`).join('、')}` : '')
+    + (sus.length ? `；待确认 ${sus.length} 条：${sus.map(x => x.text).join('、')}` : '')
+    + `；宝石 ${p.gems.length} 条（走镶嵌，不参与炼妖、也不吃 ilvl 重算）`
+    + (p.dup.length ? `；重复词条已合并：${p.dup.join('、')}` : '')
+    + (p.unknown.length ? `；未识别：${p.unknown.join('；')}` : '')
+    + (cc.warn ? `；⚠ ${cc.warn}` : '');
+  // 导入后自动选底子：数值排序里第一只「至少命中一条」的，一条都不命中就留空
+  const bs = ypBases();
+  // 首选：命中优先，命中内部按数值系数（ypBases 已排好）
+  const topB = bs.find(s => [...YP.targets].some(k => s.sk.some(x => x.k === k))) || null;
+  // 命中条数
+  const topHit = topB ? [...YP.targets].filter(k => topB.sk.some(x => x.k === k)).length : 0;
+  // 底子说明
+  let baseMsg;
+  // 有命中才填
+  if (topB && topHit > 0) {
+    // 填上
+    YP.baseId = topB.id;
+    // 说明
+    baseMsg = `；底子已选「${yaoName(topB)}」（命中 ${topHit}/${YP.targets.size} 条，可在下拉里改）`;
+  }
+  // 没有命中就不硬填
+  else {
+    // 留空
+    YP.baseId = '';
+    // 说明
+    baseMsg = bs.length ? '；壶里没有命中这些词条的妖灵，底子留空，可在下拉里手动选' : '；壶里没有可当底子的妖灵，底子留空';
+  }
+  // 粘贴的是身上的成品灵器时，提示器灵要先出窍
+  const worn = p.name ? ypWornByText(p.name) : null;
+  // 提示语
+  const wornMsg = worn ? `；这件里的器灵是「${yaoName(worn.ling)}」，要先出窍才能当底子` : '';
+  // 写进摘要
+  YP.pasteMsg += baseMsg + wornMsg;
+  // 说明
+  YP.note = `已从粘贴文本导入 ${keep.length} 条目标（预设「${nm}」）` + baseMsg;
+  YP.noteKind = 'good';
+  // 重画
+  ypRender();
+}
+// 导入后：被剔除的宿主固有 + 待确认条目
+function ypCutBox() {
+  // 剔除
+  const cut = YP.pasteCut || [];
+  // 待确认
+  const sus = YP.pasteSuspect || [];
+  // 都没有
+  if (!cut.length && !sus.length) return '';
+  // 上限体检
+  const cc = ypCapCheck([...YP.targets]);
+  // 返回
+  return (cut.length ? `<div class="box good"><div class="t">已剔除 ${cut.length} 条宿主固有（不是器灵词条）</div>
+      ${cut.map(x => `<div class="row"><span style="flex:1">${ypEsc(x.text)} <small class="hint">${ypEsc(x.why)}${x.sure ? ' · 确定' : ' · 按部位推断'}</small></span><button class="btn" data-yp="cutadd" data-v="${ypEsc(x.k)}">加回来</button></div>`).join('')}
+      <div class="hint">这些来自装备本体（it.imp），入器后依然是装备自己的，不该算进器灵目标</div>
+    </div>` : '')
+    + (sus.length ? `<div class="box warn"><div class="t">待确认 ${sus.length} 条：既有可能是固有，也可能是器灵词条</div>
+      ${sus.map(x => `<div class="row"><span style="flex:1">${ypEsc(x.text)} <small class="hint">${ypEsc(x.why)}</small></span><button class="btn" data-yp="susadd" data-v="${ypEsc(x.k)}">算目标</button><button class="btn danger" data-yp="susdrop" data-v="${ypEsc(x.k)}">排除</button></div>`).join('')}
+      <div class="hint">默认保留（宁可多做一条，也不误删）</div>
+    </div>` : '')
+    + (cc.warn ? `<div class="box ${cc.over ? 'bad' : 'warn'}"><div class="t">${cc.over ? '超出灵技上限' : '条数提醒'}</div><div class="d">${ypEsc(cc.warn)}</div></div>` : '');
+}
+// 批命加格率（下标 = 当前总条数，灵技与秘技都算）
+function ypPAt(n) {
+  // 游戏函数优先
+  if (typeof yaoBookChance === 'function') return yaoBookChance({ sk: new Array(Math.max(0, n)).fill({ k: '_', hi: 0 }) });
+  // 兜底
+  const B = [1, 1, 1, 1, .7, .55, .4, .3, .2, .15, .1];
+  // 取档
+  return B[Math.min(n, 10)];
+}
+// 画押 ROI：用户公式 (k/n - (k-1)/n) × 1/p = 1/(n·p)，另给累计口径
+function ypLockROI() {
+  // 底子
+  const base = ypBase();
+  // 没底子
+  if (!base) return null;
+  // 目标
+  const T = ypT();
+  // 已有
+  const has = T.filter(k => ypHit(base, k, YP.onlyHi)).length;
+  // 当前总条数
+  const n = base.sk.length;
+  // 当前加格率
+  const p = ypPAt(n);
+  // 不可算
+  if (!n || !(p > 0)) return null;
+  // 单次口径（用户给的公式）
+  const per = (1 / n) * (1 / p);
+  // 累计口径：剩余每一档的期望失败次数 × 每次被顶掉概率 × 重写一次的成本
+  let fails = 0;
+  // 逐档
+  for (let i = Math.max(n, has); i < T.length; i++) {
+    // 该档概率
+    const pi = ypPAt(i);
+    // 有概率才累加
+    if (pi > 0) fails += 1 / pi - 1;
+  }
+  // 累计节省的残页（目标条已在身上 = 会被顶掉，收益满额）
+  const written = fails * (1 / n) * (1 / p);
+  // 待写入口径：目标还没写上去，失败不会顶掉它，收益按「写入后剩余一半轮次」粗估
+  const pending = written / 2;
+  // 返回
+  return {
+    n, p, has, need: T.length, per,
+    written, pending,
+    cum: written,
+    jade: 30, cinnabar: 1,
+    // 推荐阈值只看 written 口径
+    advice: written >= 10
+      ? `建议画押：该条已在身上且是目标，累计约省 ${Math.round(written)} 张残页（待写入的条只有约 ${Math.round(pending)} 张，打折）`
+      : `画押不划算：累计只省约 ${Math.round(written)} 张残页`,
+    ok: written >= 10,
+  };
+}
+// 骊珠 ROI：带骊珠省多少张，代价是 1 个秘技位
+function ypLilongAdvice() {
+  // 底子
+  const base = ypBase();
+  // 没底子
+  if (!base) return null;
+  // 是否已带
+  const has = base.sk.some(x => x.k === 'x:m.lilong');
+  // 秘技条数（含骊珠）
+  const mi = base.sk.filter(x => ypIsMi(x.k)).length;
+  // 带骊珠的期望
+  const a = ypBookRatchet(base);
+  // 反事实：临时去掉骊珠
+  const fake = Object.assign({}, base, { sk: base.sk.filter(x => x.k !== 'x:m.lilong') });
+  // 不带的期望
+  const b = ypBookRatchet(fake);
+  // 省下的张数
+  const save = (a && b && a.ok && b.ok) ? Math.max(0, b.pages - a.pages) : 0;
+  // 建议
+  let advice = '';
+  // 已带
+  if (has) advice = `已带骊珠：18 格、加格率 +10%，约省 ${save} 张残页`;
+  // 未带且秘技目标 ≤3
+  else if (mi <= 3) advice = `建议带骊珠：能省约 ${save} 张残页，且只占 1 个秘技位（当前秘技 ${mi} 条）`;
+  // 秘技已满
+  else advice = `权衡：骊珠省约 ${save} 张残页，但会让秘技从 ${mi} 条挤到 ${mi} 条上限，需要你决定`;
+  // 返回
+  return { has, mi, save, advice };
+}
+// 底子起点优势：魂 / 已有高级目标
+function ypBaseAdv() {
+  // 底子
+  const base = ypBase();
+  // 没底子
+  if (!base) return null;
+  // 目标
+  const T = ypT();
+  // 已命中的目标
+  const hit = T.filter(k => ypHit(base, k, YP.onlyHi));
+  // 其中已是高级的
+  const hi = hit.filter(k => base.sk.some(x => x.k === k && (x.hi || ypIsMi(k))));
+  // 魂
+  const soul = ypIsSoul(base);
+  // 魂的灵技与目标的重合度（只有命中的才算数）
+  const soulOverlap = soul ? base.sk.filter(x => !ypIsMi(x.k) && T.indexOf(x.k) >= 0).length : 0;
+  // 魂是否值得推荐：重合 ≥2 才划算（少 1 格 + 不能当主灵炼妖）
+  const soulOk = soul && soulOverlap >= 2;
+  // 升高级要几张（普通 → 高级，1 张/条）
+  const upCost = hit.length - hi.length;
+  // 说明
+  const note = soul
+    ? (soulOk
+      ? `魂底子：天生 4 条高级 + 1 鸣，命中 ${soulOverlap}/4 条目标 → 省 ${hi.length} 张高级残页；代价是少 1 格、且不能当主灵炼妖`
+      : `不推荐用这只魂当底子：4 条灵技只命中 ${soulOverlap} 条目标（需 ≥2），少 1 格又不能炼妖，不划算`)
+    : `普通底子：已命中 ${hit.length} 条，其中高级 ${hi.length} 条；需 ${upCost} 张高级残页升满`;
+  // 返回
+  return { soul, soulOverlap, soulOk, hit: hit.length, hi: hi.length, upCost, note };
+}
+// 合成奠基 + 批命：合成锁 3 条后，批命只需从 3 条起步
+function ypSynthBookCombo() {
+  // 底子
+  const base = ypBase();
+  // 没底子
+  if (!base) return null;
+  // 直接批命
+  const direct = ypBookRatchet(base);
+  // 合成起步 3 条的期望（用同样的模拟，起点强制 3）
+  const synth = ypBookRatchet(Object.assign({}, base, { sk: [{ k: '_a', hi: 1 }, { k: '_b', hi: 1 }, { k: '_c', hi: 1 }] }));
+  // 返回
+  const save = (direct && synth && direct.ok && synth.ok) ? Math.max(0, direct.pages - synth.pages) : 0;
+  // 底子已有条数（合成等于把这 3 条换成 3 条新的，条数不变）
+  const start = base.sk.length;
+  // 说明
+  const note = start >= 3
+    ? `底子已有 ${start} 条，合成本质是「换 3 条」，不会更省；合成的价值是「确定拿到 3 条指定词条」`
+    : `底子只有 ${start} 条，先合成锁 3 条能把起步从 ${start} 提到 3，期望 ${direct.pages} → ${synth.pages} 张（省 ${save} 张）`;
+  // 返回
+  return { direct, synth, save, start, note };
+}
+// 推荐路线：给推荐卡用，不改状态；传入 d 时复用同一帧的方案数据
+function ypRecommend(d0) {
+  // 数据
+  const d = d0 || ypPlanData();
+  // 目标
+  const T = ypT();
+  // 底子
+  const base = d.base;
+  // 残页总量
+  const stock = ypPageStock();
+  // 批命
+  const rat = d.ratchet;
+  // 炼妖
+  const fuseTimes = d.p > 0 ? Math.round(1 / d.p) : 0;
+  // 候选
+  const opts = [];
+  // 批命直写：库存按普通 / 高级分别比（普通只救普通，高级只救高级）
+  if (rat && rat.ok) {
+    // 残页表
+    const P0 = (A.yao && A.yao.pages) || {};
+    // 普通 / 高级分开累计
+    let sHi = 0, sLo = 0;
+    // 逐 key
+    for (const k of Object.keys(P0)) { sHi += P0[k][1] || 0; sLo += P0[k][0] || 0; }
+    // 预算：期望 ×4 与两类中较紧的 p90 ×1.5 取大，下限 20
+    const bud = ypBookBudget(rat);
+    // 推入（nLo / nHi 用来决定推荐卡只显示有需求的那一类 p90）
+    opts.push({ id: 'book', name: '批命直写', pages: rat.pages, p50: rat.p50, p90: rat.p90, p90Hi: rat.p90Hi, p90Lo: rat.p90Lo, nLo: rat.needLo.length, nHi: rat.needHi.length, budget: bud, jade: 0, ok: !rat.lackPages.length && sHi >= rat.pagesHi && sLo >= rat.pagesLo, reason: rat.why || '残页不足', sort: rat.pages });
+  }
+  // 炼妖
+  if (fuseTimes > 0) opts.push({ id: 'fuse', name: '炼妖单步', times: fuseTimes, jade: fuseTimes * 6, ok: true, sort: fuseTimes * 3 });
+  // 合成
+  if (d.syn && d.syn.ok) opts.push({ id: 'synth', name: '定向合成', pages: 0, jade: 20, ok: true, sort: 30 });
+  // 排序：可行优先，再按代价
+  opts.sort((a, b) => (b.ok - a.ok) || (a.sort - b.sort));
+  // 首选
+  const pick = opts[0] || null;
+  // 次优（用来解释「为什么不是它」）
+  const alt = opts[1] || null;
+  // 对比优势：优先比魂玉，其次比残页 / 次数
+  let edge = '';
+  // 有首选也有次优才比
+  if (pick && alt) {
+    // 魂玉差
+    const dj = (alt.jade || 0) - (pick.jade || 0);
+    // 残页差
+    const dp = (alt.pages || 0) - (pick.pages || 0);
+    // 次数差
+    const dt = (alt.times || 0) - (pick.times || 0);
+    // 省钱优先
+    if (Math.abs(dj) >= 1) edge = dj > 0 ? `比${alt.name}省 ${ypNum(Math.round(dj))} 魂玉` : `比${alt.name}多 ${ypNum(Math.round(-dj))} 魂玉`;
+    // 再比残页
+    else if (dp > 0) edge = `比${alt.name}少 ${dp} 张残页`;
+    // 再比次数
+    else if (dt > 0) edge = `比${alt.name}少 ${dt} 次`;
+    // 都不明显就说明两条路线差不多
+    else edge = '两条路线代价接近';
+  }
+  // 画押 / 骊珠 / 底子 / 组合
+  const lock = ypLockROI();
+  const lilong = ypLilongAdvice();
+  const adv = ypBaseAdv();
+  const combo = ypSynthBookCombo();
+  // 为什么
+  const why = pick ? (pick.id === 'book'
+    ? (pick.ok ? `底子 ${base ? base.sk.length : 0} 条 → 目标 ${T.length} 条；批命失败只替换一条、条数不掉，所以按棘轮算期望 ${pick.pages} 张` : pick.reason)
+    : pick.id === 'fuse'
+      ? `目标 ${T.length} 条在单次可保留范围内，词条命中概率 ${ypPct(d.p)}，期望 ${pick.times} 次`
+      : `三只共有词条可自动必带，合成能确定拿到 3 条`) : '当前没有任何可行路线';
+  // 失败会怎样
+  const risk = pick ? (pick.id === 'book'
+    ? '每次失败会顶掉一条未画押词条，条数不变，重写即可；模拟已计入反复成本'
+    : pick.id === 'fuse'
+      ? '每次炼妖独立重掷，可能一条目标都不剩；材料会被消耗'
+      : '合成后画押丢失，产出的孩子需要重新画押') : '';
+  // 返回
+  return { pick, opts, alt, edge, why, risk, lock, lilong, adv, combo, stock, feasible: !!(pick && pick.ok) };
+}
+// 推荐卡
+function ypRecCard(d0) {
+  // 推荐
+  const r = ypRecommend(d0);
+  // 首选
+  const p = r.pick;
+  // 副标题：批命不可行时不再显示 ≈0
+  const cost = !p ? '—' : p.id === 'book' ? (p.ok ? `≈${p.pages} 张残页` : `残页不足：${ypEsc(p.reason)}`) : p.id === 'fuse' ? `≈${p.times} 次 · ${ypNum(p.jade)} 魂玉` : `20 魂玉 + 3 只材料`;
+  // 首选不可用时的次优可执行项
+  const altOk = !r.feasible ? (r.opts || []).find(o => o.ok && o !== p) : null;
+  // 一行结论：不可用时明确说原因和次优，不用通用报错
+  const line = !r.feasible
+    ? `推荐项当前不可用：${ypEsc(p ? (p.reason || r.why) : '当前没有任何可行路线')}${altOk ? `；可先走「${altOk.name}」` : '；没有可自动执行的路线'}`
+    : `${ypEsc(p.name)} · ${cost}${r.edge ? ' · ' + ypEsc(r.edge) : ''}`;
+  // 卡片标题图标
+  const mark = r.feasible ? '★' : '⚠';
+  // 分位 + 预算：预算覆盖普通 / 高级里较紧那一类的 p90 长尾；没有该类目标就不显示
+  const p90Tip = (p && p.id === 'book') ? ypBookP90Tip(p) : '';
+  // 有需求才追加
+  const q = (p && p.id === 'book')
+    ? `中位 ${p.p50} / 总 p90 ${p.p90} · 预算 ${p.budget} 张${p90Tip ? `（${p90Tip}）` : ''}`
+    : '';
+  // 风险
+  const riskTxt = p && p.id === 'book' ? (p.pages <= 60 ? '低' : p.pages <= 150 ? '中' : '高') : '';
+  // 默认收起：只留一行结论，扫卡快
+  if (!YP.cardOpen) return `<div class="box ${r.feasible ? 'good' : 'bad'}">
+    <div class="row" style="align-items:center"><span class="t" style="flex:1;margin:0;cursor:pointer" data-yp="card" title="点标题展开详情（勾选 / 预算 / 风险）">${mark} ${line}</span><button class="btn pri" data-yp="cardgo" title="按推荐勾选并开始">按推荐执行</button></div>
+  </div>`;
+  // 展开
+  return `<div class="box ${r.feasible ? 'good' : 'bad'}">
+    <div class="row" style="align-items:center"><span class="t" style="flex:1;margin:0">${mark} ${line}</span><button class="btn" data-yp="card">收起</button></div>
+    <div class="d"><b>勾选</b>：${ypEsc([...YP.plans].map(x => ({ sp: '魂玉兑换', book: '批命直写', lock: '画押', synth: '定向合成', fuse: '炼妖' }[x] || x)).join('、') || '无')}；<b>批命预算</b>：${YP.plans.has('book') && ypBase() ? ypBookBudget(ypBookRatchet(ypBase())) + ' 张' : '未勾'}</div>
+    ${q ? `<div class="d">${q} · 风险：${riskTxt}</div>` : ''}
+    <div class="d"><b>为什么</b>：${ypEsc(r.why)}</div>
+    <div class="d"><b>失败会怎样</b>：${ypEsc(r.risk)}</div>
+    ${r.lock ? `<div class="d"><b>画押</b>：${ypEsc(r.lock.advice)}</div>` : ''}
+    ${r.lilong ? `<div class="d"><b>骊珠</b>：${ypEsc(r.lilong.advice)}</div>` : ''}
+    ${r.adv ? `<div class="d"><b>底子</b>：${ypEsc(r.adv.note)}</div>` : ''}
+    ${r.combo ? `<div class="d"><b>合成奠基</b>：${ypEsc(r.combo.note)}</div>` : ''}
+    ${r.opts.length > 1 ? `<div class="d">备选：${r.opts.slice(1).map(o => `${o.name}（${o.id === 'book' ? o.pages + ' 张' : o.id === 'fuse' ? o.times + ' 次/' + ypNum(o.jade) + ' 魂玉' : o.jade + ' 魂玉'}${o.ok ? '' : '，资源不足'}）`).join(' · ')}</div>` : ''}
+  </div>`;
+}
+// 切到方案页后，把不满足的那一项滚到视野中间并闪一下
+function ypScrollFix(anchor) {
+  // 根节点
+  const r = document.getElementById('yfp');
+  // 滚动容器 / 定位点
+  const body = r && r.querySelector('.body');
+  const el = r && r.querySelector('#ypfix-' + anchor);
+  // 缺一个就算了
+  if (!body || !el) return;
+  // 等一帧，确保刚换的 DOM 已经完成布局
+  requestAnimationFrame(() => {
+    // 元素相对滚动层的纵向位置（只用 offsetTop，避开 CSS zoom 下的 rect 换算）
+    let y = 0, n = el;
+    // 逐级累加
+    while (n) { y += n.offsetTop; n = n.offsetParent; }
+    // 滚动层自身的位置
+    let b = 0, m = body;
+    // 逐级累加
+    while (m) { b += m.offsetTop; m = m.offsetParent; }
+    // 目标滚到中间
+    const top = body.scrollTop + (y - b) - Math.max(0, (body.clientHeight - el.offsetHeight) / 2);
+    // 夹在合法范围内
+    body.scrollTop = Math.max(0, Math.min(top, body.scrollHeight - body.clientHeight));
+    // 高亮一下
+    el.style.boxShadow = '0 0 0 2px #c9a227';
+    // 2 秒后还原
+    setTimeout(() => { el.style.boxShadow = ''; }, 2000);
+  });
+}
+// 不满足项数：只做便宜的结构判断，不跑逐条原因（那个很贵）
+function ypFixCount(d) {
+  // 目标
+  const T = ypT();
+  // 计数
+  let n = 0;
+  // 没勾目标
+  if (!T.length) n++;
+  // 没底子
+  if (!d.base) n++;
+  // 超过单次上限
+  else if (T.length > (d.lim || ypFuseLimit(d.base)).nEff) n++;
+  // 没宿主
+  if (!ypHosts().length) n++;
+  // 壶里根本没有来源的条目
+  for (const k of T) if (!d.cov.union.has(k)) n++;
+  // 至少显示 1 项
+  return n || 1;
+}
+// 底部只留一行轻量摘要，详细原因去方案页看
+function ypFixBar(d0) {
+  // 方案数据只算一次（优先复用整窗渲染传下来的）
+  const d = d0 || ypPlanData();
+  // 组合判定
+  const c = ypCombo(d);
+  // 可行
+  if (c.ok) return '';
+  // 一行摘要
+  return `<button class="btn danger" data-yp="gotofix" data-v="why" title="切到「方案」页并展开逐条原因">${ypFixCount(d)} 项不满足 · 点击查看</button>`;
+}
+// 可达性框（局部更新复用）
+function ypReachHtml() {
+  // 条数
+  const n = YP.targets.size;
+  // 有来源的条数
+  const reachN = ypT().filter(k => ypReach(k)).length;
+  // 单次保留上限
+  const lim = ypFuseLimit(ypBase());
+  // 颜色
+  const cls = n && reachN === n && n <= lim.nEff ? 'good' : (n ? 'warn' : '');
+  // 说明
+  const d = !n ? '先勾目标，或从上面的妖灵一键导入'
+    : (reachN < n ? '还有目标没有可用来源，方案页可展开原因与补足建议'
+      : (n > lim.nEff ? `有来源，但 ${n} 条超过单次能稳定保留的 ${lim.nEff} 条，方案页会给可压到的条数`
+        : '目标都能凑出来，去「方案」选执行方式'));
+  // 返回
+  return { cls, t: `可达性：${reachN}/${n} 条在壶里有来源`, d };
+}
+function ypSlotBox() {
+  // 宿主
+  const hs = ypHostSlots();
+  // 占位
+  const sb = ypSlotBudget();
+  // 返回
+  return `<div class="box ${hs.lack.length ? 'warn' : 'good'}">
+      <div class="t">宿主部位预检：${hs.total} 件可用${hs.lack.length ? `，缺 ${hs.lack.map(r => r.name).join(' / ')}` : '，4 格齐了'}</div>
+      <div class="d">${hs.rows.map(r => `${r.name} ${r.have}/${r.need}`).join(' · ')}${hs.env ? '（孟萤：副手可封）' : '（非孟萤：副手不能封，第 5 件靠孟萤）'}</div>
+    </div>
+    <div class="box ${sb.over ? 'bad' : ''}">
+      <div class="t">占位预算：灵技 ${sb.ling} + 秘技 ${sb.mi} = ${sb.total} / ${sb.cap} 格</div>
+      <div class="d">${sb.msg || `秘技占 ${sb.mi} 格（上限 ${sb.miCap}），灵技还能放 ${sb.lingRoom} 条`}</div>
+      <div class="hint">秘技和灵技共用同一批格子，秘技多了灵技就少；秘技本身最多 4 条</div>
+    </div>`;
+}
+// 五行只读展示：直接读游戏 yaoItemWx / yaoWuxing，不改推荐、不折进词条估值
+function ypWxLine(host, spirit) {
+  // 至少要器灵
+  if (!spirit) return '';
+  // 本件五行只取决于器灵种族
+  const own = typeof yaoItemWx === 'function' ? yaoItemWx({ ling: spirit }) : -1;
+  // 名字
+  const nm = own >= 0 ? ((typeof YAO_WX !== 'undefined' && YAO_WX[own]) || ['木行', '火行', '土行', '金行', '水行'][own] || '') : '';
+  // 认不出五行就不显示
+  if (!nm) return '';
+  // 槽位未定 / 缺游戏函数：降级为只显示五行，不给相邻关系
+  if (!host || typeof yaoWuxing !== 'function' || typeof YAO_SLOT_ORDER === 'undefined' || typeof S === 'undefined' || !S || !S.equip) return `五行：${nm}`;
+  // 宿主部位 → 槽位
+  const t = host.t;
+  // 单槽直接对应，戒指按空格优先
+  const slot = t === 'weapon' ? 'weapon' : t === 'amulet' ? 'amulet' : t === 'offhand' ? 'offhand'
+    : t === 'ring' ? (!S.equip.ring1 ? 'ring1' : (!S.equip.ring2 ? 'ring2' : 'ring1')) : '';
+  // 认不出部位：同样只显示五行
+  if (!slot) return `五行：${nm}`;
+  // 槽位 → 部位类型（用于起名）
+  const typeOf = { weapon: 'weapon', amulet: 'amulet', ring1: 'ring', ring2: 'ring', offhand: 'offhand' };
+  // 复制一份身上的装备，绝不改真实数据
+  const eq = {};
+  // 逐槽复制
+  for (const k of YAO_SLOT_ORDER) eq[k] = S.equip[k] || null;
+  // 把「宿主 + 待入器器灵」放进目标槽
+  eq[slot] = Object.assign({}, host, { ling: spirit });
+  // 黄龙魂：相生加成 ×1.5（和游戏 yaoMingPre 同判据）
+  const huang = YAO_SLOT_ORDER.some(k => eq[k] && eq[k].ling && (eq[k].ling.sk || []).some(x => x.k === 'x:m.huanglong'));
+  // 算链（异常就退回只显示五行）
+  let wx;
+  // 游戏函数可能抛错
+  try { wx = yaoWuxing(eq, huang); } catch (e) { return `五行：${nm}`; }
+  // 与本件相关的连线
+  const rel = (wx.links || []).filter(l => l[0] === slot || l[1] === slot).map(l => {
+    // 前后件
+    const a = l[0], b = l[1], r = String(l[2] || '');
+    // 文案
+    let s = '';
+    // 本件是被作用的一方
+    if (b === slot) s = r.indexOf('sheng') >= 0 ? `与${ypSlotName(typeOf[a])}相生 +8%` : (r.indexOf('ke') >= 0 ? `与${ypSlotName(typeOf[a])}相克 -8%` : '');
+    // 本件是作用的一方
+    else if (a === slot) s = r.indexOf('sheng') >= 0 ? `生${ypSlotName(typeOf[b])}（对方 +8%）` : (r.indexOf('ke') >= 0 ? `克${ypSlotName(typeOf[b])}（对方 -8%）` : '');
+    // 同气
+    if (r.indexOf('same') >= 0) s = (s ? s + ' · ' : '') + '同气：灵力 +5%';
+    // 返回
+    return s;
+  }).filter(Boolean);
+  // 圆满
+  if (wx && wx.ring) rel.push('五行圆满：灵力 +20%');
+  // 返回
+  return `五行：${nm}${rel.length ? `（${rel.join('；')}）` : ''}`;
+}
+// 灵力 / 强化 / 试穿：入器后实际生效值，而不是词条裸值
+function ypOutBox(host, spirit) {
+  // 没有器灵
+  if (!spirit) return '';
+  // 灵力：每条灵技自带，普通 1、高级 2、秘技 1.5，× 成长 ×10；lingF = 1 + pow/100
+  const pow = ypLingPow(spirit);
+  // 伤害乘区
+  const lingF = 1 + pow / 100;
+  // 词条数
+  const hi = spirit.sk.filter(x => x.hi).length;
+  // 普通条数
+  const lo = spirit.sk.length - hi;
+  // 预览装备（入器后 aff 由器灵重建）
+  let peek = null;
+  if (host && typeof yaoItemFix === 'function') {
+    try {
+      // 深拷贝
+      peek = JSON.parse(JSON.stringify(host));
+      // 塞器灵
+      peek.ling = JSON.parse(JSON.stringify(spirit));
+      // 武器带基伤
+      if (peek.t === 'weapon') peek.ling.base = { min: host.min || 0, max: host.max || 0 };
+      // 重算
+      yaoItemFix(peek);
+    } catch (e) {
+      // 失败就退回裸值
+      peek = null;
+    }
+  }
+  // 词条在 +15 后的值
+  const rows = ypAffAt(peek ? peek.aff : spirit.sk.map(x => ({ k: x.k, v: 0 })), 15).filter(x => x.raw);
+  // 试穿（游戏自算：伤害 / 坚韧 倍率）
+  const tryRows = ypTryRows(host, spirit);
+  // 试穿结论
+  const allGreen = tryRows.length > 0 && tryRows.every(r => r.dmg >= 1.0005 && r.ehp >= .9995);
+  const anyRed = tryRows.some(r => r.dmg <= .9995 || r.ehp <= .9995);
+  // 强化：从当前 +plus 到 +15
+  const plusNow = (host && host.plus) || 0;
+  const shard = ypEnhExpect(plusNow, 15, (host && host.r) || 0);
+  // 五行只读一行（游戏全量统计里已经算过，这里只展示）
+  const wxLine = ypWxLine(host, spirit);
+  // 返回
+  return `<div class="box ${allGreen ? 'good' : (anyRed ? 'bad' : '')}">
+    <div class="t">灵力 +${pow}% → 伤害 ×${lingF.toFixed(3)}</div>
+    <div class="d">${lo} 条普通 + ${hi} 条高级，按成长 ${(spirit.g || 1).toFixed(3)} 折算；灵力是独立乘区，和 +15 相乘</div>
+    ${wxLine ? `<div class="kv"><span>五行（只读）</span><b>${ypEsc(wxLine)}</b></div>` : ''}
+    <div class="kv"><span>+15 强化倍率</span><b>×${ypPlusM(15).toFixed(2)}</b></div>
+    <div class="kv"><span>综合伤害乘区</span><b>×${(lingF * ypPlusM(15)).toFixed(3)}</b></div>
+    ${rows.length ? `<div class="hint">+15 后各条实际值：${rows.slice(0, 8).map(r => `${ypKn(r.k)} ${r.pct ? r.at + '%' : r.at}`).join(' · ')}${rows.length > 8 ? ' …' : ''}</div>` : ''}
+    <div class="kv"><span>+15 还需强化石</span><b>约 ${ypNum(shard)}（当前 +${plusNow}）</b></div>
+    ${tryRows.length ? tryRows.map(r => `<div class="kv"><span>试穿 ${ypEsc(ypSlotName(r.sl))}</span><b>伤害 ×${r.dmg.toFixed(3)} · 坚韧 ×${r.ehp.toFixed(3)}</b></div>`).join('') : '<div class="hint">试穿数据取不到（游戏函数未暴露或没有可放格子）</div>'}
+    <div class="hint">${allGreen ? '试穿全绿：可以封进去再强化' : (anyRed ? '有红项：先别封，继续养妖灵或换宿主' : '试穿持平：看坚韧决定')}</div>
+  </div>`;
+}
+// 两条变强路线对比：炼妖冲条数（赌）vs 用魂（稳）
+function ypRoadBox(d) {
+  // 目标条数
+  const n = ypT().length;
+  // 炼妖：当前单步
+  const need = d.p > 0 ? Math.ceil(1 / d.p) : 0;
+  // 炼妖成本
+  const jade = need * d.cost.jade;
+  // 魂：天生 4 条高级 + 1 鸣
+  const soulN = 5;
+  // 还差几条
+  const gap = Math.max(0, n - soulN);
+  // 魂路：批命加 gap 条的连乘（从 5 条起步）
+  let chain = 1;
+  // 逐条
+  for (let i = 0; i < gap; i++) {
+    // 加格率，下标 = 现有条数
+    chain *= (typeof yaoBookChance === 'function') ? yaoBookChance({ sk: new Array(soulN + i).fill({ k: '_t', hi: 0 }) }) : .1;
+  }
+  // 魂数
+  const soulHave = A.yao.pot.filter(s => ypIsSoul(s)).length;
+  // 返回
+  return `<h3 style="margin-top:8px">两条路对比</h3>
+    <div class="box"><div class="t">A 炼妖冲 ${n} 条（赌）</div>
+      <div class="d">${d.p > 0 ? `单次 ${ypPct(d.p)}，期望 ${need} 次 / ${ypNum(jade)} 魂玉` : `单次 0：${n} 条超过单次能稳定保留的 ${d.lim.nEff} 条`}</div>
+      <div class="d">条数越多掉得越狠：保留条数期望 = 池 × 0.4435，主灵会稳定在 4 条左右</div>
+    </div>
+    <div class="box ${gap === 0 ? 'good' : ''}"><div class="t">B 用魂（稳）</div>
+      <div class="d">魂天生 4 条高级 + 1 个「鸣」= ${soulN} 条起步，壶里现有 ${soulHave} 只</div>
+      <div class="d">${gap === 0 ? '魂已经够条数，画押「鸣」后直接入器' : `再批命 ${gap} 条，累计成功率约 ${ypPct(chain)}（每次失败会顶掉未画押词条）`}</div>
+      <div class="d">魂不能当主灵炼妖；要用就先给「鸣」画押</div>
+    </div>`;
+}
+// 第一步：目标
+function ypStepTarget() {
+  // 数据
+  const d = ypPlanData();
+  // 词条统计
+  const stat = ypAffixStat();
+  // 残页
+  const pages = (A.yao && A.yao.pages) || {};
+  // 候选词条
+  let keys = [...stat.keys()];
+  // 搜索
+  if (YP.q) keys = keys.filter(k => ypKn(k).indexOf(YP.q) >= 0 || k.indexOf(YP.q) >= 0);
+  // 排序：勾选不参与，只有用户选的排序才分组
+  const mode = YP.sortMode;
+  // 排序
+  keys.sort((a, b) => {
+    // 统计
+    const x = stat.get(a), y = stat.get(b);
+    // 指定分组
+    if (mode !== 'default') {
+      // 是否属于该组
+      const ca = ypCat(a) === mode ? 0 : 1, cb = ypCat(b) === mode ? 0 : 1;
+      // 先比分组
+      if (ca !== cb) return ca - cb;
+    }
+    // 再按数量，最后按 key 稳定排序
+    return y.num - x.num || (a < b ? -1 : a > b ? 1 : 0);
+  });
+  // 词条块
+  const chips = keys.slice(0, 400).map(k => {
+    // 统计
+    const o = stat.get(k);
+    // 残页数
+    const pg = pages[k] ? (pages[k][0] || 0) + (pages[k][1] || 0) : 0;
+    // 已勾
+    const on = YP.targets.has(k);
+    // 返回
+    return `<span class="chip${on ? ' on' : ''}" data-yp="tg" data-v="${ypEsc(k)}" title="${ypEsc(k)}">${ypEsc(ypKn(k))}<small>${o.n}${o.hi ? '·高' + o.hi : ''}${pg ? '·页' + pg : ''}</small></span>`;
+  }).join('');
+  // 种族列表
+  const sps = typeof yaoSpecies === 'function' ? Object.values(yaoSpecies()).filter(s => !s.ming) : [];
+  // 种族选项
+  const spOpt = sps.map(s => `<option value="${ypEsc(s.id)}"${YP.sp === s.id ? ' selected' : ''}>${ypEsc(s.n)}${Number.isFinite(s.wx) ? ` · ${ypWxName(s.wx)}` : ''}</option>`).join('');
+  // 预设
+  const pre = ypPresets();
+  // 预设选项
+  const preOpt = pre.map((p, i) => `<option value="${i}"${String(YP.presetSel) === String(i) ? ' selected' : ''}>${ypEsc(p.name)}（${p.targets ? p.targets.length : 0}条）</option>`).join('');
+  // 可达目标数
+  const reachN = [...YP.targets].filter(k => d.cov.union.has(k)).length;
+  // 可达性提示（只算一次，模板里复用）
+  const rh = ypReachHtml();
+  // 返回
+  return `<div class="grid">
+  <div>
+    <h3>粘贴装备文本（最快）</h3>
+    <textarea data-yp="paste" rows="6" placeholder="把装备描述整段粘进来，例如：
+霜冠巫妖 · 炼妖古壶 +15
+副手 · 炼妖古壶 · iLv 100
++90% 伤害
++263 主属性" style="width:100%;box-sizing:border-box;font:inherit;background:#101418;color:#dfe6ee;border:1px solid #2c3540;border-radius:4px;padding:6px">${ypEsc(YP.paste)}</textarea>
+    <div class="row">
+      <button class="btn pri" data-yp="pastego">解析并导入</button>
+      <span class="hint">按 AFF 名称反查 key；「伤害」→ dmgPct</span>
+    </div>
+    ${YP.pasteMsg ? `<div class="hint">${ypEsc(YP.pasteMsg)}</div>` : ''}
+    ${ypCutBox()}
+    <h3 style="margin-top:9px">目标预设</h3>
+    <div class="row"><select data-yp="preset" style="flex:1"><option value="">选择预设…</option>${preOpt}</select>
+      <button class="btn" data-yp="presetload">载入</button></div>
+    <div class="row"><input data-yp="presetname" placeholder="新预设名" value="${ypEsc(YP.presetName)}" style="flex:1">
+      <button class="btn" data-yp="presetsave">保存当前</button>
+      <button class="btn danger" data-yp="presetdel">删除</button></div>
+    <div class="hint">预设含词条集合 + 附加条件 + 方案勾选，保存在本地配置；载入不会改底子与宿主。</div>
+  </div>
+  <div>
+    <h3>词条池（点一下加入 / 移出目标）</h3>
+    <div class="row"><input data-yp="q" placeholder="搜索词条…" value="${ypEsc(YP.q)}" style="flex:1"></div>
+    <div class="row"><span class="nm">排序</span>
+      ${[['default', '默认'], ['off', '攻击'], ['def', '防御'], ['fx', '特效']].map(([v, n]) => `<button class="btn${YP.sortMode === v ? ' pri' : ''}" data-yp="sort" data-v="${v}">${n}</button>`).join('')}
+    </div>
+    <div class="chips" data-yp-chips>${chips || '<div class="hint">壶里还没有词条</div>'}</div>
+  </div>
+  <div>
+    <h3>附加要求（可选）</h3>
+    <div class="row"><label class="sw"><input type="checkbox" data-yp="hi"${YP.onlyHi ? ' checked' : ''}>只认高级灵技</label><span class="hint">只作新勾选词条的默认档位；已勾选的用下面各自档位，不随开关变</span></div>
+    <div class="row"><button class="btn" data-yp="retier" ${YP.targets.size ? '' : 'disabled'} title="把已勾词条一次性改成当前开关对应的档位">按当前开关重刷档位</button><span class="hint">全部按「${YP.onlyHi ? '需高级' : '普通即可'}」重算，会改变批命预算</span></div>
+    ${[...YP.targets].filter(k => !ypIsMi(k)).length ? `<div class="row" style="flex-wrap:wrap"><span class="nm">档位</span>${[...YP.targets].filter(k => !ypIsMi(k)).map(k => `<button class="btn" data-yp="tier" data-v="${ypEsc(k)}" style="font-size:.8em;padding:1px 6px" title="点击切换：需高级 / 普通即可">${ypEsc(ypKn(k))} · ${ypHiReq(k) ? '高' : '普'}</button>`).join(' ')}</div>` : ''}
+    <div class="row"><span class="nm">品阶</span>
+      <select data-yp="kind">
+        <option value="-1"${YP.kindMin < 0 ? ' selected' : ''}>不限</option>
+        <option value="1"${YP.kindMin === 1 ? ' selected' : ''}>幼灵以上</option>
+        <option value="2"${YP.kindMin === 2 ? ' selected' : ''}>异色</option>
+      </select></div>
+    <div class="row"><span class="nm">资质 ≥</span>
+      <input data-yp="apt" data-i="0" type="number" style="width:4.5em" value="${YP.aptMin[0] || ''}" placeholder="攻">
+      <input data-yp="apt" data-i="1" type="number" style="width:4.5em" value="${YP.aptMin[1] || ''}" placeholder="御">
+      <input data-yp="apt" data-i="2" type="number" style="width:4.5em" value="${YP.aptMin[2] || ''}" placeholder="灵"></div>
+    <div class="hint">只校验目标词条用到的维度：进攻类看攻资、生存类看御资、其余看灵资；没填的维度不参与。</div>
+    <div class="row"><label class="sw"><input type="checkbox" data-yp="usesp"${YP.useSp ? ' checked' : ''}>限制种族（影响五行环 / 孟萤借灵）</label></div>
+    ${YP.useSp ? `<div class="row"><select data-yp="sp" style="flex:1"><option value="">选择种族…</option>${spOpt}</select></div>` : ''}
+    <div class="row"><span class="nm">五行</span><select data-yp="wx" style="flex:1"><option value="-1"${YP.wx < 0 ? ' selected' : ''}>不限</option>${[0, 1, 2, 3, 4].map(w => `<option value="${w}"${YP.wx === w ? ' selected' : ''}>${ypWxName(w)}行</option>`).join('')}</select></div>
+    <div class="hint">五行由种族固定（种族下拉里已标出，如「骸骨君王 · 金」）；它只影响入器后的灵器五行环，<b>不改变炼妖结果</b>。筛选会同时限制底子候选、材料与定向合成。</div>
+    <div class="box ${rh.cls}" data-yp-reach>
+      <div class="t">${rh.t}</div>
+      <div class="d">${rh.d}</div>
+    </div>
+  </div>
+</div>`;
+}
+// 可行结论 + 可展开原因
+// 缺口对应的下一步：能跳到对应块就跳，跳不过去给操作指引
+function ypGapBtn(g) {
+  // 高级残页 / 朱批 / 只有普通版 → 跳到方案页的批命块看缺口
+  if (/高级残页|朱批|只有普通|升成高级/.test(g)) return '<button class="btn" data-yp="gapgo" data-v="book" title="高级（朱批）残页只能靠精英 / 秘境 / 幽冥掉落；朱批可把已有的普通灵技升成高级，普通残页不能合成高级">去批命升高级</button>';
+  // 普通残页 → 刷图 / 超度 / 魂玉换，都只能拿随机词条的普通残页
+  if (/普通残页|残页/.test(g)) return '<button class="btn" data-yp="gapgo" data-v="pages" title="普通残页来自刷图掉落 / 超度妖灵，也可以用魂玉换随机普通残页">去刷普通残页</button>';
+  // 魂玉
+  if (/魂玉/.test(g)) return '<button class="btn" data-yp="gapgo" data-v="host" title="魂玉来自魂玉袋 / 骰子，凑够再开始">去准备魂玉</button>';
+  // 材料 / 来源
+  if (/材料|来源/.test(g)) return '<button class="btn" data-yp="gapgo" data-v="target" title="回目标页调整，或去炼妖壶里补材料">去补材料</button>';
+  // 其他
+  return '<button class="btn" data-yp="why">看原因</button>';
+}
+// 续跑条：进度按读档后妖灵的实际状态算
+function ypResumeBar() {
+  // 续跑信息
+  const r = ypResumeInfo();
+  // 没有（妖灵不在 / 已补齐）：连同入口一起隐藏
+  if (!r) return '';
+  // 当前实际选中的底子
+  const cur = ypBase();
+  // 底子还在，但当前选的是另一只
+  const other = !!cur && cur.id !== r.rec.baseId;
+  // 目标变化的两种文案：条数变了 vs 只改档位
+  const changeTx = !r.changed ? '' : ((r.addN + r.delN) > 0
+    ? `上次目标是 ${r.oldN} 条，当前是 ${r.curN} 条，已写条数按当前目标重算为 <b>${r.hit}/${r.total}</b>`
+    : `目标条数不变（${r.total} 条），但有 ${r.tierN} 条档位变化，已写条数按当前档位重算为 <b>${r.hit}/${r.total}</b>`);
+  // 标题：目标变过 / 底子换成另一只，都要问清楚
+  const head = other
+    ? `上次的底子「${ypEsc(yaoName(r.s))}」还在，当前选的是「${ypEsc(yaoName(cur))}」${changeTx ? `；${changeTx}` : ''}，是否用「${ypEsc(yaoName(r.s))}」继续？`
+    : (r.changed
+      ? `${changeTx}，是否继续？`
+      : `上次停在 <b>${r.hit}</b>/${r.total}「${ypEsc(yaoName(r.s))}」，继续？`);
+  // 画押提示：失败不会顶掉画押位
+  const lock = r.s.lock ? `<div class="hint">底子已画押「${ypEsc(ypKn(r.s.lock))}」，批命失败不会顶掉它。</div>` : '';
+  // 返回
+  return `<div class="box warn" style="margin:6px 8px 0">
+    <div class="row" style="align-items:center"><span style="flex:1">${head}</span>
+      <button class="btn pri" data-yp="resume">${other ? '用这只继续' : '继续'}</button><button class="btn" data-yp="resumex">忽略</button></div>
+    ${lock}
+    <div class="hint">进度按读档后的妖灵重新统计，不用面板旧快照；目标改过就按当前目标算；换目标后交集 < 2 条或 < 30% 时不会出现。</div>
+  </div>`;
+}
+function ypWhyBox(combo, d) {
+  // 是否展开
+  const open = YP.why && !combo.ok;
+  // 原因列表（生成失败也不能把整页渲染带崩，否则点了会像没反应）
+  let list = '';
+  // 只在展开时算
+  if (open) {
+    // 逐条原因，异常时退回一句提示
+    try { list = ypReasons(d).map((x, i) => `<div class="hint"><b>${i + 1}. ${ypEsc(x.t)}</b>${x.k ? ` <button class="btn" data-yp="reasonlo" data-k="${ypEsc(x.k)}" style="font-size:.8em" title="只把「${ypEsc(ypKn(x.k))}」改成普通即可，并立即重算">「${ypEsc(ypKn(x.k))}」降为普通</button>` : ''}<br><span style="color:#8fd6a4">→ ${ypEsc(x.s)}</span></div>`).join(''); }
+    catch (e) { list = `<div class="hint">原因生成失败：${ypEsc(e && e.message ? e.message : String(e))}</div>`; }
+  }
+  // 修复动作：缺宿主 / 敲目标 / 缺残页
+  let fix = '';
+  // 缺宿主
+  if (!ypHosts().length) fix = '<button class="btn" data-yp="go" data-v="2">去准备白装</button>';
+  // 敲目标
+  else if (ypT().length > ypFuseLimit(ypBase()).nEff) fix = `<button class="btn" data-yp="trim" data-v="${ypFuseLimit(ypBase()).nEff}">压到 ${ypFuseLimit(ypBase()).nEff} 条</button>`;
+  // 缺残页
+  else if (combo.why && combo.why.indexOf('残页') >= 0) fix = '<button class="btn" data-yp="diag">导出日志看缺哪张</button>';
+  // 返回：整块可点，直接切换展开（这块就在方案页，不需要再跳页）
+  return `<div class="box ${combo.ok ? 'good' : 'bad'}" id="ypfix-why"${combo.ok ? '' : ' style="cursor:pointer" data-yp="why" title="点击展开 / 收起逐条原因"'}>
+    <div class="t">当前勾选组合：${combo.ok ? '可达成 ✓' : '无法达成 ✗'}</div>
+    <div class="d">${combo.ok ? ypEsc(combo.how) : ypEsc(combo.why)}</div>
+    ${combo.ok ? '' : `<div class="row">${fix}<button class="btn pri" data-yp="why">${open ? '收起原因' : '查看原因'}</button><span class="hint">逐条给出缺什么、怎么补</span></div>`}
+    ${list}
+  </div>`;
+}
+// 第二步：方案
+function ypStepPlan(d0) {
+  // 数据
+  const d = d0 || ypPlanData();
+  // 底子
+  const base = d.base;
+  // 当前推荐材料（用于材料行的炼妖期望）
+  const mate = d.pick && d.pick.mate;
+  // 当前宿主（没有就空）
+  const hostsNow = ypHosts();
+  // 选中项
+  const curHost = (YP.hostId && hostsNow.find(x => x.id === YP.hostId)) || hostsNow[0] || null;
+  // 底子已带几条目标
+  const hitN = base ? ypMateHitN(base) : 0;
+  // 底子选项
+  const baseOpt = ypBases().slice(0, 12).map(s => `<option value="${ypEsc(s.id)}"${base && base.id === s.id ? ' selected' : ''}>${ypEsc(yaoName(s))} · ${s.sk.length}条 · ${ypKind(s.kind)}</option>`).join('');
+  // 合成说明
+  const synDesc = d.syn.ok
+    ? `必定命中（100%）：自动必带 ${d.syn.best.auto.length} 条 + 手选 ${d.syn.best.manual.length} 条；成品资质 攻${d.syn.best.exApt[0]} 御${d.syn.best.exApt[1]} 灵${d.syn.best.exApt[2]} · 成长 ${d.syn.best.exG.toFixed(3)}；${ypNum(d.scost.jade)} 魂玉 + ${ypNum(d.scost.gold)} 金币；画押会丢`
+    : `不可行：${d.syn.reason}`;
+  // 批命候选
+  const able = d.book.filter(x => x.has);
+  // 批命说明
+  const bookDesc = able.length
+    ? `有残页：${able.map(x => ypKn(x.k)).join('、')}；当前 ${base ? base.sk.length : 0} 条，加格率 ${Math.round((able[0].chance || 0) * 100)}%；消耗 1 张残页，失败会顶掉一条未画押词条`
+    : '没有对应残页（或目标都已在身上）';
+  // 画押候选（未锁时给下拉，选项里带两档残页数量）
+  const lockCand = base && !base.lock ? ypLockCand(base) : [];
+  // 画押成本
+  const lockCost = (typeof YAO_BAL !== 'undefined' && YAO_BAL.jade && YAO_BAL.jade.lock) || 30;
+  // 自动建议
+  const lockAuto = lockCand[0] ? lockCand[0].k : '';
+  // 画押下拉：自动 / 不画押 / 逐条候选
+  const lockSel = lockCand.length ? `<div class="row" style="align-items:center;gap:6px;margin-top:4px"><span class="hint">锁哪条</span><select data-yp="lockpick">
+    <option value=""${YP.lockPick ? '' : ' selected'}>自动 · 建议「${ypEsc(ypKn(lockAuto))}」</option>
+    <option value="none"${YP.lockPick === 'none' ? ' selected' : ''}>不画押</option>
+    ${lockCand.map(c => `<option value="${ypEsc(c.k)}"${YP.lockPick === c.k ? ' selected' : ''}>「${ypEsc(ypKn(c.k))}」${c.k === lockAuto ? ' · 建议' : ''} · 朱批 ${c.hi} / 普通 ${c.lo}</option>`).join('')}
+  </select><span class="hint">按「补回来最难」排序：需要的档位残页越少越靠前</span></div>` : '';
+  // 画押说明
+  const lockDesc = (d.lock ? `可锁「${ypKn(d.lock)}」；${lockCost} 魂玉 + 1 朱砂，之后 100% 继承、不被批命顶掉` : (base && base.lock ? `已画押「${ypKn(base.lock)}」` : (YP.lockPick === 'none' ? '已选择不画押' : `暂无可锁目标或资源不足（${lockCost} 魂玉 + 1 朱砂）`))) + lockSel;
+  // 单步凑不齐时的推进材料（只算一次，模板里复用）
+  const pgm = (!d.pick || !(d.pick.p > 0)) && d.base ? ypProgressMate(ypProgCfg(d.base)) : null;
+  // 炼妖说明
+  const fuseDesc = d.p > 0
+    ? `单次 ${ypPct(d.p)}，期望 ${d.need.toFixed(1)} 次 / ${ypNum(d.need * d.cost.jade)} 魂玉 / ${ypNum(d.need * d.cost.gold)} 金币；材料够 ${d.mats} 次`
+    : (d.cov.lack.length ? '壶里没有目标来源，单次恒为 0' : `单步凑不齐，改为分步合并（这一步能补 ${pgm ? pgm.gain : 0} 条）`);
+  // 兑换说明
+  const spDesc = d.spId ? `召出「${ypEsc((yaoSilentName(d.spId)))}」：妖魄 ${d.soul}/${d.essence}（每次 10）` : '没有限制种族，可跳过';
+  // 缺口
+  const gaps = ypGaps(base, d.pick ? d.pick.mate : null, d.p, d.ratchet);
+  // 可 100% 升高级的条目
+  const ups = ypBookUp(base);
+  // 批命直写预估（复用方案数据）
+  const rat = d.ratchet;
+  // 残页总量
+  const pageStock = ypPageStock();
+  // 材料池体检
+  const pst = ypPoolStat();
+  // 组合判定
+  const combo = ypCombo(d);
+  // 方案块
+  const plans = [
+    ypPlanRow('sp', '妖魄兑换定种族', `<span class="hint">${d.spId ? (d.soul >= d.essence ? '可兑换 ✓' : '妖魄不足') : '未启用种族'}</span>`, spDesc),
+    ypPlanRow('book', '批命直写词条', `<span class="hint">${able.length ? '可用 ✓' : '无残页'}</span>`, bookDesc),
+    ypPlanRow('lock', '画押保底', `<span class="hint">${d.lock ? '可画押 ✓' : '跳过'}</span>`, lockDesc),
+    ypPlanRow('synth', '定向合成收尾', `<span class="hint">${d.syn.ok ? '100% ✓' : '不可行'}</span>`, synDesc),
+    ypPlanRow('fuse', '炼妖兜底重掷', `<span class="hint">${d.p > 0 ? ypPct(d.p) : (d.cov.lack.length ? '不可行' : '分步可行')}</span>`, fuseDesc),
+  ].join('');
+  // 安全阀
+  const gd = YP.guard;
+  // 返回
+  return `<div class="grid">
+  <div>
+    ${base ? `<div class="box" id="yp-cfgbar"><div class="row" style="align-items:center"><span class="d" style="flex:1">底子 <b>${ypEsc(yaoName(base))}</b> · ${hitN}/${ypT().length} 条 · 宿主 ${ypEsc(curHost ? (curHost.name || '装备') : '未选')}</span><button class="btn" data-yp="basedetail" title="定位到下方的底子 / 宿主详细块">改</button></div></div>` : ''}
+    ${YP.replan ? '<div class="box warn" style="margin-bottom:6px"><div class="d">目标已改，方案已重算</div></div>' : ''}
+    ${ypRecCard(d)}
+    <h3>方案（勾了才执行）</h3>
+    ${plans}
+    <div class="row">
+      <button class="btn" data-yp="planrec">按推荐勾选</button>
+      <span class="hint">推荐顺序：兑换 → 批命 → 画押 → 合成 → 炼妖</span>
+    </div>
+    <h3 style="margin-top:8px">批命：先升高级（教程顺序）</h3>
+    <div class="box ${ups.length ? 'good' : ''}">
+      <div class="t">可 100% 升高级：${ups.length} 条</div>
+      <div class="d">${ups.length ? ups.map(x => `${ypEsc(ypKn(x.k))}（高级残页 ×${x.n}）`).join('、') : '没有：需要主灵身上已有普通版，且箱里有对应高级残页'}</div>
+      <div class="row"><button class="btn pri" data-yp="bookup" ${ups.length ? '' : 'disabled'}>一键升高级（0 魂玉）</button><span class="hint">必定成功，不消耗加格率</span></div>
+    </div>
+    <div class="hint">先升高级（100%），再加新格<span class="help" data-tip="顺序很重要：先把已有普通版升高级（100%），再谈加新格（低概率、可能顶掉词条）。教程里「看到升成高级就点」就是这一步。">?</span></div>
+    <h3 style="margin-top:8px">批命直写：条数只增不减（手工 10+ 条的真实路径）</h3>
+    <div class="box ${rat && rat.ok && pageStock >= rat.pages ? 'good' : (rat && !rat.ok ? 'bad' : 'warn')}" id="ypfix-book">
+      <div class="t">${rat && rat.ok ? `期望 ${rat.pages} 张残页 → ${rat.need} 条（现有 ${pageStock} 张）` : (rat ? '不可行' : '没有底子')}</div>
+      <div class="d">${rat && rat.ok
+        ? `已有 ${rat.start} 条，还缺 ${rat.miss} 条；期望 普通 ${rat.pagesLo} / 高级 ${rat.pagesHi}；0 魂玉<span class="help" data-tip="中位 ${rat.p50} 张 / 90% 分位 ${rat.p90} 张；普通 p90 ${rat.p90Lo} / 高级 p90 ${rat.p90Hi}${rat.needHi.length ? `；需高级：${ypEsc(rat.needHi.map(k => ypKn(k)).join('、'))}` : ''}${rat.needLo.length ? `；需普通：${ypEsc(rat.needLo.map(k => ypKn(k)).join('、'))}` : ''}">?</span>`
+        : (rat ? ypEsc(rat.why) : '先在步骤 1 选目标、步骤 2 选底子')}</div>
+      <div class="d">失败不会减少条数，这是「棘轮」<span class="help" data-tip="失败只顶掉一条未画押的灵技，条数不变，所以概率再低也能一点点磨上去。秘技占 ${rat ? rat.mi : 0} 格，灵技可用 ${rat ? rat.room : 0} 条。">?</span></div>
+      ${d.book && d.book.warn ? `<div class="d bad">⚠ ${ypEsc(d.book.warn)}</div>` : ''}
+      <div class="row"><button class="btn pri" data-yp="bookwrite" ${rat && rat.ok ? '' : 'disabled'}>开始批命直写（预算 ${rat && rat.ok ? ypBookBudget(rat) : 0} 张${rat && rat.ok ? ` · 还差 ${rat.miss} 条` : ''}${rat && rat.ok && ypBookP90Tip(rat) ? `；${ypBookP90Tip(rat)}` : ''}）</button>
+        <span class="hint">按缺口逐条写，条数不掉；点一次直接开写</span></div>
+    </div>
+    ${ypWhyBox(combo, d)}
+    <h3 style="margin-top:8px">缺口</h3>
+    ${gaps.length ? `<div class="box warn">${gaps.map(g => `<div class="row" style="align-items:flex-start"><span class="d" style="flex:1">· ${ypEsc(g)}</span>${ypGapBtn(g)}</div>`).join('')}${/高级残页|朱批|只有普通|升成高级/.test(gaps.join('')) ? '<div class="hint">高级残页：朱批没有兑换，只能靠精英 / 秘境 / 幽冥掉落；朱批可把已有普通灵技升成高级，普通残页不能合成高级。</div>' : ''}${/普通残页/.test(gaps.join('')) ? '<div class="hint">普通残页：刷图掉落 / 超度妖灵，也可以用魂玉换随机普通残页（12 魂玉 / 张）。</div>' : ''}${/魂玉/.test(gaps.join('')) ? '<div class="hint">魂玉：魂玉袋 / 骰子等按游戏内来源获取；只有开了「批命缺普通残页时自动用魂玉换」才会由本 mod 兑换，默认关闭。</div>' : ''}</div>` : '<div class="hint">没有明显缺口。</div>'}
+  </div>
+  <div id="yp-base-block">
+    <h3>底子与目标装备</h3>
+    <div class="row"><span class="nm">底子</span><select data-yp="base" style="flex:1">${baseOpt || '<option>没有可用主灵</option>'}</select></div>
+    ${YP.replan ? `<div class="hint" style="color:#8fd6a4">已按新底子重算：推荐 ${ypEsc(((ypRecommend(d) || {}).pick || {}).name || '—')}</div>` : ''}
+    ${base ? `<div class="hint">底子 ${ypAptSpans(ypAptExpParts(base.apt, mate ? mate.apt : null))}<span style="display:inline-block;white-space:nowrap">；成长 ${(+base.g || 0).toFixed(3)}</span>${base && mate ? `<span class="help" data-tip="这对父母：${ypEsc(ypScoreLine(base, mate))}">?</span>` : ''}</div>` : ''}
+    ${base && mate ? `<div class="hint">材料 ${ypEsc(yaoName(mate))} ${ypAptSpans(ypAptExpParts(mate.apt, base.apt))}</div>` : ''}
+    ${(() => {
+      // 数值更高的底子建议
+      const va = ypBaseValAdvice();
+      // 没有就不显示
+      return va ? `<div class="hint" style="color:#f0d070">已选「${ypEsc(yaoName(va.cur))}」，但「${ypEsc(yaoName(va.best))}」的数值系数高 ${va.diff}%，可切换 <button class="btn" data-yp="basepick" data-v="${ypEsc(va.best.id)}">切换</button></div>` : '';
+    })()}
+    <div class="row" id="ypfix-host"><span class="nm">宿主</span><select data-yp="host" style="flex:1">${ypHostOption()}</select></div>
+    <div class="hint">${ypHosts().length ? `背包里有 ${ypHosts().length} 件可用白装；入器需 10 魂玉` : '没有可用白装（武器 / 戒指 / 护符，未封过器灵）'}</div>
+    ${ypSlotBox()}
+    <div class="foldh" data-yp="matopen" style="margin-top:8px"><h3 style="margin:0">高级设置（影响自动炼妖选材）</h3><span class="help" data-tip="只影响自动炼妖时选哪只材料、材料会不会被消耗；只走批命 / 合成时无关。">?</span><span class="hint" style="margin-left:auto">${YP.matOpen ? '收起' : '展开'}</span></div>
+    <div class="hint">成长≥${YP.gMin}${YP.gHard ? '（硬排除）' : '（仅降权）'} · ${YP.allowSoul ? '魂可当材料（会被消耗）' : '魂保护'} · ${YP.scoreMode === 'growth' ? '成长优先' : '旧口径'} · ${YP.allowCoverLoss ? '允许少命中一条' : '必须全命中'}</div>
+    ${YP.matOpen ? `<div class="box">
+    <div class="row"><span class="nm">成长 ≥</span><input data-yp="gmin" type="number" step="0.01" style="width:5em" value="${YP.gMin}">
+      <label class="sw"><input type="checkbox" data-yp="ghard"${YP.gHard ? ' checked' : ''}>直接排除</label></div>
+    <div class="row"><label class="sw"><input type="checkbox" data-yp="allowsoul"${YP.allowSoul ? ' checked' : ''}>允许用「魂」当炼妖材料</label></div>
+    <div class="hint" style="color:#f0d070">已开启：魂会被当成炼妖材料消耗掉，且不可撤销；只想保护魂就关掉。</div>
+    <div class="row"><span class="nm">选材策略</span><select data-yp="scoremode" style="flex:1">
+      <option value="growth"${YP.scoreMode !== 'legacy' ? ' selected' : ''}>成长优先（封顶词条降权）</option>
+      <option value="legacy"${YP.scoreMode === 'legacy' ? ' selected' : ''}>旧口径（按目标词条总值）</option></select></div>
+    <div class="row"><label class="sw"><input type="checkbox" data-yp="coverloss"${YP.allowCoverLoss ? ' checked' : ''}>允许为成长少命中一条目标</label></div>
+    <div class="row"><label class="sw"><input type="checkbox" data-yp="autobookup"${YP.autoBookUp ? ' checked' : ''}>批命前先自动升高级</label></div>
+    <div class="hint">每条消耗 1 张对应高级残页，100% 成功，但不可撤销。</div>
+    <div class="row"><label class="sw"><input type="checkbox" data-yp="autobookwrite"${YP.autoBookWrite ? ' checked' : ''}>批命直写自动开写</label></div>
+    <div class="hint">没勾「炼妖」时，点开始会直接按预算写；预算用完 / 安全阀 / 目标达成时停。</div>
+    <div class="row"><label class="sw"><input type="checkbox" data-yp="autosoul"${YP.autoSoul ? ' checked' : ''}>开跑前自动用妖魄补该族妖灵</label></div>
+    <div class="hint" style="color:#f0d070">消耗该族妖魄（每次 10 个），不可撤销；只买不超度，补到 3 只即停。</div>
+    <div class="row"><label class="sw"><input type="checkbox" data-yp="autopagebuy"${YP.autoPageBuy ? ' checked' : ''}>批命缺普通残页时自动用魂玉换</label></div>
+    <div class="hint" style="color:#f0d070">每张 12 魂玉，换到的是随机词条的普通残页，不可撤销；保留线按下方安全阀的魂玉阈值；缺高级（朱批）残页时不会买。</div>
+    <div class="hint">入器预览的「计入强化 / 计入深渊」在结果页的入器预览框里勾选，默认都开。</div>
+    <div class="box ${pst.ok ? '' : 'warn'}">
+      <div class="t">可用材料 ${pst.all} 只，成长达标 ${pst.ok} 只（低 ${pst.low}）</div>
+      <div class="d">${YP.gHard ? '低于下限的直接不进候选' : '低于下限的只降权，仍可当材料'}；壶里魂 ${pst.soul} 只${YP.allowSoul ? '（会被消耗，慎用）' : '，已保护不消耗'}</div>
+    </div>
+    <div class="row"><button class="btn" data-yp="resetdefaults" title="把上面这些执行开关恢复成推荐值">恢复推荐默认</button></div>
+    </div>` : ''}
+    ${ypRoadBox(d)}
+    <h3 style="margin-top:8px">资源安全阀</h3>
+    <div class="row"><label class="sw"><input type="checkbox" data-yp="guardon"${gd.on ? ' checked' : ''}>低于下限自动停止</label></div>
+    <div class="row"><span class="nm">魂玉 ≥</span><input data-yp="guard" data-k="jade" type="number" style="width:5em" value="${gd.jade}"></div>
+    <div class="row"><span class="nm">金币 ≥</span><input data-yp="guard" data-k="gold" type="number" style="width:6em" value="${gd.gold}"></div>
+    <div class="row"><span class="nm">朱砂 ≥</span><input data-yp="guard" data-k="cinnabar" type="number" style="width:4em" value="${gd.cinnabar}"></div>
+    <div class="row"><span class="nm">连续无进展</span><input data-yp="guard" data-k="stall" type="number" style="width:4em" value="${gd.stall}"><span class="hint">次后停止</span></div>
+    <div class="hint">达到任一条件就停下并进结果页说明<span class="help" data-tip="默认：魂玉 120、金币 6000、朱砂不检查、40 次无新增目标词条。">?</span></div>
+    <h3 style="margin-top:8px">诊断</h3>
+    <div class="row"><button class="btn" data-yp="diag">保存日志</button><span class="hint">导出目标 / 概率中间量 / 不可行原因链</span></div>
+    <div class="hint">优先写入游戏 logs 目录；写不了就下载到系统下载目录；再不行复制到剪贴板。</div>
+    ${YP.diag ? `<div class="hint">${ypEsc(YP.diag)}</div>` : ''}
+  </div>
+</div>`;
+}
+// 种族名，取不到就回显 id
+function yaoSilentName(id) {
+  // 种族表
+  const sp = typeof yaoSpecies === 'function' ? yaoSpecies()[id] : null;
+  // 返回
+  return sp ? sp.n : id;
+}
+// 宿主选项
+function ypHostOption() {
+  // 全部宿主
+  const hosts = ypHosts();
+  // 没有
+  if (!hosts.length) return '<option value="">没有可用宿主</option>';
+  // 当前选中
+  const cur = (YP.hostId && hosts.find(x => x.id === YP.hostId)) || hosts[0];
+  // 返回
+  return hosts.slice(0, 40).map(it => `<option value="${ypEsc(it.id)}"${cur && cur.id === it.id ? ' selected' : ''}>${ypEsc(it.name || it.bname || '装备')} · ${ypSlotName(it.t)} · ilvl ${it.ilvl || 1}</option>`).join('');
+}
+// 第二步：过程
+function ypStepRun(d0) {
+  // 数据
+  const d = d0 || ypPlanData();
+  // 组合判定
+  const combo = ypCombo(d);
+  // 方案顺序
+  const on = ['sp', 'book', 'lock', 'synth', 'fuse'].filter(id => YP.plans.has(id)).map(id => YPM[id]).join(' → ') || '（未勾选任何方案）';
+  // 实时消耗
+  const j = Math.max(0, YP.jade0 - A.yao.jade);
+  // 金币
+  const g = Math.max(0, YP.gold0 - S.gold);
+  // 状态
+  const state = YP.running ? '炼妖中' : (YP.attempts ? '已暂停' : '未开始');
+  // 蒙特卡洛诊断（精确模式为 null）
+  const mc = d.pick && d.pick.mate ? ypMCDiag(d.base, d.pick.mate) : null;
+  // 算法文案：蒙特卡洛带上抽样次数与标准误
+  const algoTx = !(d.pick && d.pick.mate) ? '—' : (ypProbMethod(d.base, d.pick.mate) === 'exact' ? '精确超几何' : `蒙特卡洛 ${mc ? mc.runs : 400} 次${mc ? ` ±${(mc.se * 100).toFixed(1)}%` : ''}`);
+  // 误差过大提示：标准误超过抽样概率的 30%（提示旁给出提高精度的按钮）
+  const mcLow = !!(mc && mc.p > 0 && mc.se > mc.p * 0.3);
+  // 提示文案
+  const mcWarn = mcLow ? '样本偏少，建议增加抽样次数或换精确模式（目标与池再收紧一些）' : '';
+  // 预计还需次数
+  const etaN = d.p > 0 ? Math.ceil(1 / d.p) : 0;
+  // 当前池
+  const pool = d.pick && d.pick.mate ? ypPool(d.base, d.pick.mate) : ypPool(d.base, null);
+  // 上限
+  const capNow = pool.has('x:m.lilong') ? 18 : 16;
+  // 安全阀
+  const gd = YP.guard;
+  // 已写条数：按底子当前实际带的目标条数算（读实时状态，不用旧快照）
+  const hitNow = d.base ? ypT().filter(k => ypHit(d.base, k, YP.onlyHi)).length : 0;
+  // 还差哪几条（默认收起，展开才列名字）
+  const missKeys = d.base ? ypT().filter(k => !ypHit(d.base, k, YP.onlyHi)) : ypT();
+  // 已消耗残页：与本轮开始时比
+  const usedPages = Math.max(0, (YP.pages0 || 0) - ypPageStock());
+  // 实测每次耗时（暂停时间不计入）
+  const per = YP.t0 && YP.attempts > (YP.a0 || 0) ? (Date.now() - YP.t0) / (YP.attempts - (YP.a0 || 0)) : 0;
+  // 期望还需次数
+  const remN = d.p > 0 ? Math.max(0, Math.ceil(1 / d.p) - YP.attempts) : 0;
+  // 预计剩余时间：实测速度 × 期望剩余次数（单步概率为 0 时如实说明）
+  const etaWall = !YP.t0 ? '未开始' : (d.p <= 0 ? '单步无法达成' : (remN <= 0 ? '期望次数已够' : (per > 0 ? `约 ${ypDur(remN * per)}` : '采样中')));
+  // 批命缺口：只在勾了批命、还有没写的目标时显示（不拦执行）
+  let gapTx = '';
+  // 有底子、有缺口、勾了批命
+  if (d.base && missKeys.length && YP.plans.has('book')) {
+    // 批命预估（一帧内已有就复用）
+    const rat = d.ratchet || ypBookRatchet(d.base);
+    // 预计总需求
+    const need = rat && rat.pages ? rat.pages : 0;
+    // 现有（只算缺口条目当前需要的档位）
+    const have = missKeys.reduce((n, k) => n + ypPageN(k, ypHiReq(k) ? 1 : 0), 0);
+    // 有预估才显示
+    if (need > 0) gapTx = `<div class="kv"><span>批命缺口</span><b>预计还需 ${need} 张（本轮已消耗 ${usedPages}，现有 ${have}，还差 ${Math.max(0, need - have)}）</b></div>`;
+  }
+  // 返回
+  return `<div class="grid">
+  <div>
+    ${ypGoalBox()}
+    <h3>当前方案组合</h3>
+    <div class="box"><div class="d">${on}</div></div>
+    <div class="box ${combo.ok ? 'good' : 'bad'}"${combo.ok ? '' : ' style="cursor:pointer" data-yp="gotofix" data-v="why" title="点这里去「方案」页定位这一项"'}>
+      <div class="t">${combo.ok ? '可达成 ✓' : '无法达成 ✗'}</div>
+      <div class="d">${combo.ok ? combo.how : combo.why}</div>
+      ${combo.ok ? '' : '<div class="hint">点击展开逐条原因并定位到方案页</div>'}
+    </div>
+    <h3 style="margin-top:8px">本轮</h3>
+    <div class="kv"><span>已写条数</span><b data-yp-hit>${hitNow} / ${ypT().length}</b></div>
+    <div class="row" style="margin:-2px 0 2px"><button class="btn" data-yp="miss" style="font-size:.8em" title="展开 / 收起还差哪几条"><span data-yp-miss>还差 ${missKeys.length} 条</span> ${YP.missOpen ? '▾' : '▸'}</button><span class="hint">只统计目标词条</span></div>
+    ${YP.missOpen ? `<div class="hint" style="margin:-2px 0 3px">${missKeys.length ? '还差：' + ypEsc(missKeys.map(k => ypKn(k)).join(' · ')) : '已齐，可以去入器'}</div>` : ''}
+    <div class="kv"><span>已消耗</span><b data-yp-used>残页 ${usedPages} 张 · 魂玉 ${ypNum(j)}${g ? ` · 金币 ${ypNum(g)}` : ''}</b></div>
+    <div class="kv"><span>预计剩余</span><b data-yp-eta>${etaWall}</b></div>
+    ${gapTx}
+    <div class="kv"><span>状态</span><b>${state}</b></div>
+    <div class="kv"><span>本段 / 累计</span><b>${YP.segDone}/${YP_CHUNK} · ${YP.attempts}/${YP.limit}</b></div>
+  </div>
+  <div>
+    <h3>当前数据（只读）</h3>
+    <div class="kv"><span title="只算目标词条是否在父母池内，不含品阶/资质门槛">词条命中</span><b>${ypPct(d.p)}</b></div>
+    <div class="kv"><span>概率算法</span><b>${algoTx}<span class="help" data-tip="池 ≤ 单次上限时用精确超几何；超过上限改用蒙特卡洛（默认 400 次，可一键提到 4000 次）并给出标准误。">?</span></b></div>
+    ${mcWarn ? `<div class="hint" style="color:#f0d070">${ypEsc(mcWarn)}${ypMCRuns < 4000 ? ` <button class="btn" data-yp="mchi" style="font-size:.8em">提高精度（4000 次）</button>` : '（已用 4000 次）'}</div>` : ''}
+    <div class="kv"><span>期望次数</span><b>${d.p > 0 ? d.need.toFixed(1) : (d.base ? '不可单步达成' : '—')}</b></div>
+    ${d.base && !(d.p > 0) ? '<div class="hint">当前没有能一步补齐全部目标的材料；执行会自动改用推进材料或批命直写，读数只反映「一步齐」的概率。</div>' : ''}
+    <div class="kv"><span>期望魂玉 / 金币</span><b>${d.p > 0 ? ypNum(d.need * d.cost.jade) + ' / ' + ypNum(d.need * d.cost.gold) : '—'}</b></div>
+    <div class="kv"><span>目标 / 底子 / 材料</span><b>${ypT().length} 条 · ${d.base ? ypEsc(yaoName(d.base)) : '—'} · ${d.mats}</b></div>
+    <div class="hint">安全阀${gd.on ? '已开' : '已关'}<span class="help" data-tip="魂玉 ≥ ${gd.jade}、金币 ≥ ${gd.gold}${gd.cinnabar ? `、朱砂 ≥ ${gd.cinnabar}` : ''}、连续 ${gd.stall} 次无进展就停。">?</span></div>
+    <div class="hint">要改目标或方案，点「1 目标」「2 方案」回去；执行会在后台继续，过程页只是停止刷新。只有点「停止」才结束本轮。</div>
+    <div class="hint">池 ${pool.size} 条；保留条数 ≈ round(池 × 0.4435)，上限 ${capNow} 条。</div>
+  </div>
+</div>`;
+}
+// 入器预览的倍率拆分
+// 强化 / 深渊乘区拆分（展示用；公式与 items.js plusM、abyss_etch.js abyssItemMul 一致）
+function ypMulParts(it) {
+  // 强化等级：>0 按实际；0 或读不到按满值 15 假设
+  const plusRaw = it && Number.isFinite(it.plus) ? it.plus : null;
+  const plus = plusRaw > 0 ? plusRaw : 15;
+  const plusMax = !(plusRaw > 0);
+  // 深渊数据：优先游戏 abyssOf
+  const ab = it ? (typeof abyssOf === 'function' ? abyssOf(it) : (it.abyss || null)) : null;
+  // 实际阶数
+  const lvRaw = ab && Number.isFinite(ab.lv) ? ab.lv : 0;
+  // 阶数：>0 按实际；未蚀刻或读不到按满值 5 阶假设
+  const lv = lvRaw > 0 ? lvRaw : 5;
+  const abyssMax = !(lvRaw > 0);
+  // 腐化「贪婪」条数（每条让深渊加成翻倍）
+  const greed = ab && Array.isArray(ab.caff) ? ab.caff.filter(k => k === 'greed').length : 0;
+  // 深渊倍率：实际阶数走游戏函数，假设满值按同一公式算
+  const step = (typeof ABYSS_ETCH === 'object' && ABYSS_ETCH && Number.isFinite(ABYSS_ETCH.step)) ? ABYSS_ETCH.step : .06;
+  const abyssMul = (!abyssMax && typeof abyssItemMul === 'function') ? abyssItemMul(it) : 1 + step * lv * (1 + greed);
+  // 强化倍率（与 items.js plusM 的强化部分一致）
+  return { plus, plusMax, lv, abyssMax, greed, plusMul: ypPlusM(plus), abyssMul };
+}
+// 倍率展示：最多两位小数，去掉多余的 0
+function ypM2(n) {
+  // 两位后收尾
+  return (Math.round(n * 100) / 100).toFixed(2).replace(/0$/, '').replace(/\.0$/, '');
+}
+// 勾选项文案：写清用的是实际值还是满值假设
+function ypMulLabel(p, kind) {
+  // 强化
+  if (kind === 'plus') return p.plusMax ? `+15（×${ypM2(p.plusMul)}，满值假设）` : `+${p.plus}（×${ypM2(p.plusMul)}）`;
+  // 深渊（贪婪会翻倍加成）
+  return `${p.lv} 阶（×${ypM2(p.abyssMul)}${p.greed ? '，含贪婪' : ''}${p.abyssMax ? '，满值假设' : ''}）`;
+}
+// 第四步：结果
+function ypStepResult(d0) {
+  // 结果
+  const res = YP.result;
+  // 没有产出
+  if (!res) return `<h3>结果</h3><div class="hint">还没有产出。回到「过程」开始一轮，或点下面的「再来一轮」。</div>`;
+  // 活着的孩子
+  const spirit = yaoFind(res.child.id) || res.child;
+  // 宿主
+  const hosts = ypHosts();
+  // 选定宿主
+  const host = (YP.hostId && hosts.find(x => x.id === YP.hostId)) || hosts[0];
+  // 最终判定
+  const goal = ypGoal(spirit, host);
+  // 方案下一轮建议（复用整窗渲染传下来的）
+  const d = d0 || ypPlanData();
+  // 缺口：已经达成就不念缺口
+  const gaps = goal.ok ? [] : ypGaps(spirit, null, 0, d.ratchet);
+  // 入器对比
+  const cmp = ypCompare(host, spirit);
+  // 宿主乘区（强化 / 深渊）
+  const mp = cmp ? ypMulParts(host) : null;
+  // 旧装备乘区
+  const mw = cmp ? ypMulParts(cmp.worn) : null;
+  // 按勾选叠加：强化 × 深渊
+  const nextMul = mp ? (YP.estPlus ? mp.plusMul : 1) * (YP.estAbyss ? mp.abyssMul : 1) : 1;
+  // 旧装备按同样的勾选算
+  const nowMul = mw ? (YP.estPlus ? mw.plusMul : 1) * (YP.estAbyss ? mw.abyssMul : 1) : 1;
+  // 展示一个乘完的值
+  const mv = (v, m) => v ? ypV1(v * m) : '—';
+  // 假设说明：实际 / 满值 / 未计入都写明
+  const asm = [];
+  if (mp) {
+    // 强化
+    if (!YP.estPlus) asm.push('强化未计入');
+    else if (mp.plusMax) asm.push('宿主未强化，强化按 +15 满值假设计算');
+    else asm.push(`宿主实际强化 +${mp.plus}`);
+    // 深渊
+    if (!YP.estAbyss) asm.push('深渊未计入');
+    else if (mp.abyssMax) asm.push('宿主未蚀刻深渊，深渊按 5 阶满值假设计算');
+    else asm.push(`宿主实际深渊 ${mp.lv} 阶${mp.greed ? '（含贪婪）' : ''}`);
+    // 当前列的算法
+    if (cmp.worn && cmp.old.length && (YP.estPlus || YP.estAbyss)) asm.push('当前列按旧装备自身的强化 / 深渊计算');
+  }
+  // 对比块：没有宿主时也把勾选项画出来，但禁用并说明原因
+  const cmpBox = !cmp ? `<div class="box"><div class="t">入器预览</div>
+    <div class="row">
+      <label class="sw"><input type="checkbox" disabled>计入强化 +15（×2.2，满值假设）</label>
+      <label class="sw"><input type="checkbox" disabled>计入深渊（未选宿主，不可用）</label>
+    </div>
+    <div class="hint">没有可用宿主，无法预览入器效果；深渊加成需要宿主才能读阶数与蚀刻，因此不按默认值计算。</div>
+  </div>` : `<div class="box ${cmp.better ? 'good' : 'warn'}">
+    <div class="t">入器预览：${ypEsc(ypSlotName(host.t))} · ilvl ${host.ilvl || 1}</div>
+    <div class="row">
+      <label class="sw"><input type="checkbox" data-yp="estplus"${YP.estPlus ? ' checked' : ''}>计入强化 ${ypMulLabel(mp, 'plus')}</label>
+      <label class="sw"><input type="checkbox" data-yp="estabyss"${YP.estAbyss ? ' checked' : ''}>计入深渊 ${ypMulLabel(mp, 'abyss')}</label>
+    </div>
+    <div class="d">${cmp.worn ? `当前穿戴：${ypEsc(cmp.worn.name || cmp.worn.bname || '已穿戴')}${cmp.worn.ling ? '' : '（没有器灵词条）'}` : '当前该部位空着'}</div>
+    ${cmp.rows.length ? cmp.rows.map(r => `<div class="kv"><span>${ypEsc(ypKn(r.k))}</span><b>${mv(r.now, nowMul)} → ${mv(r.next, nextMul)}</b></div>`).join('') : '<div class="hint">目标词条为空</div>'}
+    <div class="hint">目标词条总值 ${mv(cmp.sumOld, nowMul)} → ${mv(cmp.sumNext, nextMul)}，${cmp.better ? '不比当前差' : '低于当前装备，入器会顶掉现有器灵'}。</div>
+    ${asm.length ? `<div class="hint">${asm.join('；')}。</div>` : ''}
+    <div class="hint">数值 = 裸值 × 强化 × 深渊；只影响这里显示，不改评分、排序与执行。</div>
+  </div>`;
+  // ETA
+  const etaN = d.p > 0 ? Math.ceil(1 / d.p) : 0;
+  // 返回
+  return `<div class="grid">
+  <div>
+    ${ypCard(res)}
+    ${YP.soulBuy.n ? `<div class="hint">本轮兑换消耗：${YP.soulBuy.n} 只 / ${YP.soulBuy.soul} 妖魄</div>` : ''}
+    ${YP.pageBuy.n ? `<div class="hint">本轮兑换残页：${YP.pageBuy.n} 张 / ${YP.pageBuy.jade} 魂玉</div>` : ''}
+    <h3 style="margin-top:6px">能否入器成目标装备</h3>
+    <div class="box ${goal.ok ? 'good' : 'bad'}"><div class="t">${goal.ok ? '可以入器 ✓' : '还不能入器 ✗'}</div><div class="d">
+      ${goal.miss.length ? '缺词条：' + goal.miss.map(k => ypKn(k)).join('、') + '<br>' : ''}
+      ${goal.spOk ? '' : '种族不符<br>'}
+      ${goal.kindOk ? '' : '品阶不够<br>'}
+      ${goal.aptOk ? '' : '资质不够<br>'}
+      ${hosts.length ? '' : '没有可用的白色宿主装备（武器 / 戒指 / 护符，未封过器灵）<br>'}
+      ${goal.jadeOk ? '' : '魂玉不够入器（需要 ' + ((YAO_BAL && YAO_BAL.jade && YAO_BAL.jade.imbue) || 10) + '）<br>'}
+      ${goal.bindOk ? '' : '这只誓约之魂和别的角色立过约，不能入器<br>'}
+    </div></div>
+    <div class="row"><span class="nm">宿主</span><select data-yp="host" style="flex:1">${ypHostOption()}</select></div>
+    ${cmpBox}
+    ${ypOutBox(host, spirit)}
+    <div class="row">
+      <button class="btn ${YP.arm === 'imbue' ? 'danger' : ''}" data-yp="imbue" ${(!hosts.length) ? 'disabled' : ''}>${YP.arm === 'imbue' ? '再点确认入器' : '入器'}</button>
+      <button class="btn" data-yp="keep" ${(!res || !yaoFind(res.child.id)) ? 'disabled title="还没有可收藏的产出"' : ''}>收藏产出</button>
+    </div>
+  </div>
+  <div>
+    <h3>缺口与下一步</h3>
+    ${gaps.length ? `<div class="box warn">${gaps.map(g => `<div class="row" style="align-items:flex-start"><span class="d" style="flex:1">· ${ypEsc(g)}</span>${ypGapBtn(g)}</div>`).join('')}</div>` : '<div class="hint">没有明显缺口。</div>'}
+    <div class="box"><div class="t">下一轮建议</div><div class="d">
+      ${d.syn.ok ? '· 定向合成可 100% 收尾<br>' : `· 合成：${d.syn.reason}<br>`}
+      ${d.lock ? `· 画押「${ypKn(d.lock)}」可保住这条<br>` : ''}
+      ${d.p > 0 ? `· 炼妖单次 ${ypPct(d.p)}，预计还需约 ${etaN} 次 / ${ypNum(etaN * d.cost.jade)} 魂玉<br>` : (d.cov.lack.length ? '· 炼妖：壶里没有目标来源<br>' : '· 炼妖：单步凑不齐，可「以此结果继续炼」分步合并<br>')}
+    </div></div>
+    ${ypHist()}
+  </div>
+</div>`;
+}
+// 执行中的目标达成度：N/M 条 + 进度条 + 还差哪几条 + 残页/预计 + 最近被顶掉什么
+function ypGoalBox() {
+  // 底子
+  const base = ypBase();
+  // 目标
+  const T = ypT();
+  // 已有
+  const hit = base ? T.filter(k => ypHit(base, k, YP.onlyHi)) : [];
+  // 还差
+  const miss = base ? T.filter(k => !ypHit(base, k, YP.onlyHi)) : T;
+  // 比例
+  const pct = T.length ? Math.round(hit.length / T.length * 100) : 0;
+  // 批命预估
+  const rat = ypBookRatchet(base);
+  // 残页总量
+  const stock = ypPageStock();
+  // 最近被顶掉
+  const ev = (YP.lastEvict || []).map(k => ypKn(k)).join('、');
+  // 最近新加
+  const ad = (YP.lastAdd || []).map(k => ypKn(k)).join('、');
+  // 返回
+  return `<div class="box ${miss.length ? '' : 'good'}">
+    <div class="t">目标 ${hit.length}/${T.length} 条 ${miss.length ? '' : '· 已齐'}</div>
+    <div class="prog" style="margin:4px 0"><i style="width:${pct}%"></i></div>
+    <div class="d">${miss.length ? '还差：' + ypEsc(miss.map(k => ypKn(k)).join(' · ')) : '全部命中，可以去入器'}</div>
+    ${rat && rat.ok ? `<div class="d">残页剩余 <b>${stock}</b> 张 · 预计共 <b>${rat.pages}</b> 张（中位 ${rat.p50} / 90% ${rat.p90}）</div>` : ''}
+    <div class="d">${ad ? `最近 + ${ypEsc(ad)}` : ''}${ev ? `${ad ? ' · ' : ''}最近被顶掉：${ypEsc(ev)}` : ''}${!ad && !ev ? '还没有写入记录' : ''}</div>
+  </div>`;
+}
+// 底部操作行：按步骤给不同按钮
+function ypFoot(d0) {
+  // 是否运行
+  const run = YP.running;
+  // 阻断类问题数（只在过程页且非运行态算，其它页面不白扫全壶）
+  const scN = !run && YP.step === 3 ? ypSelfQuick().filter(x => x.level === 'block').length : 0;
+  // 当前步骤
+  const step = YP.step;
+  // 结果
+  const res = YP.result;
+  // 1 目标
+  if (step === 1) return `<footer>
+    <span class="note ${YP.noteKind}">${ypEsc(YP.note || '勾词条或粘贴装备文本导入，再点下一步')}</span>
+    <div class="fbtns">
+      <button class="btn" data-yp="cleartgt">清空目标</button>
+      <button class="btn" data-yp="diag">保存日志</button>
+      <button class="btn pri" data-yp="go" data-v="2">下一步：方案</button>
+    </div>
+  </footer>`;
+  // 2 方案
+  if (step === 2) return `<footer>
+    <span class="note ${YP.noteKind}">${ypEsc(YP.note || '确认方案与安全阀，再点下一步执行')}</span>
+    <div class="fbtns">
+      ${ypFixBar(d0)}
+      <button class="btn" data-yp="go" data-v="1">上一步</button>
+      <button class="btn" data-yp="diag">保存日志</button>
+      <button class="btn pri" data-yp="go" data-v="3">下一步：执行</button>
+    </div>
+  </footer>`;
+  // 3 过程
+  if (step === 3) {
+    // 批命直写进行中：进度条与按钮状态都看这个
+    const bw = YP.bw > 0;
+    // 写入进度百分比
+    const bwPct = bw ? Math.min(100, YP.bwN / YP.bw * 100) : 0;
+    // 暂停后还能接着炼
+    const canCont = !run && YP.result && !YP.result.matched && YP.attempts && ypCanContinue();
+    // 返回
+    return `<footer>
+    ${YP.note ? `<span class="note ${YP.noteKind}" data-yp-progress>${ypEsc(YP.note)}</span>` : ''}
+    <div class="fbtns">
+      <button class="btn ${run ? 'danger' : 'pri'}" data-yp="${run ? 'pause' : 'start'}"${bw ? ' disabled' : ''}${!run && scN ? ` title="有 ${scN} 项问题，点击后展开清单"` : ''}>${!run && scN ? `<span style="color:#ffb0b0">⚠${scN}</span> ` : ''}${run ? '暂停' : (canCont ? '继续炼' : '开始')}</button>
+      <button class="btn" data-yp="steponce" ${run || bw ? 'disabled' : ''}>单步 1 次</button>
+      <button class="btn danger" data-yp="stop" ${(run || bw) ? '' : 'disabled'}>${bw ? '停止写入' : '停止'}</button>
+      <button class="btn" data-yp="diag" title="只读快照：不改变运行状态、不打断写入">导出诊断</button>
+      <button class="btn" data-yp="mini">收起为悬浮条</button>
+      <span class="sp">上限
+        <select data-yp="limit">${[50, 100, 200, 500].map(v => `<option value="${v}"${YP.limit === v ? ' selected' : ''}>${v}</option>`).join('')}</select>
+      </span>
+      <label class="sw"><input type="checkbox" data-yp="auto"${YP.autoKeep ? ' checked' : ''}>停止时自动收藏</label>
+      ${bw ? `<span class="sp" style="flex:0 0 auto"><span class="prog" style="width:9em"><i data-yp-bookbar style="width:${bwPct.toFixed(1)}%"></i></span></span>` : ''}
+    </div>
+  </footer>`;
+  }
+  // 4 结果
+  // 合成方案只算一次：按钮禁用态与原因共用
+  const synp = ypSynthPlan();
+  // 合成按钮是否不可用
+  const synBad = !YP.plans.has('synth') || !synp.ok;
+  // 不可用原因（悬浮提示）
+  const synTip = !YP.plans.has('synth') ? '先勾选「合成」方案' : ('合成不可行：' + synp.reason);
+  return `<footer>
+    ${YP.note ? `<span class="note ${YP.noteKind}">${ypEsc(YP.note)}</span>` : ''}
+    <div class="fbtns">
+      <button class="btn" data-yp="reconfig" title="回到第 1 步重新选目标与底子，不沿用本轮设置">重新配置</button>
+      <button class="btn pri" data-yp="redo" title="沿用当前目标、档位、底子、材料与方案，直接开下一轮">再来一轮</button>
+      <button class="btn" data-yp="cont" ${ypCanContinue() ? '' : 'disabled'}>以此结果继续炼</button>
+      <button class="btn" data-yp="keep" ${(!res || !yaoFind(res.child.id)) ? 'disabled title="还没有可收藏的产出"' : ''}>收藏产出</button>
+      <button class="btn ${YP.arm === 'imbue' ? 'danger' : ''}" data-yp="imbue" ${(!res || !ypHosts().length) ? 'disabled' : ''}>${YP.arm === 'imbue' ? '再点确认入器' : '入器'}</button>
+      <button class="btn ${YP.arm === 'synth' ? 'danger' : ''}" data-yp="synth" ${synBad ? 'disabled' : ''}${synBad ? ` title="${ypEsc(synTip)}"` : ''}>${YP.arm === 'synth' ? '再点确认合成' : '直接合成'}</button>
+      <button class="btn" data-yp="diag">保存日志</button>
+    </div>
+  </footer>`;
+}
+// 整窗渲染
+function ypRender() {
+  // 面板外的卖 / 超度 / 领取 / 读档会改壶：浅比较变了才让指纹失效（保住兜底语义，不每次重画都清缓存）
+  ypPotTouch();
+  // 根节点
+  const root = document.getElementById('yfp');
+  // 没建
+  if (!root) return;
+  // 悬浮条模式：只留一条，不挡游戏
+  if (YP.mini && YP.running) {
+    // 只画悬浮条
+    root.innerHTML = `<div class="minibar"><span>炼妖</span><b data-yp-mm></b><span data-yp-pg></span><span class="p" data-yp-progress></span>
+      <button class="btn" data-yp="mini">展开</button>
+      <button class="btn" data-yp="pause">暂停</button>
+      <button class="btn danger" data-yp="stop">停止</button></div>`;
+    // 刷一次进度
+    ypProgress();
+    // 结束
+    return;
+  }
+  // 记录正文滚动位置
+  const body = root.querySelector('.body');
+  // 位置
+  const top = body ? body.scrollTop : 0;
+  // 记录词条滚动位置
+  const chips = root.querySelector('[data-yp-chips]');
+  // 位置
+  const ctop = chips ? chips.scrollTop : 0;
+  // 顶栏资源
+  const res = `魂玉 <em>${ypNum(A.yao.jade)}</em> · 金币 <em>${ypNum(S.gold)}</em> · 朱砂 <em>${A.yao.cinnabar || 0}</em> · 壶 <em>${A.yao.pot.length}/${typeof yaoCap === 'function' ? yaoCap() : 5000}</em>`;
+  // 步骤按钮（已到过的步骤加 done，四步都可点，回退不丢状态）
+  const steps = [[1, '目标'], [2, '方案'], [3, '过程'], [4, '结果']].map(([v, n]) => `<button class="btn${YP.step === v ? ' on' : ''}${YP.step !== v && YP.reached >= v ? ' done' : ''}" data-yp="go" data-v="${v}" title="切到第 ${v} 步">${v} ${n}</button>`).join('');
+  // 计算阶段：先画一帧进度条，再让出事件循环做实际重算
+  const busyPage = `<div class="box"><div class="t">计算中…</div><div class="pbar"><i style="width:${Math.max(8, YP.calcP || 10)}%"></i></div><div class="d">正在重算选材 / 批命 / 合成 / 胜率</div></div>`;
+  // 方案数据：方案 / 过程 / 结果页共用一份，避免同帧重复重算
+  const pd = (YP.step === 2 || YP.step === 3 || YP.step === 4) ? ypPlanData() : null;
+  // 页面（计算中只画进度条，避免同步重算时没有反馈）
+  const page = YP.step === 2 && YP.calcBusy ? busyPage : YP.step === 1 ? ypStepTarget() : YP.step === 2 ? ypStepPlan(pd) : YP.step === 3 ? ypStepRun(pd) : ypStepResult(pd);
+  // 内容
+  root.innerHTML = `<div class="mask" data-yp="close"></div><div class="win">
+    <header><b>炼妖方案</b><div class="steps">${steps}</div><span class="res">${res}</span>
+      ${YP.running && YP.step !== 3 ? '<button class="btn pri" data-yp="go" data-v="3" title="执行在后台继续，过程页只是停止刷新">执行中 · 回过程页</button>' : ''}
+      ${YP.running ? '<button class="btn" data-yp="mini">收起</button>' : ''}
+      <button class="btn" data-yp="close">×</button></header>
+    ${YP.running ? '' : ypResumeBar()}
+    <div class="body">${ypSelfLine()}${ypSelfList()}${page}</div>
+    ${ypFoot(pd)}
+  </div>`;
+  // 恢复正文滚动
+  const b2 = root.querySelector('.body');
+  // 有就还原
+  if (b2 && top) b2.scrollTop = top;
+  // 恢复词条滚动
+  const c2 = root.querySelector('[data-yp-chips]');
+  // 有就还原
+  if (c2 && ctop) c2.scrollTop = ctop;
+}
+// 打开
+function ypOpen() {
+  // DLC 没加载
+  if (typeof yaoActive !== 'function' || !yaoActive()) return;
+  // 没账号
+  if (typeof A === 'undefined' || !A || !A.yao) return;
+  // 样式
+  ypStyle();
+  // 根节点
+  let root = document.getElementById('yfp');
+  // 没有就建
+  if (!root) {
+    // 建
+    root = document.createElement('div');
+    // id
+    root.id = 'yfp';
+    // 挂到 body
+    document.body.appendChild(root);
+  }
+  // 打开
+  YP.open = true;
+  // 显示
+  root.classList.add('on');
+  // 重画
+  ypRender();
+  // 滚到结果
+  ypScroll();
+}
+// 关闭
+function ypClose() {
+  // 关面板顺手收起 ? 浮层
+  YP.tipPin = null; ypTipHide();
+  // 关面板后自检记录转为「上次」，下次打开仍能看到
+  if (YP.selfCheck.downgrades.length) YP.selfCheck.live = false;
+  // 关面板只暂停，不结束本轮（停止必须由用户点「停止」）
+  if (YP.running) ypPauseNow();
+  // 取消还没执行的搜索防抖，避免关面板后又重画
+  if (ypQTimer) { clearTimeout(ypQTimer); ypQTimer = 0; }
+  // 兜底：没在跑但有未落盘的改动，关面板前补存一次
+  if (YP.dirty) {
+    // 存档
+    if (typeof save === 'function') save();
+    // 清脏
+    YP.dirty = false;
+  }
+  // 关面板后不保留内存里的本轮：重开只走续跑入口，避免内存状态和存档状态打架
+  YP.result = null;
+  YP.last = null;
+  YP.attempts = 0;
+  YP.segDone = 0;
+  YP.t0 = 0;
+  YP.a0 = 0;
+  YP.pages0 = 0;
+  YP.jade0 = 0;
+  YP.gold0 = 0;
+  // 回到目标页
+  YP.step = 1;
+  // 状态
+  YP.open = false;
+  // 悬浮关掉
+  YP.mini = false;
+  // 批命直写进度兜底归零：关面板即停止写入，重开后不该再有进度条
+  YP.bw = 0; YP.bwN = 0;
+  // 根节点
+  const root = document.getElementById('yfp');
+  // 隐藏
+  if (root) root.classList.remove('on');
+  // 重画（停止后的说明要落下来）
+  if (root) ypRender();
+}
+// 切换
+function ypToggle() {
+  // 开着就关
+  if (YP.open) ypClose();
+  // 否则开
+  else ypOpen();
+}
+// 滚到结果卡片
+function ypScroll() {
+  // 找卡片
+  const el = document.querySelector('#yfp [data-yp-result]');
+  // 没有
+  if (!el) return;
+  // 滚进视野
+  if (el.scrollIntoView) el.scrollIntoView({ block: 'nearest' });
+}
+// 单步炼一次
+function ypStepOnce() {
+  // 炼妖在跑时不接单步：事件委托可能绕过按钮 disabled
+  if (YP.running) { YP.note = '炼妖进行中，先暂停再单步'; YP.noteKind = 'bad'; ypRender(); return; }
+  // 底子
+  const base = ypBase();
+  // 没勾炼妖
+  if (!YP.plans.has('fuse')) { YP.note = '「炼妖」方案没勾选'; YP.noteKind = 'bad'; ypRender(); return; }
+  // 没底子 / 目标
+  if (!base || !ypT().length) return;
+  // 挑材料
+  const pick = ypBestMate(ypBestCfg(base));
+  // 单步凑不齐时的推进材料
+  const prog = (!pick || !(pick.p > 0)) ? ypProgressMate(ypProgCfg(base)) : null;
+  // 优先用能一次命中的材料
+  const mate = (pick && pick.p > 0 && pick.mate) ? pick.mate : (prog ? prog.mate : null);
+  // 没材料
+  if (!mate) { YP.note = '没有可用材料'; YP.noteKind = 'bad'; ypRender(); return; }
+  // 条数超过单次上限：单步也救不了
+  if ((!pick || !(pick.p > 0)) && ypT().length > ypFuseLimit(base).nEff) {
+    // 说明
+    YP.note = `目标 ${ypT().length} 条超过单次保留上限 ${ypFuseLimit(base).nEff} 条，先压目标`;
+    // 颜色
+    YP.noteKind = 'bad';
+    // 重画
+    ypRender();
+    // 结束
+    return;
+  }
+  // 费用
+  const cost = typeof yaoFuseCost === 'function' ? yaoFuseCost() : { jade: 6, gold: 0 };
+  // 不够
+  if (A.yao.jade < cost.jade || S.gold < cost.gold) { YP.note = '魂玉或金币不够'; YP.noteKind = 'bad'; ypRender(); return; }
+  // 首次单步要建基线
+  if (!YP.attempts) { YP.jade0 = A.yao.jade; YP.gold0 = S.gold; YP.baseId = base.id; YP.serial = 0; }
+  // 炼
+  const r = yaoFuse(base.id, mate.id);
+  // 出错
+  if (!r || r.err) { YP.note = (r && r.err) || '炼妖失败'; YP.noteKind = 'bad'; ypRender(); return; }
+  // 记录
+  YP.last = r;
+  // 次数 / 序号
+  YP.attempts++; YP.serial++;
+  // 底子
+  YP.baseId = r.child.id;
+  // 壶内容变了
+  ypPotDirty();
+  // 命中
+  if (ypMatch(r.child, YP.onlyHi, ypSpReq())) {
+    // 说明
+    YP.note = `命中目标 · 共炼 ${YP.attempts} 次`; YP.noteKind = 'good';
+    // 卡片
+    ypSetResult(ypMakeResult(r.child, '命中目标', true));
+    // 记产出
+    ypTrace(r.child, true);
+    // 收藏
+    if (YP.autoKeep) ypKeep(r.child);
+    // 音效
+    if (typeof sfx === 'function') sfx('legend');
+    // 进结果页
+    YP.step = 4;
+  } else {
+    // 说明
+    YP.note = ''; YP.noteKind = '';
+    // 卡片
+    ypSetResult(ypMakeResult(r.child, '单步', false));
+    // 记产出
+    ypTrace(r.child, false);
+  }
+  // 存档（单步本来就少见，直接存）
+  if (typeof save === 'function') save();
+  // 重画
+  ypRender();
+  // 滚到结果
+  ypScroll();
+}
+
+/* ---------- 事件 ---------- */
+// 目标 / 底子 / 只认高级任一变化：后续步骤的 done 作废，方案需要重算
+function ypTargetChanged() {
+  // 第 2/3/4 步的绿色 done 标记清掉
+  YP.reached = 1;
+  // 方案页顶部提示「目标已改，方案已重算」
+  YP.replan = true;
+  // 清掉已不在目标里的档位标记
+  for (const k of [...YP.loSet]) if (!YP.targets.has(k)) YP.loSet.delete(k);
+  for (const k of [...YP.hiSet]) if (!YP.targets.has(k)) YP.hiSet.delete(k);
+  // 旧模拟与二次确认态一并作废
+  YP.mc = null; YP.mcKey = ''; YP.arm = '';
+}
+// 暂停：不算停止，不进结果页、不触发收藏
+function ypPauseNow() {
+  // 停
+  YP.running = false;
+  // 清定时器
+  if (YP.timer) { clearTimeout(YP.timer); YP.timer = 0; }
+  // 有改动先存
+  if (YP.dirty) {
+    // 存档
+    if (typeof save === 'function') save();
+    // 清脏
+    YP.dirty = false;
+  }
+  // 说明
+  YP.note = '已暂停'; YP.noteKind = '';
+  // 收起悬浮就没必要了
+  YP.mini = false;
+}
+// 回到配置页：清本轮运行状态，但保留目标、方案与最近产出
+function ypBackToConfig() {
+  // 正在跑先停
+  if (YP.running) ypPauseNow();
+  // 清本轮
+  YP.result = null; YP.baseId = null; YP.mateId = null;
+  // 计数
+  YP.attempts = 0; YP.segDone = 0; YP.dirty = false;
+  // 上一条
+  YP.last = null;
+  // 说明
+  YP.note = ''; YP.noteKind = '';
+  // 悬浮关掉
+  YP.mini = false;
+  // 回第一步
+  YP.step = 1;
+}
+// 方案名
+const YP_PLAN_NAME = { sp: '魂玉兑换', book: '批命直写', lock: '画押保底', synth: '定向合成', fuse: '炼妖' };
+// 已勾方案名列表
+function ypPlanNames(set) {
+  // 逐项
+  return [...(set || [])].map(x => YP_PLAN_NAME[x] || x);
+}
+// 按推荐执行：只勾首选；首选不可用时不乱勾，直接说明原因和次优
+function ypApplyRec() {
+  // 推荐
+  const r = ypRecommend();
+  // 首选
+  const p = r.pick;
+  // 没有可行首选
+  if (!p || !p.ok) {
+    // 次优可执行的
+    const alt = (r.opts || []).find(o => o.ok && o !== p);
+    // 原因
+    const why = p ? (p.reason || r.why || '资源不足') : '当前没有任何可行路线';
+    // 提示
+    YP.note = `推荐项当前不可用：${why}${alt ? `；可先走「${alt.name}」` : '；没有可自动执行的路线，先补残页 / 换底子 / 改目标'}`;
+    // 警告色
+    YP.noteKind = 'bad';
+    // 没执行
+    return false;
+  }
+  // 只勾首选，避免勾一堆不可行项
+  YP.plans = new Set([p.id]);
+  // 清模拟
+  YP.mc = null;
+  // 提示
+  YP.note = `已按推荐勾选：${p.name}`;
+  // 好
+  YP.noteKind = 'good';
+  // 成功
+  return true;
+}
+// 带进度条的重算：先画进度，再分两帧做实际计算
+function ypCalcThenRender() {
+  // 第一帧
+  YP.calcBusy = true; YP.calcP = 15;
+  // 画进度
+  ypRender();
+  // 让出一次事件循环
+  setTimeout(() => {
+    // 第二帧
+    YP.calcP = 70;
+    // 画进度
+    ypRender();
+    // 再让一帧后真正计算
+    setTimeout(() => {
+      // 关闭占位
+      YP.calcBusy = false; YP.calcP = 100;
+      // 实算
+      ypRender();
+    }, 24);
+  }, 24);
+}
+// 初始化 ? 浮层（挂在 body 上，不受 .body overflow 与 --ypz 缩放影响）
+function ypTipInit() {
+  // 已经建过
+  if (document.getElementById('ypht')) return;
+  // 浮层
+  const t = document.createElement('div');
+  // id
+  t.id = 'ypht';
+  // 固定定位 + 视口坐标；pointer-events 关掉避免挡住点击
+  t.style.cssText = 'position:fixed;z-index:2147483000;display:none;padding:8px 10px;border-radius:8px;background:#252232;border:1px solid #4a455e;color:#ddd9e8;font:12px/1.5 "Microsoft YaHei",sans-serif;box-shadow:0 6px 18px rgba(0,0,0,.45);white-space:normal;word-break:break-word;pointer-events:none';
+  // 挂到 body
+  document.body.appendChild(t);
+}
+// 显示浮层
+function ypTipShow(el) {
+  // 文案
+  const txt = el.getAttribute('data-tip');
+  // 没有就不显示
+  if (!txt) return;
+  // 确保存在
+  ypTipInit();
+  // 元素
+  const t = document.getElementById('ypht');
+  // 写内容
+  t.textContent = txt;
+  // 先显示再量尺寸
+  t.style.display = 'block';
+  // 最大宽度
+  t.style.maxWidth = Math.min(320, window.innerWidth - 16) + 'px';
+  // 尺寸
+  const tw = t.offsetWidth, th = t.offsetHeight;
+  // 锚点（视口坐标，已包含 zoom 后的实际位置）
+  const r = el.getBoundingClientRect();
+  // 左边界
+  let l = r.left;
+  // 右边界防溢出
+  if (l + tw > window.innerWidth - 8) l = window.innerWidth - tw - 8;
+  // 左边界
+  if (l < 8) l = 8;
+  // 默认在下方
+  let top = r.bottom + 6;
+  // 下方放不下就翻到上方
+  if (top + th > window.innerHeight - 8) top = r.top - th - 6;
+  // 上边界
+  if (top < 8) top = 8;
+  // 定位
+  t.style.left = l + 'px'; t.style.top = top + 'px';
+}
+// 隐藏浮层
+function ypTipHide() {
+  // 元素
+  const t = document.getElementById('ypht');
+  // 藏起来
+  if (t) t.style.display = 'none';
+}
+// 点击
+function ypClick(e) {
+  // 找带动作的祖先
+  const el = e.target && e.target.closest ? e.target.closest('[data-yp]') : null;
+  // 没动作
+  if (!el) return;
+  // 动作
+  const act = el.getAttribute('data-yp');
+  // 值
+  const v = el.getAttribute('data-v') || '';
+  // 输入 / 下拉交给 input / change
+  if (act === 'q' || act === 'apt' || act === 'kind' || act === 'sp' || act === 'limit' || act === 'base' || act === 'host' || act === 'plan' || act === 'preset' || act === 'presetname' || act === 'guardon' || act === 'guard' || act === 'paste') return;
+  // 分发
+  switch (act) {
+    // 关闭
+    case 'close': ypClose(); return;
+    // 切换步骤（不重置状态，回退只看不丢）
+    case 'go': {
+      // 目标步骤
+      const n = Math.max(1, Math.min(4, +v || 1));
+      // 离开过程页不再暂停：执行在后台继续，过程页只是不再刷新
+      // 清确认
+      YP.arm = '';
+      // 记到过的最远步骤
+      const from = YP.step;
+      if (n > YP.reached) YP.reached = n;
+      // 切页
+      YP.step = n;
+      // 从配置回到方案：所有概率/方案都是这一帧重算的，给个明确提示
+      if (n === 2 && from !== 2) { YP.note = '方案已重算'; YP.noteKind = 'good'; ypCalcThenRender(); return; }
+      // 重画
+      ypRender();
+      return;
+    }
+    // 重新配置：清掉本轮，回第一步
+    case 'reconfig': ypBackToConfig(); ypRender(); return;
+    // 单条档位：在「只认高级」和「普通即可」之间切换
+    case 'tier': {
+      // 当前要高级 → 改成普通即可
+      if (ypHiReq(v)) { YP.loSet.add(v); YP.hiSet.delete(v); }
+      // 当前普通 → 改成要高级
+      else { YP.hiSet.add(v); YP.loSet.delete(v); }
+      // 目标档位变了，方案要重算
+      ypTargetChanged();
+      // 手动改档位后清掉自检降档记录（避免下次误以为是自检改的）
+      YP.selfCheck = { downgrades: [], live: false };
+      // 档位现在会持久化，手动改也要落盘
+      ypExecSave();
+      ypRender();
+      return;
+    }
+    // 不可行原因里就地降这一条为普通
+    case 'reasonlo': {
+      // 要降的词条
+      const rk = el.getAttribute('data-k');
+      // 降不了（不需要降 / 降了也帮不上）就不动
+      if (!ypDownOne(rk)) { YP.note = '这条不需要降档，或降了也帮不上'; YP.noteKind = 'warn'; ypRender(); return; }
+      // 立即重算方案与可行性
+      const nd = ypPlanData();
+      // 按重算结果决定文案：可行 / 仍不可行
+      const msg = ypDownNote(rk, nd);
+      // 保持原因展开，原地重绘，不跳页
+      YP.why = true;
+      // 底栏结论
+      YP.note = msg.note; YP.noteKind = msg.kind;
+      // 原地重绘
+      ypRender();
+      return;
+    }
+    // 提高蒙特卡洛精度：清抽样缓存与最优材料缓存后重算
+    case 'mchi': {
+      // 提到 4000 次
+      ypMCRuns = 4000;
+      // 清抽样缓存（旧精度结果不能复用）
+      YP_PMC.clear();
+      // 最优材料缓存里存的是旧精度的概率
+      ypBestCk = ''; ypBestVal = null;
+      // 清目标模拟结果
+      YP.mc = null;
+      // 提示
+      YP.note = '已把蒙特卡洛抽样提高到 4000 次'; YP.noteKind = 'good';
+      // 重画
+      ypRender();
+      // 结束
+      return;
+    }
+    // 展开 / 收起自检清单
+    case 'selfopen': YP.selfOpen = !YP.selfOpen; YP.selfIssues = ypSelfQuick(); ypRender(); return;
+    // 清除降档记录
+    case 'selfclear': YP.selfCheck = { downgrades: [], live: false }; ypRender(); return;
+    // 应用可自动修的部分（只降档）
+    case 'selfapply':
+    case 'selfdown': {
+      // 逐条或按行：只降指定的 key / 指定那一行
+      const one = el.getAttribute && el.getAttribute('data-k');
+      // 指定行 id
+      const row = el.getAttribute && el.getAttribute('data-i');
+      // 当前清单
+      const cur = YP.selfIssues.length ? YP.selfIssues : ypSelfQuick();
+      // 要降的 key
+      let keys = [];
+      // 单条
+      if (one) keys = [one];
+      // 指定行
+      else if (row) { const it = cur.find(x => x.id === row); if (it) keys = it.keys; }
+      // 全部可修项
+      else keys = cur.filter(x => x.level === 'fix').flatMap(x => x.keys);
+      // 应用
+      if (keys.length) ypSelfApply(keys);
+      // 复检
+      YP.selfIssues = ypSelfQuick();
+      // 重算
+      ypTargetChanged();
+      // 重画
+      ypRender();
+      // 结束
+      return;
+    }
+    // 逐条移除目标
+    case 'selfrm': {
+      // 词条 key
+      const k = el.getAttribute('data-k');
+      // 移除
+      if (k) { YP.targets.delete(k); YP.loSet.delete(k); YP.hiSet.delete(k); }
+      // 复检
+      YP.selfIssues = ypSelfQuick();
+      // 重算
+      ypTargetChanged();
+      // 重画
+      ypRender();
+      // 结束
+      return;
+    }
+    // 取消种族过滤
+    case 'selfrace': {
+      // 关掉种族过滤
+      YP.useSp = false; YP.sp = '';
+      // 复检
+      YP.selfIssues = ypSelfQuick();
+      // 重算
+      ypTargetChanged();
+      // 重画
+      ypRender();
+      // 结束
+      return;
+    }
+    // 展开 / 收起推荐卡
+    case 'card': YP.cardOpen = !YP.cardOpen; ypRender(); return;
+    // 按推荐执行：只有勾上首选才继续开始
+    case 'cardgo': {
+      // 勾选失败（首选不可用）
+      if (!ypApplyRec()) { YP.step = 2; ypRender(); return; }
+      // 勾上了再开始
+      ypStart();
+      // 结束
+      return;
+    }
+    // 展开 / 收起高级设置
+    case 'matopen': YP.matOpen = !YP.matOpen; ypRender(); return;
+    // 定位到下方底子详细块（不整页回顶）
+    case 'basedetail': {
+      // 目标块
+      const elb = document.getElementById('yp-base-block');
+      // 滚到视野中间
+      if (elb && elb.scrollIntoView) elb.scrollIntoView({ block: 'center' });
+      // 结束
+      return;
+    }
+    // 批命前自动升高级
+    case 'autobookup': YP.autoBookUp = !!el.checked; ypExecSave(); ypRender(); return;
+    // 自动用妖魄补该族妖灵
+    case 'autosoul': YP.autoSoul = !!el.checked; ypExecSave(); ypRender(); return;
+    // 批命缺普通残页时自动用魂玉换
+    case 'autopagebuy': YP.autoPageBuy = !!el.checked; ypExecSave(); ypRender(); return;
+    // 入器预览：计入强化
+    case 'estplus': YP.estPlus = !!el.checked; ypExecSave(); ypRender(); return;
+    // 入器预览：计入深渊
+    case 'estabyss': YP.estAbyss = !!el.checked; ypExecSave(); ypRender(); return;
+    // 批命直写自动开写
+    case 'autobookwrite': YP.autoBookWrite = !!el.checked; ypExecSave(); ypRender(); return;
+    // 恢复推荐默认
+    case 'resetdefaults': {
+      // 执行类
+      YP.onlyHi = true; YP.allowSoul = true; YP.allowCoverLoss = true;
+      // 自动执行
+      YP.autoBookUp = true; YP.autoBookWrite = true; YP.autoSoul = true; YP.autoPageBuy = false; YP.estPlus = true; YP.estAbyss = true; YP.autoDown = true;
+      // 选材
+      YP.scoreMode = 'growth'; YP.gMin = 1.1; YP.gHard = false;
+      // 持久化
+      ypExecSave(); ypScoreSave();
+      // 清缓存
+      YP.mc = null;
+      // 提示
+      YP.note = '已恢复推荐默认'; YP.noteKind = 'good';
+      // 重画
+      ypRender();
+      // 结束
+      return;
+    }
+    // 展开 / 收起「还差哪几条」
+    case 'miss': YP.missOpen = !YP.missOpen; ypRender(); return;
+    // 按数值系数切到最高的底子
+    case 'basepick': YP.baseId = v; YP.mateId = null; YP.arm = ''; ypTargetChanged(); ypRender(); return;
+    // 展开 / 收起不可行原因
+    case 'why': YP.why = !YP.why; ypRender(); return;
+    // 不能开始：切到方案页并定位到不满足的那一项
+    case 'gotofix':
+      // 方案页
+      YP.step = 2;
+      // 原因类定位顺便展开逐条原因
+      if (v === 'why') YP.why = true;
+      // 重画
+      ypRender();
+      // 滚到定位点
+      ypScrollFix(v);
+      return;
+    // 导出诊断日志
+    case 'diag': ypDiagSave(); return;
+    // 粘贴装备文本导入
+    case 'pastego': ypPasteImport(); return;
+    // 把误剔的固有加回目标
+    case 'cutadd': {
+      // 加回目标
+      YP.targets.add(v);
+      // 按当前全局默认取初始档位
+      if (YP.onlyHi) YP.hiSet.add(v); else YP.loSet.add(v);
+      // 移除误剔提醒
+      YP.pasteCut = (YP.pasteCut || []).filter(x => x.k !== v);
+      ypTargetChanged();
+      ypRender();
+      return;
+    }
+    // 待确认：确认为目标（默认已在目标里，只是移除提醒）
+    case 'susadd': YP.pasteSuspect = (YP.pasteSuspect || []).filter(x => x.k !== v); ypRender(); return;
+    // 待确认：确认要排除
+    case 'susdrop': YP.targets.delete(v); YP.pasteSuspect = (YP.pasteSuspect || []).filter(x => x.k !== v); ypTargetChanged(); ypRender(); return;
+    // 载入预设
+    case 'presetload': ypPresetLoad(); return;
+    // 保存预设
+    case 'presetsave': ypPresetAdd(YP.presetName); return;
+    // 删除预设
+    case 'presetdel': ypPresetDel(); return;
+    // 批命：一键把已有普通版升高级（100%）
+    case 'bookup': ypBookUpRun(); return;
+    // 批命直写：点一次直接开写（预算 / 安全阀 / 目标达成时停）
+    case 'bookwrite': ypBookWriteRun(); return;
+    // 缺口 → 下一步动作
+    case 'gapgo': {
+      // 高级残页：去方案页的批命直写块
+      if (v === 'book') { YP.step = 2; YP.why = false; YP.note = '高级残页（朱批）没有兑换，只能靠精英 / 秘境 / 幽冥掉落；朱批可把已有的普通灵技升成高级，把这条降为普通也能继续写'; YP.noteKind = ''; ypRender(); ypScrollFix('book'); return; }
+      // 普通残页：刷图 / 超度 / 魂玉换
+      if (v === 'pages') { YP.step = 2; YP.why = false; YP.note = '普通残页：刷图掉落 / 超度妖灵，也可以用魂玉换随机普通残页'; YP.noteKind = ''; ypRender(); ypScrollFix('book'); return; }
+      // 魂玉：去方案页的宿主行
+      if (v === 'host') { YP.step = 2; ypRender(); ypScrollFix('host'); return; }
+      // 材料 / 目标：回第一步
+      YP.step = 1;
+      YP.note = '按缺口调整目标，或去壶里补材料'; YP.noteKind = '';
+      ypRender();
+      return;
+    }
+    // 续跑：按读档后的实际状态接上
+    case 'resume': {
+      // 重新取一次，防止面板停留期间妖灵被用掉
+      const r = ypResumeInfo();
+      // 实时校验失败的具体原因（底子没了 / 已补齐）
+      const bad = ypResumeFail();
+      // 校验失败：给出可见提示并清记录，不自动开跑
+      if (!r || bad) {
+        // 提示文案：优先用具体原因
+        YP.note = bad || '当前状态无法续跑';
+        // 红色提示
+        YP.noteKind = 'bad';
+        // 记录已不可用
+        ypRunClear();
+        // 重画
+        ypRender();
+        // 结束
+        return;
+      }
+      // 恢复逐条档位：当前目标用当前档位，退回上次目标时用记录档位
+      YP.loSet = new Set(Array.isArray(r.lo) ? r.lo : []);
+      YP.hiSet = new Set(Array.isArray(r.hi) ? r.hi : []);
+      // 恢复目标与开关：目标改过就用当前这一套
+      YP.targets = new Set(r.use || r.rec.targets);
+      YP.onlyHi = !!r.onlyHi;
+      // 恢复底子
+      YP.baseId = r.rec.baseId;
+      // 回过程页并开跑
+      YP.step = 3; YP.why = false;
+      YP.note = `续跑：当前已带 ${r.hit}/${r.total} 条`; YP.noteKind = 'good';
+      ypStart();
+      return;
+    }
+    // 忽略续跑
+    case 'resumex': ypRunClear(); ypRender(); return;
+    // 悬浮 / 展开
+    case 'mini': {
+      // 切换
+      YP.mini = !YP.mini;
+      // 收起时如果还没跑，直接开跑
+      if (YP.mini && !YP.running) { ypStart(); return; }
+      // 重画
+      ypRender();
+      return;
+    }
+    // 勾词条（局部更新，不整页重绘，滚动与焦点都不动）
+    case 'tg': {
+      // 取根节点
+      const r0 = document.getElementById('yfp');
+      // 当前状态
+      const had = YP.targets.has(v);
+      // 切换
+      if (had) { YP.targets.delete(v); YP.loSet.delete(v); YP.hiSet.delete(v); }
+      // 新勾选：按当前全局默认取初始档位，之后独立持有
+      else if (YP.onlyHi) { YP.targets.add(v); YP.hiSet.add(v); YP.loSet.delete(v); }
+      // 新勾选：全局关闭时初始普通即可
+      else { YP.targets.add(v); YP.loSet.add(v); YP.hiSet.delete(v); }
+      // 目标变了：后续步骤的 done 作废，方案标记已重算
+      ypTargetChanged();
+      // 手勾覆盖了导入来源
+      YP.src = 'manual';
+      // 没根节点只能整页重画
+      if (!r0) { ypRender(); return; }
+      // 词条池里对应的那颗
+      let pool = null;
+      // 遍历
+      r0.querySelectorAll('[data-yp="tg"]').forEach(x => {
+        // 同 key
+        if (x.getAttribute('data-v') === v) pool = x;
+      });
+      // 同步选中态
+      if (pool) pool.classList.toggle('on', !had);
+      // 可达性框
+      const rb = ypReachHtml();
+      // 容器
+      const box = r0.querySelector('[data-yp-reach]');
+      // 有就换
+      if (box) {
+        // 颜色
+        box.className = 'box ' + rb.cls;
+        // 内容
+        box.innerHTML = `<div class="t">${rb.t}</div><div class="d">${rb.d}</div>`;
+      }
+      // 结束（不重绘整页）
+      return;
+    }
+    // 压到 N 条（保留补缺口数最少的）
+    case 'trim': {
+      // 上限
+      const cap = +v || 5;
+      // 建议
+      const s = ypTrimSuggest(ypBase());
+      // 有建议就按建议裁
+      if (s && s.keep && s.keep.length) YP.targets = new Set(s.keep.slice(0, cap));
+      // 清缓存
+      ypTargetChanged();
+      // 重画
+      ypRender();
+      return;
+    }
+    // 排序
+    case 'sort': YP.sortMode = v; ypRender(); return;
+    // 按推荐勾选
+    case 'planrec': ypApplyRec(); ypRender(); return;
+    // 选底子（旧的点击行）
+    case 'base': YP.baseId = v; YP.mateId = null; YP.arm = ''; ypRender(); return;
+    // 选材料
+    case 'mate': YP.mateId = YP.mateId === v ? null : v; ypRender(); return;
+    // 开始
+    case 'start': ypStart(); return;
+    // 暂停
+    case 'pause': ypPauseNow(); ypRender(); return;
+    // 停止
+    case 'stop': {
+      // 写入中优先停写入：作废作业、清进度、恢复按钮，不动炼妖本轮
+      if (ypBookStop()) return;
+      // 达成优先，否则普通停止；两种都进结果页
+      ypStopManual();
+      // 重画
+      ypRender();
+      // 结束
+      return;
+    }
+    // 单步
+    case 'steponce': ypStepOnce(); return;
+    // 继续
+    case 'cont': ypContinue(); return;
+    // 清空目标
+    case 'cleartgt': YP.targets.clear(); ypTargetChanged(); ypReset(); return;
+    // 清空
+    case 'reset': ypReset(); return;
+    // 再来一轮：回到第一步重新配置（不是直接复用旧底子开跑）
+    case 'redo': ypRedo(); return;
+    // 收藏
+    case 'keep': if (YP.result) { ypKeep(yaoFind(YP.result.child.id)); YP.note = '已收藏'; YP.noteKind = 'good'; ypRender(); } return;
+    // 批命
+    case 'book': ypDoBook(v); return;
+    // 画押
+    case 'lock': ypDoLock(); return;
+    // 合成（两步）
+    case 'synth':
+      // 第一次点只是上膛
+      if (YP.arm !== 'synth') { YP.arm = 'synth'; ypRender(); return; }
+      // 确认
+      YP.arm = ''; ypDoSynth(); return;
+    // 入器（两步）
+    case 'imbue':
+      // 上膛
+      if (YP.arm !== 'imbue') { YP.arm = 'imbue'; ypRender(); return; }
+      // 确认
+      YP.arm = ''; ypDoImbue(); return;
+    // 蒙特卡洛
+    case 'mc': {
+      // 跑
+      const r = ypSimulate(300);
+      // 记结果
+      YP.mc = r; YP.mcKey = ypSig();
+      // 重画
+      ypRender();
+      return;
+    }
+    // 其他
+    default: return;
+  }
+}
+// 输入
+function ypInput(e) {
+  // 目标
+  const el = e.target;
+  // 没 data-yp
+  if (!el || !el.getAttribute) return;
+  // 动作
+  const act = el.getAttribute('data-yp');
+  // 根节点
+  const root = document.getElementById('yfp');
+  // 搜索
+  if (act === 'q') {
+    // 记内容（输入框本身已即时回显）
+    YP.q = el.value || '';
+    // 合并 80ms 内的连续输入，避免每个字符都全量重画；chips 自带 key，点击语义不受列表滞后影响
+    if (ypQTimer) clearTimeout(ypQTimer);
+    // 防抖重画
+    ypQTimer = setTimeout(() => {
+      // 清标记
+      ypQTimer = 0;
+      // 重画
+      ypRender();
+      // 找回输入框
+      const i = root && root.querySelector('[data-yp="q"]');
+      // 有就聚焦到末尾
+      if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
+      // 搜索后列表从头看
+      const c = root && root.querySelector('[data-yp-chips]');
+      // 归零
+      if (c) c.scrollTop = 0;
+    }, 80);
+    // 结束
+    return;
+  }
+  // 预设名字：只记下来，不重画（保住焦点）
+  if (act === 'presetname') { YP.presetName = el.value || ''; return; }
+  // 粘贴文本：只记下来，不重画（否则光标会跳）
+  if (act === 'paste') { YP.paste = el.value || ''; return; }
+  // 资质下限
+  if (act === 'apt') {
+    // 第几项
+    const i = +el.getAttribute('data-i') || 0;
+    // 记值
+    YP.aptMin[i] = Math.max(0, Math.floor(+el.value || 0));
+    // 资质下限变了，最优材料缓存必须作废
+    ypBestCk = ''; ypBestVal = null;
+    // 清模拟
+    YP.mc = null;
+    // 重画
+    ypRender();
+    // 找回同一个输入框
+    const j = root && root.querySelector(`[data-yp="apt"][data-i="${i}"]`);
+    // 聚焦
+    if (j) j.focus();
+  }
+}
+// 下拉 / 勾选
+function ypChange(e) {
+  // 目标
+  const el = e.target;
+  // 没 data-yp
+  if (!el || !el.getAttribute) return;
+  // 动作
+  const act = el.getAttribute('data-yp');
+  // 只认高级：全局开关只作为「之后新勾选词条」的默认档位
+  // 按当前开关重刷全部已勾词条的档位
+  if (act === 'retier') {
+    // 清空逐条例外
+    YP.loSet.clear(); YP.hiSet.clear();
+    // 逐条按开关写死
+    for (const k of YP.targets) {
+      // 秘技没有高级
+      if (ypIsMi(k)) continue;
+      // 开关开 = 需高级；关 = 普通即可
+      if (YP.onlyHi) YP.hiSet.add(k); else YP.loSet.add(k);
+    }
+    // 清缓存
+    YP.mc = null; YP.mcKey = '';
+    // 说明
+    YP.note = `已按当前开关重刷档位：全部${YP.onlyHi ? '需高级' : '普通即可'}`;
+    // 好
+    YP.noteKind = 'good';
+    // 目标变了：清 done、提示重算
+    ypTargetChanged();
+    // 重画
+    ypRender();
+    // 结束
+    return;
+  }
+  if (act === 'hi') {
+    // 把未单独标档位的已勾词条固定为当前实际档位
+    ypPinTiers();
+    // 新勾选的词条从这里取默认值
+    YP.onlyHi = !!el.checked;
+    // 持久化：以后新勾选仍按这次的选择
+    ypExecSave();
+    // 已勾词条的档位没变，当前方案不变，不清 done、不触发重算提示
+    ypRender();
+    return;
+  }
+  // 启用种族
+  if (act === 'usesp') { YP.useSp = !!el.checked; YP.mc = null; ypRender(); return; }
+  // 自动收藏
+  if (act === 'auto') { YP.autoKeep = !!el.checked; ypRender(); return; }
+  // 成长硬门槛
+  if (act === 'ghard') { YP.gHard = !!el.checked; YP.mc = null; ypRender(); return; }
+  // 允许消耗魂
+  if (act === 'allowsoul') { YP.allowSoul = !!el.checked; YP.mc = null; ypExecSave(); ypRender(); return; }
+  // 选材策略：growth 成长优先 / legacy 旧口径
+  if (act === 'scoremode') { YP.scoreMode = el.value === 'legacy' ? 'legacy' : 'growth'; YP.mc = null; YP.mcKey = ''; ypScoreSave(); ypRender(); return; }
+  // 是否允许为成长少命中一条目标
+  if (act === 'coverloss') { YP.allowCoverLoss = !!el.checked; YP.mc = null; YP.mcKey = ''; ypScoreSave(); ypRender(); return; }
+  // 成长下限
+  if (act === 'gmin') { YP.gMin = Math.max(0, +el.value || 0); YP.mc = null; ypRender(); return; }
+  // 方案勾选
+  if (act === 'plan') {
+    // 勾上
+    if (el.checked) YP.plans.add(el.getAttribute('data-v'));
+    // 取消
+    else YP.plans.delete(el.getAttribute('data-v'));
+    // 清模拟
+    YP.mc = null; YP.mcKey = '';
+    // 重画
+    ypRender();
+    return;
+  }
+  // 种族
+  if (act === 'sp') { YP.sp = el.value || ''; YP.mc = null; ypRender(); return; }
+  // 五行（只筛选，不影响炼妖判定）
+  if (act === 'wx') { YP.wx = +el.value; YP.mc = null; ypBestCk = ''; ypBestVal = null; ypRender(); return; }
+  // 画押选条
+  if (act === 'lockpick') { YP.lockPick = el.value; ypRender(); return; }
+  // 品阶
+  if (act === 'kind') { YP.kindMin = +el.value; YP.mc = null; ypRender(); return; }
+  // 上限
+  if (act === 'limit') { YP.limit = +el.value || 200; ypRender(); return; }
+  // 底子
+  if (act === 'base') { YP.baseId = el.value; YP.mateId = null; YP.arm = ''; ypTargetChanged(); ypRender(); return; }
+  // 宿主
+  if (act === 'host') { YP.hostId = el.value; ypRender(); return; }
+  // 预设下拉
+  if (act === 'preset') { YP.presetSel = el.value; ypRender(); return; }
+  // 安全阀开关
+  if (act === 'guardon') { YP.guard.on = !!el.checked; ypGuardSave(); ypRender(); return; }
+  // 安全阀数值
+  if (act === 'guard') {
+    // 哪一项
+    const k = el.getAttribute('data-k');
+    // 记值
+    YP.guard[k] = Math.max(0, Math.floor(+el.value || 0));
+    // 持久化
+    ypGuardSave();
+    // 重画
+    ypRender();
+    return;
+  }
+}
+// 快捷键
+function ypKey(e) {
+  // 只认 Ctrl+Y
+  if (!e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
+  // 键位
+  if (String(e.key || '').toLowerCase() !== YP_KEY) return;
+  // 输入框里不抢
+  const tag = (e.target && e.target.tagName) || '';
+  // 跳过输入控件
+  if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT') return;
+  // 拦下
+  e.preventDefault();
+  // 别让游戏也响应
+  e.stopPropagation();
+  // 切换
+  ypToggle();
+}
+// 顶栏按钮
+function ypMountBtn() {
+  // 没有顶栏锚点
+  const host = document.getElementById('btnYao');
+  // 没有
+  if (!host || !host.parentNode) return;
+  // 已经有
+  if (document.getElementById('btnYaoPlan')) return;
+  // 建按钮
+  const b = document.createElement('button');
+  // id
+  b.id = 'btnYaoPlan';
+  // 复用顶栏样式
+  b.className = host.className;
+  // 提示
+  b.title = '炼妖方案 (Ctrl+Y)';
+  // 文字图标
+  b.innerHTML = '<span style="display:flex;width:100%;height:100%;align-items:center;justify-content:center;font-size:12px;font-weight:700">策</span>';
+  // 和炼妖壶按钮同步显示状态
+  const sync = () => { b.hidden = host.hidden; };
+  // 先同步一次
+  sync();
+  // 之后跟着炼妖壶按钮变
+  if (typeof MutationObserver === 'function') new MutationObserver(sync).observe(host, { attributes: true, attributeFilter: ['hidden'] });
+  // 点击
+  b.addEventListener('click', () => { if (typeof sfx === 'function') sfx('click'); ypToggle(); });
+  // 插到炼妖壶按钮后面
+  host.parentNode.insertBefore(b, host.nextSibling);
+}
+// 初始化
+// 从配置恢复逐条档位（预设载入与续跑记录在此之后会显式覆盖）
+function ypRestoreTiers(c) {
+  // 普通档集合
+  YP.loSet = new Set(Array.isArray(c && c.loSet) ? c.loSet : []);
+  // 高级档集合
+  YP.hiSet = new Set(Array.isArray(c && c.hiSet) ? c.hiSet : []);
+}
+function ypInit() {
+  // 非浏览器环境直接退出（方便 node 里做静态检查）
+  if (typeof document === 'undefined' || typeof window === 'undefined') return;
+  // 读持久化配置里的安全阀
+  const cfg = ypCfg();
+  // 有就用存下来的
+  if (cfg.guard) YP.guard = Object.assign({ on: true, jade: 120, gold: 6000, cinnabar: 0, stall: 40 }, cfg.guard);
+  // 选材策略：默认成长优先，存档里显式 legacy 才回退
+  YP.scoreMode = cfg.scoreMode === 'legacy' ? 'legacy' : 'growth';
+  // 是否允许为成长少命中一条
+  YP.allowCoverLoss = !!cfg.allowCoverLoss;
+  // 新勾选默认高级
+  YP.onlyHi = cfg.onlyHi !== false;
+  // 魂当材料
+  YP.allowSoul = cfg.allowSoul !== false;
+  // 批命前自动升高级
+  YP.autoBookUp = cfg.autoBookUp !== false;
+  // 批命直写自动开写
+  YP.autoBookWrite = cfg.autoBookWrite !== false;
+  // 开跑前自动用妖魄补该族妖灵
+  YP.autoSoul = cfg.autoSoul !== false;
+  // 批命缺普通残页时自动用魂玉换（默认关，只有显式 true 才开）
+  YP.autoPageBuy = cfg.autoPageBuy === true;
+  // 入器预览的强化 / 深渊加成（默认都勾）
+  YP.estPlus = cfg.estPlus !== false;
+  YP.estAbyss = cfg.estAbyss !== false;
+  // 开跑前自检自动降档
+  YP.autoDown = cfg.autoDown !== false;
+  // 逐条档位（预设载入与续跑记录会在此之后显式覆盖）
+  ypRestoreTiers(cfg);
+  // 顶栏按钮：脚本可能在账号加载前跑，重试几次（最多 60 秒）
+  let tries = 0;
+  // 定时补挂
+  const t = setInterval(() => {
+    // 次数到了就停
+    if (++tries > 120) { clearInterval(t); return; }
+    // 尝试挂
+    ypMountBtn();
+    // 挂上了就停
+    if (document.getElementById('btnYaoPlan')) clearInterval(t);
+  }, 500);
+  // 加载特别慢时（>60 秒）靠 DOM 变化兜底：锚点一出现就挂，挂上即停
+  if (typeof MutationObserver === 'function' && document.body) {
+    // 监听整棵文档树
+    const mo = new MutationObserver(() => {
+      // 已经挂过
+      if (document.getElementById('btnYaoPlan')) { mo.disconnect(); return; }
+      // 锚点出现
+      if (document.getElementById('btnYao')) { ypMountBtn(); mo.disconnect(); }
+    });
+    // 开始监听
+    mo.observe(document.body, { childList: true, subtree: true });
+  }
+  // 快捷键
+  window.addEventListener('keydown', ypKey, true);
+  // 浮层先建好
+  ypTipInit();
+  // ? 徽标：点击固定 / 再点关闭；悬浮显示
+  document.addEventListener('click', e => {
+    // 命中的徽标
+    const h = e.target && e.target.closest ? e.target.closest('#yfp .help') : null;
+    // 点的是徽标
+    if (h) {
+      // 阻止冒泡到面板动作
+      e.preventDefault(); e.stopPropagation();
+      // 再点同一个就关
+      if (YP.tipPin === h) { YP.tipPin = null; ypTipHide(); }
+      // 否则固定显示
+      else { YP.tipPin = h; ypTipShow(h); }
+      // 结束
+      return;
+    }
+    // 点别处关掉固定
+    if (YP.tipPin) { YP.tipPin = null; ypTipHide(); }
+  }, true);
+  // 悬浮显示
+  document.addEventListener('mouseover', e => {
+    // 徽标
+    const h = e.target && e.target.closest ? e.target.closest('#yfp .help') : null;
+    // 没被点击固定才跟随
+    if (h && YP.tipPin !== h) ypTipShow(h);
+  });
+  // 移出隐藏
+  document.addEventListener('mouseout', e => {
+    // 徽标
+    const h = e.target && e.target.closest ? e.target.closest('#yfp .help') : null;
+    // 固定的不隐藏
+    if (h && YP.tipPin !== h) ypTipHide();
+  });
+  // 事件委托
+  document.addEventListener('click', e => { const r = document.getElementById('yfp'); if (r && r.contains(e.target)) ypClick(e); });
+  // 输入
+  document.addEventListener('input', e => { const r = document.getElementById('yfp'); if (r && r.contains(e.target)) ypInput(e); });
+  // 下拉
+  document.addEventListener('change', e => { const r = document.getElementById('yfp'); if (r && r.contains(e.target)) ypChange(e); });
+  // 读档后清状态，避免面板还指着旧 id
+  if (typeof IAP !== 'undefined' && IAP && typeof IAP.on === 'function') {
+    // 监听读档
+    IAP.on('afterLoad', () => {
+      // 停
+      YP.running = false;
+      // 清定时器
+      if (YP.timer) { clearTimeout(YP.timer); YP.timer = 0; }
+      // 清结果
+      YP.result = null; YP.history = []; YP.serial = 0; YP.attempts = 0;
+      // 清进展与产出摘要
+      YP.best = 0; YP.stall = 0; YP.trace = [];
+      // 清底子
+      YP.baseId = null; YP.mateId = null; YP.hostId = null;
+      // 清模拟
+      YP.mc = null; YP.mcKey = ''; YP.arm = '';
+      // 显式置脏：读档后壶整体换了，顺手清掉 ypPotTouch 的旧哈希，避免第一次渲染拿旧值做判断
+      ypPotTouchFull = '';
+      // 让壶指纹也失效
+      ypPotDirty();
+      // 有面板就重画
+      if (YP.open) ypRender();
+    });
+  }
+  // 日志
+  if (typeof log === 'function') log('yao_plan_fuse ' + YP_VER + ' 已加载');
+}
+
+// 启动
+ypInit();

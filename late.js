@@ -51,7 +51,7 @@ const YP = {
   // 资质下限，[攻, 御, 灵]，0 = 不限
   aptMin: [0, 0, 0],
   // 目标选择器：打开状态 / 当前 Tab / 特殊子类 / 搜索 / 分类 / 诀筛选 / 显示缺页 / 草稿
-  picker: { open: false, tab: 'basic', sub: 'hua', q: '', cat: 'all', tr: '', sp: '', showLack: false, draft: new Set() },
+  picker: { open: false, tab: 'basic', sub: 'hua', q: '', cat: 'all', showLack: false, draft: new Set() },
   // 当前底子 id
   baseId: null,
   // 用户手动指定的材料 id
@@ -207,6 +207,8 @@ const YP = {
   tuoState: 'all',
   // 拓印料排序：jade 魂玉升序 / tier 档位 / name 词条名
   tuoSort: 'jade',
+  // 当前在拓印页选中的料 id（只用于右侧详情与确认按钮）
+  tuoPick: '',
   // 待确认执行的料 id（点了拓印但还没点确认）
   tuoArm: '',
   // 进入待确认的时间戳（强制两次点击之间留出间隔，防双击直接执行）
@@ -4776,15 +4778,15 @@ function ypStyle() {
 #yfp .plan .d{color:#8d88a0;font-size:.8em;margin-left:1.4em}
 #yfp .minibar{position:fixed;right:10px;bottom:10px;zoom:var(--ypz);display:flex;align-items:center;gap:8px;padding:5px 10px;background:#1b1a24;border:1px solid #c9a227;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.6);font:var(--fs,12px)/1.4 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;color:#e6e3ee}
 #yfp .minibar .p{color:#f0d070;font-variant-numeric:tabular-nums}
-/* 已选目标清单 */
-#yfp .tgtlist{border:1px solid #262433;border-radius:6px;padding:3px;margin:4px 0}
+/* 已选目标：多行多列标签 */
 #yfp .tgth{font-size:.8em;color:#7f7a90;padding:4px 5px 2px;letter-spacing:.04em}
-#yfp .tgtrow{display:flex;align-items:center;gap:6px;padding:3px 5px;border-radius:5px;font-size:.92em}
-#yfp .tgtrow:hover{background:#211f2b}
-#yfp .tgtrow .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#yfp .tgtrow small{color:#8d88a0;font-size:.8em}
-#yfp .tgtrow small.bad{color:#ff9fb2}
-#yfp .tgtrow .btn{padding:0 6px;font-size:.8em}
+#yfp .chipwrap{display:flex;flex-wrap:wrap;gap:2px;padding:2px 3px 4px}
+#yfp .chip .nm{max-width:9em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#yfp .chip .btn{padding:0 4px;font-size:.84em;line-height:1.3}
+#yfp .chip.miss{border-color:#8d3a4c;color:#ff9fb2}
+#yfp .chip.miss small{color:#ff9fb2}
+#yfp .tag.ok{border-color:#3f7a55;color:#bfe3c9}
+#yfp .tag.warn{border-color:#8a6d1f;color:#f0d070}
 /* 词条选择器弹窗 */
 #yfp .ypmask{position:absolute;inset:0;z-index:30;background:rgba(5,4,9,.72);display:flex;align-items:center;justify-content:center;padding:12px}
 #yfp .ypmodal{width:820px;max-width:96%;max-height:86%;display:flex;flex-direction:column;background:#1b1a24;border:1px solid #4a455e;border-radius:10px;box-shadow:0 18px 60px rgba(0,0,0,.7);overflow:hidden}
@@ -4792,16 +4794,27 @@ function ypStyle() {
 #yfp .btn.on{background:#8a6d1f;border-color:#c9a227;color:#fff6d8}
 #yfp .ypmodal .pickbar{padding:6px 10px;border-bottom:1px solid #2c2a38;display:flex;flex-direction:column;gap:5px;flex:none}
 #yfp .ypmodal .pickbar input{width:100%;box-sizing:border-box}
-#yfp .ypmodal .picklist{flex:1;overflow:auto;padding:4px 6px;min-height:0}
+/* 标签网格：多行多列，选中态与旧版 chip 一致 */
+#yfp .ypmodal .picklist{flex:1;overflow:auto;padding:6px 8px;min-height:0;display:flex;flex-wrap:wrap;align-content:flex-start;gap:2px}
+#yfp .ypmodal .picklist .chip{font-size:.88em;padding:3px 8px;margin:0}
+#yfp .ypmodal .picklist .chip small{color:#8d88a0;font-size:.8em}
+#yfp .ypmodal .picklist .chip.on small{color:#d8c37a}
+#yfp .ypmodal .picklist .chip.bad{opacity:.55}
+#yfp .ypmodal .picklist .chip.bad.on{opacity:1}
 #yfp .ypmodal footer{flex-direction:row;align-items:center;gap:8px}
-#yfp .pickrow{display:flex;align-items:center;gap:7px;padding:4px 6px;border-radius:6px;cursor:pointer;font-size:.92em;border:1px solid transparent}
-#yfp .pickrow:hover{background:#252333}
-#yfp .pickrow.on{background:rgba(201,162,39,.14);border-color:rgba(201,162,39,.45)}
-#yfp .pickrow.bad{opacity:.55}
-#yfp .pickrow .pickbox{width:14px;height:14px;border:1px solid #4a455e;border-radius:3px;display:inline-flex;align-items:center;justify-content:center;font-size:.8em;color:#f0d070;flex:none}
-#yfp .pickrow .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#yfp .pickrow small{color:#8d88a0;font-size:.8em;flex:none}
-#yfp .pickrow small.bad{color:#ff9fb2}
+/* 拓印页：筛选条 + 卡片网格 + 底部详情 */
+#yfp .tuobar{display:flex;flex-wrap:wrap;align-items:center;gap:4px;padding:4px 0;border-bottom:1px dashed #2c2a38;margin-bottom:5px}
+#yfp .tuobar .nm{color:#8d88a0;font-size:.84em}
+#yfp .tuogrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(220px,1fr));gap:6px;margin:6px 0}
+#yfp .tuocard{display:flex;flex-direction:column;gap:2px;padding:6px 8px;border:1px solid #2f2c3d;border-radius:7px;background:#1d1c26;cursor:pointer}
+#yfp .tuocard:hover{background:#252333}
+#yfp .tuocard.sel{border-color:#c9a227;background:rgba(201,162,39,.14)}
+#yfp .tuocard.good{border-left:3px solid #78dc96}
+#yfp .tuocard.warn{border-left:3px solid #f0c85a}
+#yfp .tuocard.bad{opacity:.62;border-left:3px solid #8d3a4c}
+#yfp .tuocard .t{display:flex;align-items:center;gap:5px;font-size:.9em;font-weight:600;flex-wrap:wrap}
+#yfp .tuocard .d{font-size:.8em;color:#9d98ad;line-height:1.4}
+#yfp .tuocard .f{display:flex;gap:4px;flex-wrap:wrap;margin-top:2px}
 `;
   // 挂到 head
   document.head.appendChild(st);
@@ -6874,14 +6887,14 @@ function ypStepTarget() {
       <button class="btn" data-yp="pickopen" data-v="special">+ 特殊词条${spOk ? `（可写 ${spOk}）` : ''}</button>
     </div>
     <div class="hint">基础词条直接来自装备 / 壶内；特殊词条包括化 / 契 / 变 / 诀 / 秘技，需要对应残页。</div>
-    ${sel.length ? `<div class="tgtlist">
-      ${selBasic.length ? `<div class="tgth">基础 ${selBasic.length}</div>${selBasic.map(k => ypTargetRow(k, stat)).join('')}` : ''}
-      ${selSpecial.length ? `<div class="tgth">特殊 ${selSpecial.length}</div>${selSpecial.map(k => ypTargetRow(k, stat)).join('')}` : ''}
+    ${sel.length ? `<div class="chips">
+      ${selBasic.length ? `<div class="tgth">基础 ${selBasic.length}</div><div class="chipwrap">${selBasic.map(k => ypTargetChip(k, stat)).join('')}</div>` : ''}
+      ${selSpecial.length ? `<div class="tgth">特殊 ${selSpecial.length}</div><div class="chipwrap">${selSpecial.map(k => ypTargetChip(k, stat)).join('')}</div>` : ''}
     </div>` : `<div class="box"><div class="t">还没有目标</div><div class="d">点上面的按钮添加；粘贴装备文本只会导入基础词条。</div></div>`}
   </div>
   <div>
     <h3>附加要求（可选）</h3>
-    <div class="row"><label class="sw"><input type="checkbox" data-yp="hi"${YP.onlyHi ? ' checked' : ''}>只认高级灵技</label><span class="hint">只作新勾选词条的默认档位；已勾选的用中间清单各自档位，不随开关变</span></div>
+    <div class="row"><label class="sw"><input type="checkbox" data-yp="hi"${YP.onlyHi ? ' checked' : ''}>只认高级灵技</label><span class="hint">只作新勾选词条的默认档位；已勾选的用已选目标各自档位，不随开关变</span></div>
     <div class="row"><button class="btn" data-yp="retier" ${YP.targets.size ? '' : 'disabled'} title="把已勾词条一次性改成当前开关对应的档位">按当前开关重刷档位</button><span class="hint">全部按「${YP.onlyHi ? '需高级' : '普通即可'}」重算，会改变批命预算</span></div>
     <div class="row"><span class="nm">品阶</span>
       <select data-yp="kind">
@@ -6922,33 +6935,28 @@ function ypTargetPool() {
   // 返回
   return { basic, special, stat, pages };
 }
-// 已选目标的一行：基础可切档位，特殊显示需求，右侧删除
-function ypTargetRow(k, stat) {
-  // 分类
-  const kind = ypTargetKind(k);
-  // 基础
-  const basic = kind === 'basic';
+// 已选目标的一个标签：基础可切档位，特殊显示类型与缺页状态，右侧删除
+function ypTargetChip(k, stat) {
+  // 是否基础词条
+  const basic = ypTargetKind(k) === 'basic';
   // 壶内统计
   const o = stat.get(k) || { n: 0, hi: 0 };
-  // 左侧档位：基础可点，特殊只显示类型
-  const tier = basic
-    ? `<button class="btn" data-yp="tier" data-v="${ypEsc(k)}" title="点击切换：需高级 / 普通即可">${ypHiReq(k) ? '高' : '普'}</button>`
-    : `<span class="tag">${ypEsc(ypKindLabel(k))}</span>`;
-  // 右侧说明
+  // 特殊词条的可写状态
   const av = basic ? null : ypPickAvail(k);
-  // 基础显示持有数，特殊显示残页需求
-  const sub = basic
+  // 悬停说明：基础看持有量，特殊看残页需求
+  const tip = basic
     ? `${o.n ? `持有 ${o.n}` : '未持有'}${o.hi ? ` · 高 ${o.hi}` : ''}`
     : av.text;
-  // 特殊缺页标红
-  const bad = !basic && !av.ok ? ' bad' : '';
+  // 档位：基础可点切换，特殊只显示类型
+  const tier = basic
+    ? `<button class="btn" data-yp="tier" data-v="${ypEsc(k)}" title="点击切换：需高级 / 普通即可">${ypHiReq(k) ? '高' : '普'}</button>`
+    : `<small>${ypEsc(ypKindLabel(k))}</small>`;
+  // 缺页的特殊词条描红
+  const miss = !basic && !av.ok ? ' miss' : '';
   // 返回
-  return `<div class="tgtrow${basic ? '' : ' sp'}">
-    <span class="nm" title="${ypEsc(k)}">${ypEsc(ypKn(k))}</span>
-    ${tier}
-    <small class="${bad ? 'bad' : ''}">${ypEsc(sub)}</small>
-    <button class="btn danger" data-yp="targetdel" data-v="${ypEsc(k)}" title="移出目标">×</button>
-  </div>`;
+  return `<span class="chip${miss}" title="${ypEsc(k)} · ${ypEsc(tip)}">
+    <span class="nm">${ypEsc(ypKn(k))}</span>${tier}<button class="btn danger" data-yp="targetdel" data-v="${ypEsc(k)}" title="移出目标">×</button>
+  </span>`;
 }
 // 词条选择器：一个弹窗两个 Tab，主页面只保留已选清单
 function ypPickerHtml() {
@@ -6969,7 +6977,7 @@ function ypPickerHtml() {
         <button class="btn${p.tab === 'special' ? ' on' : ''}" data-yp="picktab" data-v="special">特殊</button>
       </div>
       ${p.tab === 'basic' ? ypPickBasicHtml() : ypPickSpecialHtml()}
-      <footer><span class="hint">点条目多选；确认后写回目标</span><span class="sp" style="margin-left:auto"></span><button class="btn" data-yp="pickcancel">取消</button><button class="btn pri" data-yp="pickconfirm">添加到目标</button></footer>
+      <footer><span class="hint">点标签多选，再点一次取消；右下角保存后写回第 1 步目标</span><span class="sp" style="margin-left:auto"></span><button class="btn" data-yp="pickcancel">放弃</button><button class="btn pri" data-yp="pickconfirm" data-yp-pickbtn>${n ? `保存目标（${n} 条）` : '清空目标'}</button></footer>
     </div>
   </div>`;
 }
@@ -6992,18 +7000,18 @@ function ypPickBasicHtml() {
     // 数量降序，再按名字
     return y.n - x.n || String(ypKn(a)).localeCompare(String(ypKn(b)));
   });
-  // 行
+  // 标签
   const rows = list.map(k => {
     // 壶内统计
     const o = pool.stat.get(k) || { n: 0, hi: 0 };
     // 草稿里已选
     const on = p.draft.has(k);
-    // 返回
-    return `<div class="pickrow${on ? ' on' : ''}" data-yp="picktoggle" data-v="${ypEsc(k)}">
-      <span class="pickbox">${on ? '✓' : ''}</span>
-      <span class="nm">${ypEsc(ypKn(k))}</span>
-      <small>${o.n ? `持有 ${o.n}` : '未持有'}${o.hi ? ` · 高 ${o.hi}` : ''}</small>
-    </div>`;
+    // 持有说明
+    const sub = `${o.n ? `持有 ${o.n}` : '未持有'}${o.hi ? ` · 高 ${o.hi}` : ''}`;
+    // 返回：整个标签可点，再点一次取消
+    return `<button class="chip${on ? ' on' : ''}" data-yp="picktoggle" data-v="${ypEsc(k)}" title="${ypEsc(k)} · ${ypEsc(sub)}">
+      <span class="nm">${ypEsc(ypKn(k))}</span><small>${sub}</small>
+    </button>`;
   }).join('');
   // 返回
   return `<div class="pickbar">
@@ -7032,13 +7040,6 @@ function ypPickSpecialHtml() {
   const q = p.q.trim();
   // 名字 / key 过滤
   if (q) list = list.filter(k => ypKn(k).indexOf(q) >= 0 || String(k).indexOf(q) >= 0);
-  // 诀的时机 / 术过滤
-  if (sub === 'jue') {
-    // 时机
-    if (p.tr) list = list.filter(k => (ypJueParts(k) || {}).tr === p.tr);
-    // 术
-    if (p.sp) list = list.filter(k => (ypJueParts(k) || {}).sp === p.sp);
-  }
   // 排序：可写优先，再按名字
   list.sort((a, b) => {
     // 可写状态
@@ -7055,44 +7056,25 @@ function ypPickSpecialHtml() {
     // 返回
     return `<button class="btn${sub === v ? ' pri' : ''}" data-yp="picksub" data-v="${v}">${n}${cnt ? ` ${cnt}` : ''}</button>`;
   }).join('');
-  // 诀的时机 / 术下拉
-  let jueBar = '';
-  // 仅诀显示时机 / 术
-  if (sub === 'jue') {
-    // 该子类全部诀
-    const js = pool.special.filter(k => ypTargetKind(k) === 'jue');
-    // 时机去重排序
-    const trs = [...new Set(js.map(k => (ypJueParts(k) || {}).tr).filter(Boolean))].sort();
-    // 术去重排序
-    const sps = [...new Set(js.map(k => (ypJueParts(k) || {}).sp).filter(Boolean))].sort();
-    // 返回
-    jueBar = `<div class="row" style="padding:0;flex-wrap:wrap">
-      <select data-yp="picktr"><option value="">时机：全部</option>${trs.map(x => `<option value="${ypEsc(x)}"${p.tr === x ? ' selected' : ''}>${ypEsc(x)}</option>`).join('')}</select>
-      <select data-yp="picksp"><option value="">术：全部</option>${sps.map(x => `<option value="${ypEsc(x)}"${p.sp === x ? ' selected' : ''}>${ypEsc(x)}</option>`).join('')}</select>
-      <label class="sw"><input type="checkbox" data-yp="picklack"${p.showLack ? ' checked' : ''}>显示缺页</label>
-    </div>`;
-  } else {
-    // 非诀只需要缺页开关
-    jueBar = `<div class="row" style="padding:0"><label class="sw"><input type="checkbox" data-yp="picklack"${p.showLack ? ' checked' : ''}>显示缺页</label></div>`;
-  }
-  // 行
+  // 诀用名称直接搜索即可，不再放时机 / 术下拉
+  const jueHint = sub === 'jue' ? '<div class="hint">诀按「时机 · 术」命名，直接搜术名或时机即可，例如「火雨」「施放技能时」。</div>' : '';
+  // 标签
   const rows = shown.map(k => {
     // 可写状态
     const av = ypPickAvail(k, base);
     // 草稿里已选
     const on = p.draft.has(k);
-    // 返回
-    return `<div class="pickrow${on ? ' on' : ''}${av.ok ? '' : ' bad'}" data-yp="picktoggle" data-v="${ypEsc(k)}">
-      <span class="pickbox">${on ? '✓' : ''}</span>
-      <span class="nm">${ypEsc(ypKn(k))}</span>
-      <small class="${av.ok ? '' : 'bad'}">${ypEsc(av.text)}</small>
-    </div>`;
+    // 返回：缺页的置灰但仍可点选，方便先攒目标
+    return `<button class="chip${on ? ' on' : ''}${av.ok ? '' : ' bad'}" data-yp="picktoggle" data-v="${ypEsc(k)}" title="${ypEsc(k)} · ${ypEsc(av.text)}">
+      <span class="nm">${ypEsc(ypKn(k))}</span><small>${ypEsc(av.text)}</small>
+    </button>`;
   }).join('');
   // 返回
   return `<div class="pickbar">
     <input data-yp="pickq" placeholder="搜索特殊词条…" value="${ypEsc(p.q)}">
     <div class="row" style="padding:0;flex-wrap:wrap">${tabs}</div>
-    ${jueBar}
+    ${jueHint}
+    <div class="row" style="padding:0"><label class="sw"><input type="checkbox" data-yp="picklack"${p.showLack ? ' checked' : ''}>显示缺页（不可写的也列出来）</label></div>
   </div>
   <div class="picklist">${rows || `<div class="hint">没有匹配的特殊词条${p.showLack ? '' : '（可勾「显示缺页」看缺什么）'}</div>`}</div>`;
 }
@@ -8184,6 +8166,8 @@ function ypTuoGo(lgId) {
       if (typeof log === 'function') log(`[yao_fast_fuse] 拓印 ${hostName} ← ${aff}（${lgName}，魂玉 -${jade}）${saveBad ? ' 存档失败' : ''}`);
     }
   } finally {
+    // 清选中（料可能已被吞掉）
+    YP.tuoPick = '';
     // 清待确认
     YP.tuoArm = '';
     // 确认态一起清掉，避免倒计时定时器残留
@@ -8196,7 +8180,7 @@ function ypTuoGo(lgId) {
     ypRender();
   }
 }
-// 拓印页：目标灵器选择 + 料清单 + 结果预览 + 一键执行
+// 拓印页：顶部选目标灵器，中间卡片网格选料，底部固定详情与确认
 function ypTuoPage() {
   // 目标灵器
   const hosts = ypTuoHosts();
@@ -8206,10 +8190,24 @@ function ypTuoPage() {
   let host = hosts.find(x => x.id === YP.tuoHost);
   // 兜底第一件
   if (!host) { host = hosts[0]; YP.tuoHost = host.id; }
+  // 目标灵器是否已装备（只有已装备才可能生效）
+  const hostEq = !!ypTuoEquipped(host);
+  // 目标灵器的总条数
+  const hostTotal = (host.ling.sk || []).length;
+  // 秘技数
+  const hostMi = typeof yaoMiCount === 'function' ? yaoMiCount(host.ling) : (host.ling.sk || []).filter(x => ypIsMi(x.k)).length;
+  // 灵技数
+  const hostLing = Math.max(0, hostTotal - hostMi);
+  // 灵技上限
+  const hostCap = typeof yaoLineCap === 'function' ? yaoLineCap(host.ling) : 16;
   // 全部料（用于统计）
   const all = ypTuoMats();
   // 当前筛选/排序后的行
   const rows = ypTuoRows(host);
+  // 选中的料不在当前筛选里就清掉，避免详情指向看不见的料
+  if (YP.tuoPick && !rows.some(r => r.lg.id === YP.tuoPick)) { YP.tuoPick = ''; YP.tuoArm = ''; }
+  // 选中的行
+  const sel = rows.find(r => r.lg.id === YP.tuoPick) || null;
   // 能刻的件数（游戏 yaoTuoCheck 通过）
   const fitN = all.reduce((n, lg) => n + ((typeof yaoTuoCheck === 'function' && !yaoTuoCheck(host.id, lg.id)) ? 1 : 0), 0);
   // 能刻且会生效的件数（职业 / 路线 / 装备栏 / 同名 / 占位都通过）
@@ -8233,50 +8231,65 @@ function ypTuoPage() {
   }).join('');
   // 分段按钮（档位 / 状态 / 排序共用）
   const seg = (arr, cur, act) => arr.map(([v, n]) => `<button class="btn${cur === v ? ' pri' : ''}" data-yp="${act}" data-v="${v}">${n}</button>`).join('');
-  // 料卡片
+  // 料卡片网格：整卡只负责选中，执行统一放到底部详情
   const cards = rows.map(r => {
     // 料
     const lg = r.lg;
-    // 是否待确认这条
-    const arm = YP.tuoArm === lg.id;
-    // 将获得的词条名 / 描述（只是内容预览，不保证效果生效）
+    // 是否是当前选中
+    const picked = YP.tuoPick === lg.id;
+    // 将获得的词条名 / 描述
     const an = ypTuoAffName(lg), ad = ypTuoAffDesc(lg);
-    // 待确认时的确认块（只有能刻且会生效才渲染）
-    const leftTuo = arm ? ypArmLeft() : 0;
-    const confirm = arm && r.live ? `<div class="box warn" style="margin:5px 0 0">
-      <div class="d">确认拓印：吞掉「${ypEsc(ypItemLabel(lg))}」，刻进「${ypEsc(ypItemLabel(host))}」，消耗魂玉 <b>${ypTuoJade(lg)}</b>，获得词条 <b>${ypEsc(an)}</b>（占 1 个秘技名额 + 1 条词条位）。</div>
-      <div class="d">生效判定：<b>会生效</b>（目标灵器已装备 + 职业路线匹配 + 无同名 / 占位冲突）。</div>
-      <div class="row" style="justify-content:flex-end"><button class="btn" data-yp="tuocancel">取消</button><button class="btn pri" data-yp="tuo" data-yp-confirm="tuo" data-v="${ypEsc(lg.id)}"${leftTuo ? ' disabled' : ''}>${leftTuo ? `确认（${leftTuo}s）` : '点击确认拓印'}</button></div>
-    </div>` : '';
-    // 状态行：先看能不能刻，再看会不会生效
-    const stat = !r.ok ? '❌ ' + ypEsc(ypTuoWhyTag(r.why)) : (r.liveWhy ? '⚠ ' + ypEsc(r.liveWhy) : '✅ 可拓印，会生效');
-    // 卡片样式：会生效 good，能刻但不生效 warn
-    const cls = r.live ? ' good' : (r.ok ? ' warn' : '');
-    // 卡片
-    return `<div class="box${cls}">
-      <div class="t">${ypEsc(ypItemLabel(lg))}<span class="tag">${ypTuoTier(lg)}</span><span class="tag" style="margin-left:auto">魂玉 ${ypTuoJade(lg)}</span></div>
-      <div class="d">词条内容预览（不保证效果生效）：<b>${ypEsc(an)}</b>${ad ? ' —— ' + ypEsc(ad) : ''}</div>
-      <div class="row"><span class="hint" style="flex:1">${stat}</span>${r.live ? `<button class="btn${arm ? ' danger' : ' pri'}" data-yp="tuo" data-v="${ypEsc(lg.id)}">${arm ? '再点确认' : '拓印'}</button>` : ''}</div>
-      ${confirm}
+    // 短状态：先看能不能刻，再看会不会生效
+    const stat = !r.ok ? ypTuoWhyTag(r.why) : (r.liveWhy || '会生效');
+    // 卡片左侧色条：会生效 good，能刻但不生效 warn，不能刻 bad
+    const cls = r.live ? ' good' : (r.ok ? ' warn' : ' bad');
+    // 返回
+    return `<div class="tuocard${cls}${picked ? ' sel' : ''}" data-yp="tuosel" data-v="${ypEsc(lg.id)}" title="${ypEsc(stat)}">
+      <div class="t">${ypEsc(ypItemLabel(lg))}<span class="tag">${ypTuoTier(lg)}</span></div>
+      <div class="d">获得：<b>${ypEsc(an)}</b>${ad ? ' · ' + ypEsc(ad) : ''}</div>
+      <div class="f"><span class="tag ${r.live ? 'ok' : (r.ok ? 'warn' : 'miss')}">${ypEsc(stat)}</span><span class="tag">魂玉 ${ypTuoJade(lg)}</span></div>
     </div>`;
   }).join('');
+  // 待确认倒计时（只对当前选中的料有效）
+  const leftTuo = sel && YP.tuoArm === sel.lg.id ? ypArmLeft() : 0;
+  // 底部详情 / 确认区
+  const detail = sel ? (() => {
+    // 料
+    const lg = sel.lg;
+    // 词条预览
+    const an = ypTuoAffName(lg), ad = ypTuoAffDesc(lg);
+    // 是否已进入 3 秒确认
+    const armed = YP.tuoArm === lg.id;
+    // 判定说明
+    const stat = !sel.ok ? '无法拓印：' + ypTuoWhyTag(sel.why) : (sel.liveWhy ? '可拓印但不会生效：' + sel.liveWhy : '会生效');
+    // 详情配色
+    const cls = sel.live ? 'good' : (sel.ok ? 'warn' : 'bad');
+    // 返回
+    return `<div class="box ${cls}">
+      <div class="t">已选：${ypEsc(ypItemLabel(lg))}<span class="tag">${ypTuoTier(lg)}</span></div>
+      <div class="d">获得词条：<b>${ypEsc(an)}</b>${ad ? ' —— ' + ypEsc(ad) : ''}</div>
+      <div class="d">消耗：魂玉 ${ypTuoJade(lg)} · 吞掉这件料 · 占 1 个秘技名额 + 1 条词条位。</div>
+      <div class="d">判定：${ypEsc(stat)}</div>
+      ${armed ? `<div class="row"><span class="hint" style="flex:1">确认后会立即写入游戏，无法撤销</span><button class="btn" data-yp="tuocancel">取消</button><button class="btn pri" data-yp="tuo" data-yp-confirm="tuo" data-v="${ypEsc(lg.id)}"${leftTuo ? ' disabled' : ''}>${leftTuo ? `确认（${leftTuo}s）` : '点击确认拓印'}</button></div>`
+        : (sel.live ? `<div class="row"><span class="hint" style="flex:1">第一次点只进入确认，不会执行</span><button class="btn pri" data-yp="tuo" data-v="${ypEsc(lg.id)}">拓印到「${ypEsc(ypItemLabel(host))}」</button></div>` : '')}
+    </div>`;
+  })() : `<div class="box"><div class="d">点上方卡片选择要拓印的料；只有「会生效」的料才显示执行按钮。</div></div>`;
   // 组合完整页面
-  return `<div class="grid">
-    <div>
-      <div class="row"><span class="nm">目标灵器</span><select data-yp="tuohost" style="flex:1;max-width:60%">${hostOpt}</select></div>
-      <div class="hint">拓印会吞掉背包里一件上古 / 太古传奇，把它的特效刻进目标灵器（占 1 个秘技名额 + 1 条词条位）。只有<b>已装备</b>的灵器才可能生效：全身按装备栏顺序、同一件灵器按词条顺序取第 1 个拓印生效；同名已生效时不叠加。未生效的拓印仍会消耗魂玉、秘技名额和词条位。</div>
-      ${YP.tuoNote ? `<div class="note ${YP.tuoNoteKind}">${ypEsc(YP.tuoNote)}</div>` : ''}
-    </div>
-    <div>
-      <h3>可拓印的料（背包里的上古 / 太古传奇）</h3>
-      <div class="row" style="flex-wrap:wrap"><span class="nm">档位</span>${seg([['all', '全部'], ['anc', '上古'], ['primal', '太古']], YP.tuoTier, 'tuotier')}</div>
-      <div class="row" style="flex-wrap:wrap"><span class="nm">状态</span>${seg([['all', '全部'], ['ok', '可拓印'], ['no', '不可']], YP.tuoState, 'tuostate')}</div>
-      <div class="row" style="flex-wrap:wrap"><span class="nm">排序</span>${seg([['jade', '魂玉↑'], ['tier', '档位'], ['name', '词条名']], YP.tuoSort, 'tuosort')}</div>
-      <div class="hint">共 ${all.length} 件料：能刻 <b>${fitN}</b> 件，其中会生效 <b>${liveN}</b> 件。职业不符 / 路线未解锁 / 目标未装备 / 同名或占位冲突的料只做预览、不提供执行按钮。</div>
-      ${ypTuoCubeBad() ? '<div class="hint" style="color:#f0d070">⚠ 魔盒里有无法识别的部件，魔盒内的同名拓印冲突可能无法判断；请以游戏原生拓印界面为准。</div>' : ''}
-      ${cards || `<div class="box"><div class="d">${all.length ? '当前筛选下没有符合条件的料。' : '背包里没有可拓印的上古 / 太古传奇。'}</div></div>`}
-    </div>
-  </div>`;
+  return `<div class="tuohead">
+    <div class="row"><span class="nm">目标灵器</span><select data-yp="tuohost" style="flex:1;max-width:60%">${hostOpt}</select></div>
+    <div class="hint">当前：<b>${ypEsc(ypItemLabel(host))}</b> · ${hostEq ? '已装备（可生效）' : '未装备（只能刻，不会生效）'} · 灵技 ${hostLing}/${hostCap} · 秘技 ${hostMi}/${miCap}</div>
+    <div class="hint">拓印会吞掉料并把特效刻进灵器（占 1 个秘技名额 + 1 条词条位）。同一件灵器只取第 1 个生效的拓印，同名不叠加；未生效也会消耗魂玉。</div>
+    ${YP.tuoNote ? `<div class="note ${YP.tuoNoteKind}">${ypEsc(YP.tuoNote)}</div>` : ''}
+  </div>
+  <div class="tuobar">
+    <span class="nm">档位</span>${seg([['all', '全部'], ['anc', '上古'], ['primal', '太古']], YP.tuoTier, 'tuotier')}
+    <span class="nm">状态</span>${seg([['all', '全部'], ['ok', '可拓印'], ['no', '不可']], YP.tuoState, 'tuostate')}
+    <span class="nm">排序</span>${seg([['jade', '魂玉↑'], ['tier', '档位'], ['name', '词条名']], YP.tuoSort, 'tuosort')}
+  </div>
+  <div class="hint">共 ${all.length} 件料：能刻 <b>${fitN}</b>，会生效 <b>${liveN}</b>；点卡片看详情。</div>
+  ${ypTuoCubeBad() ? '<div class="hint" style="color:#f0d070">⚠ 魔盒里有无法识别的部件，魔盒内的同名拓印冲突可能无法判断；请以游戏原生拓印界面为准。</div>' : ''}
+  ${cards ? `<div class="tuogrid">${cards}</div>` : `<div class="box"><div class="d">${all.length ? '当前筛选下没有符合条件的料。' : '背包里没有可拓印的上古 / 太古传奇。'}</div></div>`}
+  ${detail}`;
 }
 // 整窗渲染
 function ypRender() {
@@ -8398,8 +8411,8 @@ function ypClose() {
   YP.step = 1;
   // 退出拓印模式，下次打开回到炼妖
   YP.tuoMode = false;
-  // 清拓印待确认与提示
-  YP.tuoArm = ''; YP.tuoNote = '';
+  // 清拓印选中、待确认与提示
+  YP.tuoPick = ''; YP.tuoArm = ''; YP.tuoNote = '';
   // 状态
   YP.open = false;
   // 悬浮关掉
@@ -8706,7 +8719,7 @@ function ypClick(e) {
   // 值
   const v = el.getAttribute('data-v') || '';
   // 输入 / 下拉交给 input / change
-  if (act === 'q' || act === 'pickq' || act === 'picktr' || act === 'picksp' || act === 'picklack' || act === 'apt' || act === 'kind' || act === 'sp' || act === 'limit' || act === 'base' || act === 'host' || act === 'plan' || act === 'preset' || act === 'presetname' || act === 'guardon' || act === 'guard' || act === 'paste' || act === 'tuohost') return;
+  if (act === 'q' || act === 'pickq' || act === 'picklack' || act === 'apt' || act === 'kind' || act === 'sp' || act === 'limit' || act === 'base' || act === 'host' || act === 'plan' || act === 'preset' || act === 'presetname' || act === 'guardon' || act === 'guard' || act === 'paste' || act === 'tuohost') return;
   // 实验执行中：只允许收起 / 展开面板（关面板会在下一帧中止实验并还原快照）
   if (YP.expBusy && act !== 'expprobe' && act !== 'mini' && act !== 'close') return;
   // 分发
@@ -8718,7 +8731,7 @@ function ypClick(e) {
       // 入口决定 Tab
       YP.picker.tab = v === 'special' ? 'special' : 'basic';
       // 清搜索与筛选
-      YP.picker.q = ''; YP.picker.cat = 'all'; YP.picker.sub = 'hua'; YP.picker.tr = ''; YP.picker.sp = ''; YP.picker.showLack = false;
+      YP.picker.q = ''; YP.picker.cat = 'all'; YP.picker.sub = 'hua'; YP.picker.showLack = false;
       // 特殊入口默认落到第一个有货的子类，避免一进来是空列表
       if (YP.picker.tab === 'special') {
         // 候选池
@@ -8769,8 +8782,8 @@ function ypClick(e) {
     case 'picksub': {
       // 子类
       YP.picker.sub = v || 'hua';
-      // 清搜索与诀筛选
-      YP.picker.q = ''; YP.picker.tr = ''; YP.picker.sp = '';
+      // 清搜索
+      YP.picker.q = '';
       // 重画
       ypRender();
       // 结束
@@ -8791,15 +8804,8 @@ function ypClick(e) {
       const pd = YP.picker.draft;
       // 切换
       if (pd.has(v)) pd.delete(v); else pd.add(v);
-      // 就地更新行
-      if (el && el.classList) {
-        // 选中态
-        el.classList.toggle('on', pd.has(v));
-        // 勾选框
-        const box = el.querySelector('.pickbox');
-        // 勾
-        if (box) box.textContent = pd.has(v) ? '✓' : '';
-      }
+      // 就地更新标签选中态
+      if (el && el.classList) el.classList.toggle('on', pd.has(v));
       // 更新标题计数
       const cnt = document.querySelector('[data-yp-pickn]');
       // 有就更新
@@ -8809,6 +8815,10 @@ function ypClick(e) {
         // 文案
         cnt.textContent = `已选 ${pd.size} 条（基础 ${nb} / 特殊 ${pd.size - nb}）`;
       }
+      // 保存按钮文案跟随数量变化，语义始终明确
+      const btn = document.querySelector('[data-yp-pickbtn]');
+      // 有就更新
+      if (btn) btn.textContent = pd.size ? `保存目标（${pd.size} 条）` : '清空目标';
       // 结束
       return;
     }
@@ -8848,8 +8858,8 @@ function ypClick(e) {
       YP.tuoMode = v === 'tuo';
       // 切模式时收起选择器，避免弹窗留在拓印页上
       YP.picker.open = false; YP.picker.draft = new Set();
-      // 清待确认与提示
-      YP.tuoArm = ''; YP.tuoArmAt = 0; YP.tuoNote = '';
+      // 清选中、待确认与提示
+      YP.tuoPick = ''; YP.tuoArm = ''; YP.tuoArmAt = 0; YP.tuoNote = '';
       // 重画
       ypRender();
       // 结束
@@ -8861,6 +8871,17 @@ function ypClick(e) {
     case 'tuostate': YP.tuoState = v || 'all'; YP.tuoArm = ''; YP.tuoArmAt = 0; ypRender(); return;
     // 拓印排序
     case 'tuosort': YP.tuoSort = v || 'jade'; ypRender(); return;
+    // 选中 / 取消选中一件料：只改右侧详情，不触发执行
+    case 'tuosel': {
+      // 再点同一件就取消选中
+      YP.tuoPick = YP.tuoPick === v ? '' : v;
+      // 换选中要作废旧的待确认（确认只对当前这件有效）
+      YP.tuoArm = ''; YP.tuoArmAt = 0; ypArmClear();
+      // 重画
+      ypRender();
+      // 结束
+      return;
+    }
     // 点拓印：第一次弹确认并开始 3 秒倒计时，倒计时结束后的第二击才执行
     case 'tuo': {
       // 执行中
@@ -9346,18 +9367,14 @@ function ypChange(e) {
   if (!el || !el.getAttribute) return;
   // 动作
   const act = el.getAttribute('data-yp');
-  // 选择器：诀时机
-  if (act === 'picktr') { YP.picker.tr = el.value || ''; ypRender(); return; }
-  // 选择器：诀术
-  if (act === 'picksp') { YP.picker.sp = el.value || ''; ypRender(); return; }
   // 选择器：显示缺页
   if (act === 'picklack') { YP.picker.showLack = !!el.checked; ypRender(); return; }
   // 拓印目标灵器下拉
   if (act === 'tuohost') {
     // 记住目标
     YP.tuoHost = el.value || '';
-    // 换目标后清掉待确认（原来是按旧目标判定的）
-    YP.tuoArm = '';
+    // 换目标后清掉选中与待确认（原来是按旧目标判定的）
+    YP.tuoPick = ''; YP.tuoArm = '';
     // 重画
     ypRender();
     // 结束

@@ -50,8 +50,8 @@ const YP = {
   kindMin: -1,
   // 资质下限，[攻, 御, 灵]，0 = 不限
   aptMin: [0, 0, 0],
-  // 词条搜索框内容
-  q: '',
+  // 目标选择器：打开状态 / 当前 Tab / 特殊子类 / 搜索 / 分类 / 诀筛选 / 显示缺页 / 草稿
+  picker: { open: false, tab: 'basic', sub: 'hua', q: '', cat: 'all', tr: '', sp: '', showLack: false, draft: new Set() },
   // 当前底子 id
   baseId: null,
   // 用户手动指定的材料 id
@@ -342,6 +342,70 @@ function ypFamName(k) {
   if (/^x:b\./.test(k)) return '变页';
   // 其他
   return '';
+}
+// 目标大类：basic 基础 / hua 化 / qi 契 / bian 变 / jue 诀 / mi 秘技
+function ypTargetKind(k) {
+  // 诀先判：ypIsMi 对所有 x: 都为 true，顺序不能反
+  if (ypIsJue(k)) return 'jue';
+  // 目标 key
+  const s = String(k);
+  // 化页家族（词条化 / 元素化 / 状态化）
+  if (/^x:(cv|el|as)\./.test(s)) return 'hua';
+  // 契
+  if (/^x:q\./.test(s)) return 'qi';
+  // 变
+  if (/^x:b\./.test(s)) return 'bian';
+  // 其余 x: 都是秘技
+  if (ypIsMi(k)) return 'mi';
+  // 普通 AFF 词条
+  return 'basic';
+}
+// 目标大类中文名
+function ypKindLabel(k) {
+  // 分类
+  const t = ypTargetKind(k);
+  // 映射
+  return ({ basic: '基础', hua: '化', qi: '契', bian: '变', jue: '诀', mi: '秘技' })[t] || '特殊';
+}
+// 是否特殊词条（化 / 契 / 变 / 诀 / 秘技）
+function ypIsSpecial(k) {
+  // 非基础即特殊
+  return ypTargetKind(k) !== 'basic';
+}
+// 特殊词条当前能不能写：诀看 jt+js 两类普通页；其余看自身普通残页
+function ypPickAvail(k, base0) {
+  // 分类
+  const t = ypTargetKind(k);
+  // 底子已经带这条：不需要再消耗残页；批量调用时由外部传入，避免重复扫壶
+  const base = base0 === undefined ? ypBase() : base0;
+  // 命中底子
+  if (base && base.sk.some(x => x.k === k && (!ypHiReq(k) || x.hi))) return { ok: true, text: '底子已带', cls: '' };
+  // 残页表
+  const P = ypPages();
+  // 诀：两类页都要有普通档
+  if (t === 'jue') {
+    // 两类页 key
+    const ks = ypJuePageKeys(k);
+    // 两类页数量
+    const n0 = (P[ks[0]] && P[ks[0]][0]) || 0;
+    const n1 = (P[ks[1]] && P[ks[1]][0]) || 0;
+    // 可写
+    if (n0 > 0 && n1 > 0) return { ok: true, text: `诀页${n0} · 术页${n1}`, cls: '' };
+    // 缺哪半
+    const miss = n0 <= 0 && n1 <= 0 ? '缺诀页 / 术页' : (n0 <= 0 ? '缺诀页' : '缺术页');
+    // 壶里有但没页，提示来源
+    const pot = typeof ypPotHas === 'function' && ypPotHas(k);
+    // 返回
+    return { ok: false, text: `${miss}${pot ? ' · 壶中已有' : ''}`, cls: 'bad' };
+  }
+  // 化 / 契 / 变 / 秘技：自身普通档残页
+  const p = P[k];
+  // 数量
+  const n = (p && p[0]) || 0;
+  // 页名
+  const nm = ypFamName(k) || '秘技页';
+  // 返回
+  return n > 0 ? { ok: true, text: `${nm}${n}`, cls: '' } : { ok: false, text: `缺${nm}`, cls: 'bad' };
 }
 // 是不是诀词条（x:j.{时机}.{术}，YAO_MI 里 kind=jue；20 时机 × 24 术 = 480 种）
 function ypIsJue(k) {
@@ -4605,6 +4669,32 @@ function ypStyle() {
 #yfp .plan .d{color:#8d88a0;font-size:.8em;margin-left:1.4em}
 #yfp .minibar{position:fixed;right:10px;bottom:10px;zoom:var(--ypz);display:flex;align-items:center;gap:8px;padding:5px 10px;background:#1b1a24;border:1px solid #c9a227;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.6);font:var(--fs,12px)/1.4 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;color:#e6e3ee}
 #yfp .minibar .p{color:#f0d070;font-variant-numeric:tabular-nums}
+/* 已选目标清单 */
+#yfp .tgtlist{border:1px solid #262433;border-radius:6px;padding:3px;margin:4px 0}
+#yfp .tgth{font-size:.8em;color:#7f7a90;padding:4px 5px 2px;letter-spacing:.04em}
+#yfp .tgtrow{display:flex;align-items:center;gap:6px;padding:3px 5px;border-radius:5px;font-size:.92em}
+#yfp .tgtrow:hover{background:#211f2b}
+#yfp .tgtrow .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#yfp .tgtrow small{color:#8d88a0;font-size:.8em}
+#yfp .tgtrow small.bad{color:#ff9fb2}
+#yfp .tgtrow .btn{padding:0 6px;font-size:.8em}
+/* 词条选择器弹窗 */
+#yfp .ypmask{position:absolute;inset:0;z-index:30;background:rgba(5,4,9,.72);display:flex;align-items:center;justify-content:center;padding:12px}
+#yfp .ypmodal{width:820px;max-width:96%;max-height:86%;display:flex;flex-direction:column;background:#1b1a24;border:1px solid #4a455e;border-radius:10px;box-shadow:0 18px 60px rgba(0,0,0,.7);overflow:hidden}
+#yfp .ypmodal .tabs{display:flex;gap:4px;padding:6px 10px;border-bottom:1px solid #2c2a38;flex-wrap:wrap;flex:none}
+#yfp .btn.on{background:#8a6d1f;border-color:#c9a227;color:#fff6d8}
+#yfp .ypmodal .pickbar{padding:6px 10px;border-bottom:1px solid #2c2a38;display:flex;flex-direction:column;gap:5px;flex:none}
+#yfp .ypmodal .pickbar input{width:100%;box-sizing:border-box}
+#yfp .ypmodal .picklist{flex:1;overflow:auto;padding:4px 6px;min-height:0}
+#yfp .ypmodal footer{flex-direction:row;align-items:center;gap:8px}
+#yfp .pickrow{display:flex;align-items:center;gap:7px;padding:4px 6px;border-radius:6px;cursor:pointer;font-size:.92em;border:1px solid transparent}
+#yfp .pickrow:hover{background:#252333}
+#yfp .pickrow.on{background:rgba(201,162,39,.14);border-color:rgba(201,162,39,.45)}
+#yfp .pickrow.bad{opacity:.55}
+#yfp .pickrow .pickbox{width:14px;height:14px;border:1px solid #4a455e;border-radius:3px;display:inline-flex;align-items:center;justify-content:center;font-size:.8em;color:#f0d070;flex:none}
+#yfp .pickrow .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+#yfp .pickrow small{color:#8d88a0;font-size:.8em;flex:none}
+#yfp .pickrow small.bad{color:#ff9fb2}
 `;
   // 挂到 head
   document.head.appendChild(st);
@@ -5976,8 +6066,8 @@ function ypLineCap(hasLilong) {
 }
 // 条数体检：灵技上限 + 单次现实可保留
 function ypCapCheck(keys) {
-  // 条数
-  const n = keys.length;
+  // 条数：诀是原地改诀、不占灵技格，不计入上限
+  const n = keys.filter(k => !ypIsJue(k)).length;
   // 底子
   const base = ypBase();
   // 单次上限
@@ -6622,50 +6712,19 @@ function ypRoadBox(d) {
 function ypStepTarget() {
   // 数据
   const d = ypPlanData();
-  // 词条统计
-  const stat = ypAffixStat();
-  // 残页
-  const pages = (A.yao && A.yao.pages) || {};
-  // 候选词条 = 壶里妖灵身上出现过的 + 残页表里有的（化 / 契 / 变页只有残页来源，不一定有妖灵带）
-  // 诀页 / 术页（jt: / js:）是页 key 不是词条，排除；诀词条本身（x:j.时机.术）从游戏 YAO_MI 枚举 480 种，只留当前能凑出来的（jt+js 都有页或壶里有妖灵带）
-  const jueKeys = ypAllJueKeys().filter(k => ypJueHasSource(k));
-  let keys = [...new Set([...stat.keys(), ...Object.keys(pages).filter(k => !/^j[ts]:/.test(k)), ...jueKeys])];
-  // 搜索（词条名 / key / 残页家族名都能搜，比如搜「契」筛契页、搜「火雨」筛带火雨的诀）
-  if (YP.q) keys = keys.filter(k => ypKn(k).indexOf(YP.q) >= 0 || k.indexOf(YP.q) >= 0 || ypFamName(k).indexOf(YP.q) >= 0);
-  // 排序：勾选不参与，只有用户选的排序才分组
-  const mode = YP.sortMode;
-  // 排序
-  keys.sort((a, b) => {
-    // 统计（只在残页里出现的词条没有壶内统计，按 0 条算）
-    const x = stat.get(a) || { n: 0, hi: 0 }, y = stat.get(b) || { n: 0, hi: 0 };
-    // 指定分组
-    if (mode !== 'default') {
-      // 是否属于该组
-      const ca = ypCat(a) === mode ? 0 : 1, cb = ypCat(b) === mode ? 0 : 1;
-      // 先比分组
-      if (ca !== cb) return ca - cb;
-    }
-    // 再按数量，最后按 key 稳定排序
-    return y.num - x.num || (a < b ? -1 : a > b ? 1 : 0);
-  });
-  // 词条块（无搜索词时 400 防刷屏；搜索时放宽到 2000，让搜「诀」「火雨」能看全匹配项）
-  const chipLim = YP.q ? 2000 : 400;
-  const chips = keys.slice(0, chipLim).map(k => {
-    // 统计（只在残页里出现的词条按 0 条算）
-    const o = stat.get(k) || { n: 0, hi: 0 };
-    // 是不是诀
-    const isJue = ypIsJue(k);
-    // 残页数：诀用 jt+js 页的普通档合计（改诀只吃普通档）；其余用 pages[k] 两档合计
-    const pg = isJue
-      ? ypJuePageKeys(k).reduce((s, pk) => s + ((pages[pk] && pages[pk][0]) || 0), 0)
-      : (pages[k] ? (pages[k][0] || 0) + (pages[k][1] || 0) : 0);
-    // 已勾
-    const on = YP.targets.has(k);
-    // 小字：诀加「诀」前缀；身上条数（有才显示）+ 残页张数（没有妖灵带时只显示「页N」）
-    const sm = `${isJue ? '诀' : ''}${o.n ? (isJue ? '·' : '') + o.n + (o.hi ? '·高' + o.hi : '') : ''}${pg ? (o.n || isJue ? '·页' + pg : '页' + pg) : ''}`;
-    // 返回
-    return `<span class="chip${on ? ' on' : ''}" data-yp="tg" data-v="${ypEsc(k)}" title="${ypEsc(k)}">${ypEsc(ypKn(k))}<small>${sm}</small></span>`;
-  }).join('');
+  // 候选池（入口按钮只显示数量，完整列表在弹窗里）
+  const pool = ypTargetPool();
+  // 词条统计（复用候选池已经算好的结果）
+  const stat = pool.stat;
+  // 已选目标
+  const sel = [...YP.targets];
+  // 基础 / 特殊分组
+  const selBasic = sel.filter(k => !ypIsSpecial(k));
+  const selSpecial = sel.filter(k => ypIsSpecial(k));
+  // 当前底子只取一次，避免批量判断重复扫壶
+  const baseNow = ypBase();
+  // 可写的特殊词条数量
+  const spOk = pool.special.filter(k => ypPickAvail(k, baseNow).ok).length;
   // 种族列表
   const sps = typeof yaoSpecies === 'function' ? Object.values(yaoSpecies()).filter(s => !s.ming) : [];
   // 种族选项
@@ -6702,19 +6761,21 @@ function ypStepTarget() {
     <div class="hint">预设含词条集合 + 附加条件 + 方案勾选，保存在本地配置；载入不会改底子与宿主。</div>
   </div>
   <div>
-    <h3>词条池（点一下加入 / 移出目标）</h3>
-    <div class="row"><input data-yp="q" placeholder="搜索词条…" value="${ypEsc(YP.q)}" style="flex:1"></div>
-    <div class="row"><span class="nm">排序</span>
-      ${[['default', '默认'], ['off', '攻击'], ['def', '防御'], ['fx', '特效']].map(([v, n]) => `<button class="btn${YP.sortMode === v ? ' pri' : ''}" data-yp="sort" data-v="${v}">${n}</button>`).join('')}
+    <h3>已选目标 <span class="hint">${sel.length} 条（基础 ${selBasic.length} / 特殊 ${selSpecial.length}）</span></h3>
+    <div class="row" style="gap:6px">
+      <button class="btn pri" data-yp="pickopen" data-v="basic">+ 基础词条${pool.basic.length ? `（${pool.basic.length}）` : ''}</button>
+      <button class="btn" data-yp="pickopen" data-v="special">+ 特殊词条${spOk ? `（可写 ${spOk}）` : ''}</button>
     </div>
-    <div class="chips" data-yp-chips>${chips || '<div class="hint">壶里还没有词条</div>'}</div>
-    <div class="hint">化页 / 契页 / 变页 / 诀都能批命直接写上去；诀靠诀页 + 术页凑（x:j.时机.术），列表里只显示当前能凑出来的诀，缺哪半会显示 0 页</div>
+    <div class="hint">基础词条直接来自装备 / 壶内；特殊词条包括化 / 契 / 变 / 诀 / 秘技，需要对应残页。</div>
+    ${sel.length ? `<div class="tgtlist">
+      ${selBasic.length ? `<div class="tgth">基础 ${selBasic.length}</div>${selBasic.map(k => ypTargetRow(k, stat)).join('')}` : ''}
+      ${selSpecial.length ? `<div class="tgth">特殊 ${selSpecial.length}</div>${selSpecial.map(k => ypTargetRow(k, stat)).join('')}` : ''}
+    </div>` : `<div class="box"><div class="t">还没有目标</div><div class="d">点上面的按钮添加；粘贴装备文本只会导入基础词条。</div></div>`}
   </div>
   <div>
     <h3>附加要求（可选）</h3>
-    <div class="row"><label class="sw"><input type="checkbox" data-yp="hi"${YP.onlyHi ? ' checked' : ''}>只认高级灵技</label><span class="hint">只作新勾选词条的默认档位；已勾选的用下面各自档位，不随开关变</span></div>
+    <div class="row"><label class="sw"><input type="checkbox" data-yp="hi"${YP.onlyHi ? ' checked' : ''}>只认高级灵技</label><span class="hint">只作新勾选词条的默认档位；已勾选的用中间清单各自档位，不随开关变</span></div>
     <div class="row"><button class="btn" data-yp="retier" ${YP.targets.size ? '' : 'disabled'} title="把已勾词条一次性改成当前开关对应的档位">按当前开关重刷档位</button><span class="hint">全部按「${YP.onlyHi ? '需高级' : '普通即可'}」重算，会改变批命预算</span></div>
-    ${[...YP.targets].filter(k => !ypIsMi(k)).length ? `<div class="row" style="flex-wrap:wrap"><span class="nm">档位</span>${[...YP.targets].filter(k => !ypIsMi(k)).map(k => `<button class="btn" data-yp="tier" data-v="${ypEsc(k)}" style="font-size:.8em;padding:1px 6px" title="点击切换：需高级 / 普通即可">${ypEsc(ypKn(k))} · ${ypHiReq(k) ? '高' : '普'}</button>`).join(' ')}</div>` : ''}
     <div class="row"><span class="nm">品阶</span>
       <select data-yp="kind">
         <option value="-1"${YP.kindMin < 0 ? ' selected' : ''}>不限</option>
@@ -6736,6 +6797,197 @@ function ypStepTarget() {
     </div>
   </div>
 </div>`;
+}
+// 目标候选池：壶内词条 + 残页表 + 可凑出的诀，按基础 / 特殊拆开
+function ypTargetPool() {
+  // 壶内词条统计
+  const stat = ypAffixStat();
+  // 残页表
+  const pages = ypPages();
+  // 全部诀；缺页的由选择器灰显，不再直接隐藏
+  const jueKeys = ypAllJueKeys();
+  // 合并去重；jt/js 是页 key，不是可选目标
+  const all = [...new Set([...stat.keys(), ...Object.keys(pages), ...jueKeys])].filter(k => !/^j[ts]:/.test(k));
+  // 基础 / 特殊
+  const basic = [], special = [];
+  // 逐个分类
+  for (const k of all) (ypIsSpecial(k) ? special : basic).push(k);
+  // 返回
+  return { basic, special, stat, pages };
+}
+// 已选目标的一行：基础可切档位，特殊显示需求，右侧删除
+function ypTargetRow(k, stat) {
+  // 分类
+  const kind = ypTargetKind(k);
+  // 基础
+  const basic = kind === 'basic';
+  // 壶内统计
+  const o = stat.get(k) || { n: 0, hi: 0 };
+  // 左侧档位：基础可点，特殊只显示类型
+  const tier = basic
+    ? `<button class="btn" data-yp="tier" data-v="${ypEsc(k)}" title="点击切换：需高级 / 普通即可">${ypHiReq(k) ? '高' : '普'}</button>`
+    : `<span class="tag">${ypEsc(ypKindLabel(k))}</span>`;
+  // 右侧说明
+  const av = basic ? null : ypPickAvail(k);
+  // 基础显示持有数，特殊显示残页需求
+  const sub = basic
+    ? `${o.n ? `持有 ${o.n}` : '未持有'}${o.hi ? ` · 高 ${o.hi}` : ''}`
+    : av.text;
+  // 特殊缺页标红
+  const bad = !basic && !av.ok ? ' bad' : '';
+  // 返回
+  return `<div class="tgtrow${basic ? '' : ' sp'}">
+    <span class="nm" title="${ypEsc(k)}">${ypEsc(ypKn(k))}</span>
+    ${tier}
+    <small class="${bad ? 'bad' : ''}">${ypEsc(sub)}</small>
+    <button class="btn danger" data-yp="targetdel" data-v="${ypEsc(k)}" title="移出目标">×</button>
+  </div>`;
+}
+// 词条选择器：一个弹窗两个 Tab，主页面只保留已选清单
+function ypPickerHtml() {
+  // 状态
+  const p = YP.picker;
+  // 草稿总数
+  const n = p.draft.size;
+  // 草稿里的基础数量
+  const nb = [...p.draft].filter(k => !ypIsSpecial(k)).length;
+  // 标题
+  const title = p.tab === 'basic' ? '添加基础词条' : '添加特殊词条';
+  // 返回
+  return `<div class="ypmask" data-yp="pickclose">
+    <div class="ypmodal" data-yp="pickstop">
+      <header><b>${title}</b><span class="hint" data-yp-pickn>已选 ${n} 条（基础 ${nb} / 特殊 ${n - nb}）</span><button class="btn" data-yp="pickclose">×</button></header>
+      <div class="tabs">
+        <button class="btn${p.tab === 'basic' ? ' on' : ''}" data-yp="picktab" data-v="basic">基础</button>
+        <button class="btn${p.tab === 'special' ? ' on' : ''}" data-yp="picktab" data-v="special">特殊</button>
+      </div>
+      ${p.tab === 'basic' ? ypPickBasicHtml() : ypPickSpecialHtml()}
+      <footer><span class="hint">点条目多选；确认后写回目标</span><span class="sp" style="margin-left:auto"></span><button class="btn" data-yp="pickcancel">取消</button><button class="btn pri" data-yp="pickconfirm">添加到目标</button></footer>
+    </div>
+  </div>`;
+}
+// 基础词条选择区
+function ypPickBasicHtml() {
+  // 状态
+  const p = YP.picker;
+  // 候选池
+  const pool = ypTargetPool();
+  // 搜索词
+  const q = p.q.trim();
+  // 过滤：名字 / key
+  let list = pool.basic.filter(k => !q || ypKn(k).indexOf(q) >= 0 || String(k).indexOf(q) >= 0);
+  // 分类过滤
+  if (p.cat !== 'all') list = list.filter(k => ypCat(k) === p.cat);
+  // 排序：持有多的靠前，再按名字
+  list.sort((a, b) => {
+    // 持有数
+    const x = pool.stat.get(a) || { n: 0 }, y = pool.stat.get(b) || { n: 0 };
+    // 数量降序，再按名字
+    return y.n - x.n || String(ypKn(a)).localeCompare(String(ypKn(b)));
+  });
+  // 行
+  const rows = list.map(k => {
+    // 壶内统计
+    const o = pool.stat.get(k) || { n: 0, hi: 0 };
+    // 草稿里已选
+    const on = p.draft.has(k);
+    // 返回
+    return `<div class="pickrow${on ? ' on' : ''}" data-yp="picktoggle" data-v="${ypEsc(k)}">
+      <span class="pickbox">${on ? '✓' : ''}</span>
+      <span class="nm">${ypEsc(ypKn(k))}</span>
+      <small>${o.n ? `持有 ${o.n}` : '未持有'}${o.hi ? ` · 高 ${o.hi}` : ''}</small>
+    </div>`;
+  }).join('');
+  // 返回
+  return `<div class="pickbar">
+    <input data-yp="pickq" placeholder="搜索基础词条…" value="${ypEsc(p.q)}">
+    <div class="row" style="padding:0;flex-wrap:wrap">
+      ${[['all', '全部'], ['off', '攻击'], ['def', '防御'], ['fx', '特效']].map(([v, n]) => `<button class="btn${p.cat === v ? ' pri' : ''}" data-yp="pickcat" data-v="${v}">${n}</button>`).join('')}
+    </div>
+  </div>
+  <div class="picklist">${rows || '<div class="hint">没有匹配的基础词条</div>'}</div>`;
+}
+// 特殊词条选择区：化 / 契 / 变 / 诀 / 秘技
+function ypPickSpecialHtml() {
+  // 状态
+  const p = YP.picker;
+  // 候选池
+  const pool = ypTargetPool();
+  // 当前底子只取一次，避免每个候选都扫壶
+  const base = ypBase();
+  // 子类
+  const subs = [['hua', '化'], ['qi', '契'], ['bian', '变'], ['jue', '诀'], ['mi', '秘技']];
+  // 当前子类
+  const sub = p.sub;
+  // 当前子类候选
+  let list = pool.special.filter(k => ypTargetKind(k) === sub);
+  // 搜索词
+  const q = p.q.trim();
+  // 名字 / key 过滤
+  if (q) list = list.filter(k => ypKn(k).indexOf(q) >= 0 || String(k).indexOf(q) >= 0);
+  // 诀的时机 / 术过滤
+  if (sub === 'jue') {
+    // 时机
+    if (p.tr) list = list.filter(k => (ypJueParts(k) || {}).tr === p.tr);
+    // 术
+    if (p.sp) list = list.filter(k => (ypJueParts(k) || {}).sp === p.sp);
+  }
+  // 排序：可写优先，再按名字
+  list.sort((a, b) => {
+    // 可写状态
+    const oa = ypPickAvail(a, base), ob = ypPickAvail(b, base);
+    // 先按可写，再按名字
+    return (oa.ok === ob.ok ? 0 : oa.ok ? -1 : 1) || String(ypKn(a)).localeCompare(String(ypKn(b)));
+  });
+  // 默认隐藏缺页；已选的即使缺页也保留
+  const shown = list.filter(k => p.showLack || p.draft.has(k) || ypPickAvail(k, base).ok);
+  // 子类按钮
+  const tabs = subs.map(([v, n]) => {
+    // 该子类数量
+    const cnt = pool.special.filter(k => ypTargetKind(k) === v).length;
+    // 返回
+    return `<button class="btn${sub === v ? ' pri' : ''}" data-yp="picksub" data-v="${v}">${n}${cnt ? ` ${cnt}` : ''}</button>`;
+  }).join('');
+  // 诀的时机 / 术下拉
+  let jueBar = '';
+  // 仅诀显示时机 / 术
+  if (sub === 'jue') {
+    // 该子类全部诀
+    const js = pool.special.filter(k => ypTargetKind(k) === 'jue');
+    // 时机去重排序
+    const trs = [...new Set(js.map(k => (ypJueParts(k) || {}).tr).filter(Boolean))].sort();
+    // 术去重排序
+    const sps = [...new Set(js.map(k => (ypJueParts(k) || {}).sp).filter(Boolean))].sort();
+    // 返回
+    jueBar = `<div class="row" style="padding:0;flex-wrap:wrap">
+      <select data-yp="picktr"><option value="">时机：全部</option>${trs.map(x => `<option value="${ypEsc(x)}"${p.tr === x ? ' selected' : ''}>${ypEsc(x)}</option>`).join('')}</select>
+      <select data-yp="picksp"><option value="">术：全部</option>${sps.map(x => `<option value="${ypEsc(x)}"${p.sp === x ? ' selected' : ''}>${ypEsc(x)}</option>`).join('')}</select>
+      <label class="sw"><input type="checkbox" data-yp="picklack"${p.showLack ? ' checked' : ''}>显示缺页</label>
+    </div>`;
+  } else {
+    // 非诀只需要缺页开关
+    jueBar = `<div class="row" style="padding:0"><label class="sw"><input type="checkbox" data-yp="picklack"${p.showLack ? ' checked' : ''}>显示缺页</label></div>`;
+  }
+  // 行
+  const rows = shown.map(k => {
+    // 可写状态
+    const av = ypPickAvail(k, base);
+    // 草稿里已选
+    const on = p.draft.has(k);
+    // 返回
+    return `<div class="pickrow${on ? ' on' : ''}${av.ok ? '' : ' bad'}" data-yp="picktoggle" data-v="${ypEsc(k)}">
+      <span class="pickbox">${on ? '✓' : ''}</span>
+      <span class="nm">${ypEsc(ypKn(k))}</span>
+      <small class="${av.ok ? '' : 'bad'}">${ypEsc(av.text)}</small>
+    </div>`;
+  }).join('');
+  // 返回
+  return `<div class="pickbar">
+    <input data-yp="pickq" placeholder="搜索特殊词条…" value="${ypEsc(p.q)}">
+    <div class="row" style="padding:0;flex-wrap:wrap">${tabs}</div>
+    ${jueBar}
+  </div>
+  <div class="picklist">${rows || `<div class="hint">没有匹配的特殊词条${p.showLack ? '' : '（可勾「显示缺页」看缺什么）'}</div>`}</div>`;
 }
 // 可行结论 + 可展开原因
 // 缺口对应的下一步：能跳到对应块就跳，跳不过去给操作指引
@@ -6809,6 +7061,63 @@ function ypWhyBox(combo, d) {
   </div>`;
 }
 // 第二步：方案
+// 方案页：特殊词条残页核对（只读，不增加执行步骤）
+function ypSpecialCheckHtml() {
+  // 特殊目标
+  const list = [...YP.targets].filter(k => ypIsSpecial(k));
+  // 没有就不显示
+  if (!list.length) return '';
+  // 残页表
+  const P = ypPages();
+  // 当前底子只取一次
+  const base = ypBase();
+  // 是否全部可写
+  const allOk = list.every(k => ypPickAvail(k, base).ok);
+  // 行
+  const rows = list.map(k => {
+    // 分类
+    const kind = ypTargetKind(k);
+    // 底子已经带这条
+    const owned = !!(base && base.sk.some(x => x.k === k && (!ypHiReq(k) || x.hi)));
+    // 需求 / 现有 / 状态
+    let need = '', have = '', ok = true;
+    // 底子已带：不用再写
+    if (owned) {
+      // 文案
+      need = '底子已带';
+      have = '';
+      ok = true;
+    } else if (kind === 'jue') {
+      // 诀：诀页 + 术页
+      const ks = ypJuePageKeys(k);
+      // 数量
+      const n0 = (P[ks[0]] && P[ks[0]][0]) || 0;
+      const n1 = (P[ks[1]] && P[ks[1]][0]) || 0;
+      // 文案
+      need = '诀页 1 + 术页 1';
+      have = `诀页 ${n0} · 术页 ${n1}`;
+      ok = n0 > 0 && n1 > 0;
+    } else {
+      // 自身残页数量
+      const n = (P[k] && P[k][0]) || 0;
+      // 页名
+      const nm = ypFamName(k) || '秘技页';
+      // 文案
+      need = `${nm} 1`;
+      have = `${nm} ${n}`;
+      ok = n > 0;
+    }
+    // 返回
+    return `<div class="row" style="padding:1px 0"><span class="nm">${ypEsc(ypKn(k))}</span><span class="tag">${ypEsc(ypKindLabel(k))}</span><span class="hint">${ypEsc(need)}${have ? ` · 现有 ${ypEsc(have)}` : ''}</span><span class="tag ${ok ? '' : 'miss'}">${ok ? '可写' : '缺页'}</span></div>`;
+  }).join('');
+  // 返回
+  return `<div class="box ${allOk ? 'good' : 'warn'}">
+    <div class="t">特殊词条核对（${list.length} 条）</div>
+    ${rows}
+    <div class="hint">特殊词条和普通词条在同一轮批命里写，不需要单独步骤；缺页时先补齐再开始。</div>
+  </div>`;
+}
+// 方案页主入口
 function ypStepPlan(d0) {
   // 数据
   const d = d0 || ypPlanData();
@@ -6908,6 +7217,7 @@ function ypStepPlan(d0) {
       <div class="row"><button class="btn pri" data-yp="bookwrite" ${rat && rat.ok ? '' : 'disabled'}>开始批命直写（预算 ${rat && rat.ok ? ypBookBudget(rat) : 0} 张${rat && rat.ok ? ` · 还差 ${rat.miss} 条` : ''}${rat && rat.ok && ypBookP90Tip(rat) ? `；${ypBookP90Tip(rat)}` : ''}）</button>
         <span class="hint">按缺口逐条写，条数不掉；点一次直接开写</span></div>
     </div>
+    ${ypSpecialCheckHtml()}
     ${ypWhyBox(combo, d)}
     <h3 style="margin-top:8px">缺口</h3>
     ${gaps.length ? `<div class="box warn">${gaps.map(g => `<div class="row" style="align-items:flex-start"><span class="d" style="flex:1">· ${ypEsc(g)}</span>${ypGapBtn(g)}</div>`).join('')}${/高级残页|朱批|只有普通|升成高级/.test(gaps.join('')) ? '<div class="hint">高级残页：朱批没有兑换，只能靠精英 / 秘境 / 幽冥掉落；朱批可把已有普通灵技升成高级，普通残页不能合成高级。</div>' : ''}${/普通残页/.test(gaps.join('')) ? '<div class="hint">普通残页：刷图掉落 / 超度妖灵，也可以用魂玉换随机普通残页（12 魂玉 / 张）。</div>' : ''}${/魂玉/.test(gaps.join('')) ? '<div class="hint">魂玉：魂玉袋 / 骰子等按游戏内来源获取；只有开了「批命缺普通残页时自动用魂玉换」才会由本 mod 兑换，默认关闭。</div>' : ''}</div>` : '<div class="hint">没有明显缺口。</div>'}
@@ -7892,10 +8202,6 @@ function ypRender() {
   const body = root.querySelector('.body');
   // 位置
   const top = body ? body.scrollTop : 0;
-  // 记录词条滚动位置
-  const chips = root.querySelector('[data-yp-chips]');
-  // 位置
-  const ctop = chips ? chips.scrollTop : 0;
   // 顶栏资源
   const res = `魂玉 <em>${ypNum(A.yao.jade)}</em> · 金币 <em>${ypNum(S.gold)}</em> · 朱砂 <em>${A.yao.cinnabar || 0}</em> · 壶 <em>${A.yao.pot.length}/${typeof yaoCap === 'function' ? yaoCap() : 5000}</em>`;
   // 步骤按钮（拓印模式只留返回炼妖；炼妖模式四步 + 拓印入口，执行中不显示避免打断）
@@ -7917,15 +8223,12 @@ function ypRender() {
     ${(!YP.tuoMode && !YP.running) ? ypResumeBar() : ''}
     <div class="body">${YP.tuoMode ? '' : ypSoulWarnBar() + ypSelfLine() + ypSelfList()}${page}</div>
     ${YP.tuoMode ? '' : ypFoot(pd)}
+    ${YP.picker.open && !YP.tuoMode ? ypPickerHtml() : ''}
   </div>`;
   // 恢复正文滚动
   const b2 = root.querySelector('.body');
   // 有就还原
   if (b2 && top) b2.scrollTop = top;
-  // 恢复词条滚动
-  const c2 = root.querySelector('[data-yp-chips]');
-  // 有就还原
-  if (c2 && ctop) c2.scrollTop = ctop;
 }
 // 打开
 function ypOpen() {
@@ -7959,6 +8262,8 @@ function ypOpen() {
 function ypClose() {
   // 关面板顺手收起 ? 浮层
   YP.tipPin = null; ypTipHide();
+  // 关面板时收起词条选择器
+  YP.picker.open = false; YP.picker.draft = new Set();
   // 关面板后自检记录转为「上次」，下次打开仍能看到
   if (YP.selfCheck.downgrades.length) YP.selfCheck.live = false;
   // 关面板只暂停，不结束本轮（停止必须由用户点「停止」）
@@ -8112,6 +8417,28 @@ function ypTargetChanged() {
   for (const k of [...YP.hiSet]) if (!YP.targets.has(k)) YP.hiSet.delete(k);
   // 旧模拟与二次确认态一并作废
   YP.mc = null; YP.mcKey = ''; YP.arm = '';
+}
+// 把选择器草稿写回目标：新增按当前全局档位初始化，删除清掉档位标记
+function ypTargetApply(next) {
+  // 旧目标
+  const prev = YP.targets;
+  // 被删掉的清档位
+  for (const k of prev) if (!next.has(k)) { YP.loSet.delete(k); YP.hiSet.delete(k); }
+  // 新增的按全局默认档位初始化
+  for (const k of next) {
+    // 已存在不动
+    if (prev.has(k)) continue;
+    // 默认要高级
+    if (YP.onlyHi) { YP.hiSet.add(k); YP.loSet.delete(k); }
+    // 默认普通即可
+    else { YP.loSet.add(k); YP.hiSet.delete(k); }
+  }
+  // 写回一份新集合，避免外部引用旧集合
+  YP.targets = new Set(next);
+  // 目标变更：后续步骤作废、模拟缓存清空
+  ypTargetChanged();
+  // 手选覆盖导入来源
+  YP.src = 'manual';
 }
 // 暂停：不算停止，不进结果页、不触发收藏
 function ypPauseNow() {
@@ -8272,17 +8599,148 @@ function ypClick(e) {
   // 值
   const v = el.getAttribute('data-v') || '';
   // 输入 / 下拉交给 input / change
-  if (act === 'q' || act === 'apt' || act === 'kind' || act === 'sp' || act === 'limit' || act === 'base' || act === 'host' || act === 'plan' || act === 'preset' || act === 'presetname' || act === 'guardon' || act === 'guard' || act === 'paste' || act === 'tuohost') return;
+  if (act === 'q' || act === 'pickq' || act === 'picktr' || act === 'picksp' || act === 'picklack' || act === 'apt' || act === 'kind' || act === 'sp' || act === 'limit' || act === 'base' || act === 'host' || act === 'plan' || act === 'preset' || act === 'presetname' || act === 'guardon' || act === 'guard' || act === 'paste' || act === 'tuohost') return;
   // 实验执行中：只允许收起 / 展开面板（关面板会在下一帧中止实验并还原快照）
   if (YP.expBusy && act !== 'expprobe' && act !== 'mini' && act !== 'close') return;
   // 分发
   switch (act) {
+    // 打开词条选择器
+    case 'pickopen': {
+      // 打开
+      YP.picker.open = true;
+      // 入口决定 Tab
+      YP.picker.tab = v === 'special' ? 'special' : 'basic';
+      // 清搜索与筛选
+      YP.picker.q = ''; YP.picker.cat = 'all'; YP.picker.sub = 'hua'; YP.picker.tr = ''; YP.picker.sp = ''; YP.picker.showLack = false;
+      // 特殊入口默认落到第一个有货的子类，避免一进来是空列表
+      if (YP.picker.tab === 'special') {
+        // 候选池
+        const pool0 = ypTargetPool();
+        // 第一个有货的子类
+        YP.picker.sub = ['hua', 'qi', 'bian', 'jue', 'mi'].find(x => pool0.special.some(k => ypTargetKind(k) === x)) || 'hua';
+      }
+      // 草稿 = 当前目标
+      YP.picker.draft = new Set(YP.targets);
+      // 重画
+      ypRender();
+      // 结束
+      return;
+    }
+    // 关闭选择器（不保存草稿）
+    case 'pickclose':
+    case 'pickcancel': {
+      // 关闭
+      YP.picker.open = false;
+      // 清草稿
+      YP.picker.draft = new Set();
+      // 重画
+      ypRender();
+      // 结束
+      return;
+    }
+    // 弹窗内部点击：阻止冒泡到遮罩关闭
+    case 'pickstop': return;
+    // 切基础 / 特殊
+    case 'picktab': {
+      // Tab
+      YP.picker.tab = v === 'special' ? 'special' : 'basic';
+      // 换 Tab 清搜索
+      YP.picker.q = '';
+      // 切到特殊时默认落到第一个有货的子类
+      if (YP.picker.tab === 'special') {
+        // 候选池
+        const pool0 = ypTargetPool();
+        // 第一个有货的子类
+        YP.picker.sub = ['hua', 'qi', 'bian', 'jue', 'mi'].find(x => pool0.special.some(k => ypTargetKind(k) === x)) || 'hua';
+      }
+      // 重画
+      ypRender();
+      // 结束
+      return;
+    }
+    // 切特殊子类
+    case 'picksub': {
+      // 子类
+      YP.picker.sub = v || 'hua';
+      // 清搜索与诀筛选
+      YP.picker.q = ''; YP.picker.tr = ''; YP.picker.sp = '';
+      // 重画
+      ypRender();
+      // 结束
+      return;
+    }
+    // 基础分类筛选
+    case 'pickcat': {
+      // 分类
+      YP.picker.cat = v || 'all';
+      // 重画
+      ypRender();
+      // 结束
+      return;
+    }
+    // 多选：只改草稿，就地更新避免丢滚动位置
+    case 'picktoggle': {
+      // 草稿
+      const pd = YP.picker.draft;
+      // 切换
+      if (pd.has(v)) pd.delete(v); else pd.add(v);
+      // 就地更新行
+      if (el && el.classList) {
+        // 选中态
+        el.classList.toggle('on', pd.has(v));
+        // 勾选框
+        const box = el.querySelector('.pickbox');
+        // 勾
+        if (box) box.textContent = pd.has(v) ? '✓' : '';
+      }
+      // 更新标题计数
+      const cnt = document.querySelector('[data-yp-pickn]');
+      // 有就更新
+      if (cnt) {
+        // 基础数量
+        const nb = [...pd].filter(k => !ypIsSpecial(k)).length;
+        // 文案
+        cnt.textContent = `已选 ${pd.size} 条（基础 ${nb} / 特殊 ${pd.size - nb}）`;
+      }
+      // 结束
+      return;
+    }
+    // 确认写回目标
+    case 'pickconfirm': {
+      // 写回
+      ypTargetApply(YP.picker.draft);
+      // 关闭
+      YP.picker.open = false;
+      // 清草稿
+      YP.picker.draft = new Set();
+      // 重画
+      ypRender();
+      // 结束
+      return;
+    }
+    // 已选清单删除
+    case 'targetdel': {
+      // 删目标
+      YP.targets.delete(v);
+      // 清档位
+      YP.loSet.delete(v); YP.hiSet.delete(v);
+      // 目标变更
+      ypTargetChanged();
+      // 草稿同步
+      YP.picker.draft.delete(v);
+      // 重画
+      ypRender();
+      // 结束
+      return;
+    }
     // 关闭
     case 'close': ypClose(); return;
     // 切换炼妖 / 拓印模式
     case 'mode': {
       // 目标模式（tuo = 拓印，其余回炼妖）
       YP.tuoMode = v === 'tuo';
+      // 切模式时收起选择器，避免弹窗留在拓印页上
+      YP.picker.open = false; YP.picker.draft = new Set();
       // 清待确认与提示
       YP.tuoArm = ''; YP.tuoArmAt = 0; YP.tuoNote = '';
       // 重画
@@ -8626,47 +9084,6 @@ function ypClick(e) {
       ypRender();
       return;
     }
-    // 勾词条（局部更新，不整页重绘，滚动与焦点都不动）
-    case 'tg': {
-      // 取根节点
-      const r0 = document.getElementById('yfp');
-      // 当前状态
-      const had = YP.targets.has(v);
-      // 切换
-      if (had) { YP.targets.delete(v); YP.loSet.delete(v); YP.hiSet.delete(v); }
-      // 新勾选：按当前全局默认取初始档位，之后独立持有
-      else if (YP.onlyHi) { YP.targets.add(v); YP.hiSet.add(v); YP.loSet.delete(v); }
-      // 新勾选：全局关闭时初始普通即可
-      else { YP.targets.add(v); YP.loSet.add(v); YP.hiSet.delete(v); }
-      // 目标变了：后续步骤的 done 作废，方案标记已重算
-      ypTargetChanged();
-      // 手勾覆盖了导入来源
-      YP.src = 'manual';
-      // 没根节点只能整页重画
-      if (!r0) { ypRender(); return; }
-      // 词条池里对应的那颗
-      let pool = null;
-      // 遍历
-      r0.querySelectorAll('[data-yp="tg"]').forEach(x => {
-        // 同 key
-        if (x.getAttribute('data-v') === v) pool = x;
-      });
-      // 同步选中态
-      if (pool) pool.classList.toggle('on', !had);
-      // 可达性框
-      const rb = ypReachHtml();
-      // 容器
-      const box = r0.querySelector('[data-yp-reach]');
-      // 有就换
-      if (box) {
-        // 颜色
-        box.className = 'box ' + rb.cls;
-        // 内容
-        box.innerHTML = `<div class="t">${rb.t}</div><div class="d">${rb.d}</div>`;
-      }
-      // 结束（不重绘整页）
-      return;
-    }
     // 压到 N 条（保留补缺口数最少的）
     case 'trim': {
       // 上限
@@ -8681,8 +9098,6 @@ function ypClick(e) {
       ypRender();
       return;
     }
-    // 排序
-    case 'sort': YP.sortMode = v; ypRender(); return;
     // 按推荐勾选
     case 'planrec': ypApplyRec(); ypRender(); return;
     // 选底子（旧的点击行）
@@ -8770,11 +9185,11 @@ function ypInput(e) {
   const act = el.getAttribute('data-yp');
   // 根节点
   const root = document.getElementById('yfp');
-  // 搜索
-  if (act === 'q') {
-    // 记内容（输入框本身已即时回显）
-    YP.q = el.value || '';
-    // 合并 80ms 内的连续输入，避免每个字符都全量重画；chips 自带 key，点击语义不受列表滞后影响
+  // 选择器搜索：合并连续输入，重画后把焦点放回末尾
+  if (act === 'pickq') {
+    // 记内容
+    YP.picker.q = el.value || '';
+    // 清旧防抖
     if (ypQTimer) clearTimeout(ypQTimer);
     // 防抖重画
     ypQTimer = setTimeout(() => {
@@ -8783,13 +9198,13 @@ function ypInput(e) {
       // 重画
       ypRender();
       // 找回输入框
-      const i = root && root.querySelector('[data-yp="q"]');
-      // 有就聚焦到末尾
-      if (i) { i.focus(); i.setSelectionRange(i.value.length, i.value.length); }
-      // 搜索后列表从头看
-      const c = root && root.querySelector('[data-yp-chips]');
+      const pi = root && root.querySelector('[data-yp="pickq"]');
+      // 聚焦到末尾
+      if (pi) { pi.focus(); pi.setSelectionRange(pi.value.length, pi.value.length); }
+      // 列表回到顶部
+      const pl = root && root.querySelector('.picklist');
       // 归零
-      if (c) c.scrollTop = 0;
+      if (pl) pl.scrollTop = 0;
     }, 80);
     // 结束
     return;
@@ -8824,6 +9239,12 @@ function ypChange(e) {
   if (!el || !el.getAttribute) return;
   // 动作
   const act = el.getAttribute('data-yp');
+  // 选择器：诀时机
+  if (act === 'picktr') { YP.picker.tr = el.value || ''; ypRender(); return; }
+  // 选择器：诀术
+  if (act === 'picksp') { YP.picker.sp = el.value || ''; ypRender(); return; }
+  // 选择器：显示缺页
+  if (act === 'picklack') { YP.picker.showLack = !!el.checked; ypRender(); return; }
   // 拓印目标灵器下拉
   if (act === 'tuohost') {
     // 记住目标
@@ -8934,6 +9355,19 @@ function ypChange(e) {
 }
 // 快捷键
 function ypKey(e) {
+  // 选择器打开时 Esc 只关选择器
+  if (String(e.key || '') === 'Escape' && YP.picker.open) {
+    // 拦下
+    e.preventDefault();
+    // 别让游戏也响应
+    e.stopPropagation();
+    // 关闭并丢弃草稿
+    YP.picker.open = false; YP.picker.draft = new Set();
+    // 重画
+    ypRender();
+    // 结束
+    return;
+  }
   // 只认 Ctrl+Y
   if (!e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
   // 键位

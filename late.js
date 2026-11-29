@@ -2175,19 +2175,21 @@ function ypPageStock() {
 }
 // 批命棘轮缓存：键覆盖全部输入，命中就直接复用上一帧结果
 let ypBookRatCk = '', ypBookRatVal = null;
-// 缓存键：底子词条 + 画押 + 目标与逐条档位 + 每条目标两档残页是否有货
-// 棘轮只用「有没有残页」决定 lackPages，数量变化不影响结果，故按可用性摘要即可
+// 缓存键：底子词条 + 画押 + 目标与逐条档位 + 各页 key 的两档张数
+// 残页总量不足也要阻断，所以数量变化必须进键，不能只记「有没有」
 function ypBookRatKey(base) {
   // 底子词条与高级标记（骊珠 / 秘技数都在里面）
   const sk = base.sk.map(x => x.k + (x.hi ? 1 : 0)).join('.');
   // 目标 + 全局档位 + 逐条档位
   const ts = ypTargetSig(YP.targets, YP.onlyHi, YP.loSet, YP.hiSet);
-  // 残页可用性摘要
-  const pg = [...YP.targets].sort().map(k => {
-    // 这一条的残页
-    const p = (A.yao.pages || {})[k];
-    // 普通 / 高级是否有货
-    return k + (p && p[0] > 0 ? 'L' : '') + (p && p[1] > 0 ? 'H' : '');
+  // 目标涉及的页 key（诀会展开成 jt / js）
+  const need = ypPageNeed([...YP.targets]);
+  // 逐页记两档张数
+  const pg = Object.keys(need).sort().map(pk => {
+    // 这一页的两档
+    const p = (A.yao.pages || {})[pk] || [];
+    // 页 key + 普通 / 高级张数
+    return pk + '=' + (p[0] || 0) + '/' + (p[1] || 0);
   }).join(',');
   // 拼起来
   return `${base.id}|${sk}|${base.lock || ''}|${ts}|${pg}`;
@@ -2202,16 +2204,34 @@ function ypBookRatchet(base) {
   if (ck === ypBookRatCk && ypBookRatVal) return ypBookRatVal;
   // 目标
   const T = ypT();
-  // 底子已有秘技
+  // 底子已有秘技（含诀）
   const mi = base.sk.filter(x => ypIsMi(x.k)).length;
   // 格子上限
   const cap = base.sk.some(x => x.k === 'x:m.lilong') ? 18 : 16;
-  // 灵技可用格
-  const room = Math.max(0, cap - mi);
   // 已有目标
   const has = T.filter(k => ypHit(base, k, YP.onlyHi));
   // 缺的
   const miss = T.filter(k => !ypHit(base, k, YP.onlyHi));
+  // 底子现有的诀条数
+  const jueBase = base.sk.filter(x => ypIsJue(x.k)).length;
+  // 已命中的诀目标（这些诀已被目标占用，不能拿改）
+  const jueHit = has.filter(k => ypIsJue(k)).length;
+  // 可原地改写的空余诀：已有诀 - 已命中的诀目标
+  const jueSpare = Math.max(0, jueBase - jueHit);
+  // 缺的诀目标
+  const jueMiss = miss.filter(k => ypIsJue(k));
+  // 需要新增的诀格：能靠空余诀原地改写的不占新格
+  const jueNew = Math.max(0, jueMiss.length - jueSpare);
+  // 缺的非诀秘技（化 / 契 / 变 / 其他）
+  const miMiss = miss.filter(k => ypIsMi(k) && !ypIsJue(k)).length;
+  // 最终秘技条数：底子现有 + 新增诀格 + 新增非诀秘技
+  const miFinal = mi + jueNew + miMiss;
+  // 缺的灵技（非秘技）条数
+  const lingMiss = miss.filter(k => !ypIsMi(k)).length;
+  // 目标最终要占的格数：灵技 + 秘技
+  const slotNeed = lingMiss + miFinal;
+  // 灵技可用格：按最终秘技数扣，避免特殊词条偷吃灵技格
+  const room = Math.max(0, cap - miFinal);
   // 残页表
   const P = ypPages();
   // 每条缺口需要哪种残页：0 普通 / 1 高级（逐条判断，不再全局一刀切）
@@ -2229,22 +2249,20 @@ function ypBookRatchet(base) {
   });
   // 灵技现有条数
   const ling0 = base.sk.filter(x => !ypIsMi(x.k)).length;
-  // 目标里的秘技（底子已有的不重复占格）
-  const miAdd = T.filter(k => ypIsMi(k) && !base.sk.some(x => x.k === k)).length;
-  // 结果骨架
-  const out = { cap, room, ling0, mi, start: has.length, need: T.length, miss: miss.length, lackPages, needHi, needLo, pages: 0, pagesHi: 0, pagesLo: 0, p50: 0, p90: 0, p90Hi: 0, p90Lo: 0, per: [], ok: false, why: '' };
+  // 结果骨架（mi / room 用最终秘技数，界面提示才和实际一致）
+  const out = { cap, room, ling0, mi: miFinal, start: has.length, need: T.length, miss: miss.length, lackPages, pageShort: [], needHi, needLo, pages: 0, pagesHi: 0, pagesLo: 0, p50: 0, p90: 0, p90Hi: 0, p90Lo: 0, per: [], ok: false, why: '' };
   // 秘技最多 4 条：炼妖会截断、批命写第 5 条只会顶掉旧的，永远凑不齐
-  if (mi + miAdd > 4) {
-    // 说明
-    out.why = `秘技 ${mi + miAdd} 条超过上限 4 条（底子 ${mi} + 目标 ${miAdd}），炼妖和批命都凑不齐，先减掉 ${mi + miAdd - 4} 条秘技目标`;
+  if (miFinal > 4) {
+    // 说明：原地改写的诀不新增秘技，只有真正新增的才计入
+    out.why = `秘技将达到 ${miFinal} 条，超过上限 4 条（底子 ${mi} + 新增 ${miFinal - mi}），先减掉 ${miFinal - 4} 条秘技目标`;
     // 写缓存并返回
     ypBookRatCk = ck; ypBookRatVal = out;
     return out;
   }
-  // 目标条数超过可用格
-  if (T.length > room) {
+  // 目标占格超过上限（诀原地改写不占格，不再重复扣）
+  if (slotNeed > cap) {
     // 说明
-    out.why = `目标 ${T.length} 条 + 秘技 ${mi} 条 > ${cap} 格，最多只能 ${room} 条灵技`;
+    out.why = `目标要占 ${slotNeed} 格（灵技 ${lingMiss} + 秘技 ${miFinal}），超过上限 ${cap} 格，先减掉 ${slotNeed - cap} 条目标`;
     // 写缓存并返回
     ypBookRatCk = ck; ypBookRatVal = out;
     return out;
@@ -2261,6 +2279,18 @@ function ypBookRatchet(base) {
   if (lackPages.length) {
     // 说明
     out.why = `缺 ${lackPages.length} 条没有残页：${lackPages.map(k => ypKn(k)).join('、')}`;
+    // 写缓存并返回
+    ypBookRatCk = ck; ypBookRatVal = out;
+    return out;
+  }
+  // 按页 key 汇总总需求与总库存：多条诀共用同一个诀页 / 术页时，只看「有没有」会漏掉总量不足
+  const pageShort = ypPageShort(miss);
+  // 记进结果
+  out.pageShort = pageShort;
+  // 总量不够就提前阻断，说明每类缺几张
+  if (pageShort.length) {
+    // 说明
+    out.why = `残页总量不足：${ypPageShortText(pageShort)}，先补到至少每条都能写一次`;
     // 写缓存并返回
     ypBookRatCk = ck; ypBookRatVal = out;
     return out;
@@ -3054,8 +3084,10 @@ function ypBookGap(base, rat0) {
   const loKeys = miss.filter(k => needOf(k) === 0);
   // 结果
   const out = [];
-  // 不可行：只有「缺残页」还能给补页指引，格数 / 已齐等其它原因不归这里
+  // 不可行：残页完全没有 / 总量不足时给补页指引，格数 / 已齐等其它原因不归这里
   if (!rat.ok) {
+    // 总量不足：每条都有页，但共用页 key 的库存不够，说明每类缺几张
+    if (rat.pageShort && rat.pageShort.length) return [`残页总量不足：${ypPageShortText(rat.pageShort)}，补到至少每条都能写一次再开始`];
     // 不是缺残页
     if (!rat.lackPages || !rat.lackPages.length) return [];
     // 按档位分组列出
@@ -3605,6 +3637,75 @@ function ypKeyHasPage(k) {
   // 其余：普通 + 高级任一有货就算
   return (ypPageN(k, 0) + ypPageN(k, 1)) > 0;
 }
+// 按页 key 汇总一批缺口目标的最低残页需求：化 / 契 / 变 / 秘技各 1 张自身档位，诀按诀页 + 术页各 1 张普通
+function ypPageNeed(keys) {
+  // 结果：页 key -> [普通需求, 高级需求]
+  const need = {};
+  // 逐条目标
+  for (const k of keys || []) {
+    // 诀：jt / js 各要一张普通页，多条诀会累加到同一个页 key
+    if (ypIsJue(k)) {
+      // 两类页
+      for (const pk of ypJuePageKeys(k)) {
+        // 取或建
+        const a = need[pk] || (need[pk] = [0, 0]);
+        // 普通需求 +1
+        a[0]++;
+      }
+      // 下一条
+      continue;
+    }
+    // 普通词条：按该条要求的档位
+    const t = ypHiReq(k) ? 1 : 0;
+    // 取或建
+    const a = need[k] || (need[k] = [0, 0]);
+    // 对应档位需求 +1
+    a[t]++;
+  }
+  // 返回
+  return need;
+}
+// 按页 key 比较总需求与总库存：返回不足项 { pk, tier, need, have, lack }
+function ypPageShort(keys) {
+  // 各页需求
+  const need = ypPageNeed(keys);
+  // 残页表
+  const P = ypPages();
+  // 结果
+  const out = [];
+  // 逐页 key
+  for (const pk of Object.keys(need)) {
+    // 两档分别比（普通不能补高级，高级也不能补普通）
+    for (const t of [0, 1]) {
+      // 该档需求
+      const n = need[pk][t];
+      // 没需求就跳过
+      if (!n) continue;
+      // 该档库存
+      const have = (P[pk] && P[pk][t]) || 0;
+      // 不足才记
+      if (have < n) out.push({ pk, tier: t, need: n, have, lack: n - have });
+    }
+  }
+  // 返回
+  return out;
+}
+// 残页显示名：jt: / js: 显示诀页 / 术页并带上时机或术名，其余用词条名
+function ypPageName(pk) {
+  // 转字符串
+  const s = String(pk);
+  // 诀页
+  if (s.indexOf('jt:') === 0) return '诀页·' + s.slice(3);
+  // 术页
+  if (s.indexOf('js:') === 0) return '术页·' + s.slice(3);
+  // 其余
+  return ypKn(pk);
+}
+// 残页不足清单压成一行：普通·诀页·寅时 缺 1 张、高级·暴击 缺 2 张
+function ypPageShortText(list) {
+  // 逐项拼
+  return (list || []).map(x => `${x.tier ? '高级' : '普通'}·${ypPageName(x.pk)} 缺 ${x.lack} 张`).join('、');
+}
 // 一条目标的普通档残页张数：诀用 jt+js 普通档合计，其余用 pages[k][0]
 function ypKeyPageLo(k) {
   // 诀：jt + js 普通档相加
@@ -3658,12 +3759,14 @@ function ypSelfKey() {
   const race = (YP.useSp ? 1 : 0) + ':' + (YP.sp || '') + ':' + YP.wx;
   // 底子（指定 id；自动挑的那种由壶指纹 + 目标覆盖）
   const bid = (YP.baseId || '') + ':' + (YP.result ? YP.result.child.id : '');
-  // 残页可用性
-  const pg = [...YP.targets].sort().map(k => {
-    // 这一条的残页
-    const p = (A.yao.pages || {})[k];
-    // 普通 / 高级是否有货
-    return k + (p && p[0] > 0 ? 'L' : '') + (p && p[1] > 0 ? 'H' : '');
+  // 残页数量：按页 key 记两档张数（诀要一起看 jt / js，总量变了自检结果就会变）
+  const need = ypPageNeed([...YP.targets]);
+  // 逐页 key
+  const pg = Object.keys(need).sort().map(pk => {
+    // 这一页的两档
+    const p = (A.yao.pages || {})[pk] || [];
+    // 页 key + 普通 / 高级张数
+    return pk + '=' + (p[0] || 0) + '/' + (p[1] || 0);
   }).join(',');
   // 拼起来（魂确认状态也要进键，否则确认后自检缓存不刷新）
   return [ypPotSig(), ypTargetSig(YP.targets, YP.onlyHi, YP.loSet, YP.hiSet), bid, apt, race,
@@ -3737,6 +3840,10 @@ function ypSelfQuick() {
   }
   // 第 4 类：两个选材都为空（批命还能写就不算死路）
   const miss = cov.base ? T.filter(k => !ypHit(cov.base, k, YP.onlyHi)) : [];
+  // 第 3.5 类：残页总量不足（每条都有页，但多条诀共用同一页 key 时总量不够）
+  const short = ypPageShort(miss.filter(k => dead.indexOf(k) < 0 && fixKeys.indexOf(k) < 0));
+  // 有不足就阻断并说明每类缺几张；完全没页的走第 2 类，可降档的走第 1 类，不重复报
+  if (short.length) issues.push({ id: 'pageshort', level: 'block', pageShort: short, text: `残页总量不足：${ypPageShortText(short)}` });
   // 缺的每一条都有残页（任意档；不够档位的由第 1 类提示降档）→ 批命可写，不阻断（诀看 jt+js 来源）
   const writable = miss.length > 0 && miss.every(k => ypKeyHasPage(k));
   // 只有「确实缺词条」时才判断死路；词条齐但门槛不满足属于「继续炼去赌门槛」，不拦

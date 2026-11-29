@@ -52,9 +52,12 @@ const YP = {
   aptMin: [0, 0, 0],
   // 目标选择器：打开状态 / 当前 Tab / 特殊子类 / 搜索 / 分类 / 诀筛选 / 显示缺页 / 草稿
   picker: { open: false, tab: 'basic', sub: 'all', q: '', cat: 'all', help: false, draft: new Set() },
-  // 魂管理：是否展开清单 / 待确认操作（'' / 'soup' 超度 / 'synth' 合成）
+  // 魂管理：是否展开清单 / 待确认操作（'' / 'soup' 超度 / 'synth' 合成 / 'sp' 按魂名超度）
   soulOpen: false,
   soulArm: '',
+  // 按魂名超度：选中的种族与数量（0 = 默认等于该种多余数量）
+  soulSp: '',
+  soulN: 0,
   // 刚合成出来的魂（本次会话内一律保留，避免下一键超度又把它清掉）
   soulPin: new Set(),
   // 当前底子 id
@@ -5536,21 +5539,22 @@ function ypStyle() {
 #yfp .srcbox b{color:#d9d5e6}
 #yfp .srcbox .hint{margin:0;color:#7f7a90}
 /* 词条列表：多行多列卡片（名称 + 类型 + 数量 / 来源），缺来源整张标红 */
-#yfp .ypmodal .picklist{flex:1;overflow:auto;padding:8px 12px;min-height:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(196px,1fr));gap:6px;align-content:start}
-#yfp .ypmodal .pk{display:flex;flex-wrap:wrap;align-items:center;gap:3px 6px;padding:6px 9px;border-radius:7px;border:1px solid #2f2c3d;background:#1d1c26;cursor:pointer;color:#e6e3ee;font-size:.9em;line-height:1.45}
+#yfp .ypmodal .picklist{flex:1;overflow:auto;padding:9px 12px;min-height:0;display:flex;flex-wrap:wrap;gap:5px;align-content:flex-start}
+#yfp .ypmodal .pk{display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:5px;border:1px solid #2f2c3d;background:#1d1c26;cursor:pointer;color:#e6e3ee;font-size:.88em;line-height:1.6;max-width:100%}
 #yfp .ypmodal .pk:hover{background:#252233;border-color:#4a455e}
 #yfp .ypmodal .pk.on{border-color:#c9a227;background:rgba(201,162,39,.15)}
-#yfp .ypmodal .pk .nm{flex:1 1 100%;min-width:0;color:#e6e3ee;white-space:normal;word-break:break-word}
+#yfp .ypmodal .pk.on::before{content:'✓';color:#f0d070;font-size:.92em;line-height:1}
+#yfp .ypmodal .pk .nm{min-width:0;color:#e6e3ee;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 #yfp .ypmodal .pk.on .nm{color:#f7e9b8}
-#yfp .ypmodal .pk .kd{flex:none;font-size:.8em;color:#9d98ad;border:1px solid #3a3650;border-radius:5px;padding:0 5px;line-height:1.45}
-#yfp .ypmodal .pk .qt{flex:none;margin-left:auto;font-size:.82em;color:#8d88a0;font-variant-numeric:tabular-nums;white-space:nowrap}
+#yfp .ypmodal .pk .kd{flex:none;font-size:.84em;color:#9d98ad;border:1px solid #3a3650;border-radius:4px;padding:0 4px;line-height:1.4}
+#yfp .ypmodal .pk .qt{flex:none;font-size:.84em;color:#8d88a0;font-variant-numeric:tabular-nums;white-space:nowrap}
 #yfp .ypmodal .pk .qt.ok{color:#78dc96}
 #yfp .ypmodal .pk .qt.bad{color:#ff8fa3}
 #yfp .ypmodal .pk.bad{border-color:#8d3a4c;background:#221a20}
 #yfp .ypmodal .pk.bad:hover{border-color:#b04a60;background:#2a1e26}
 #yfp .ypmodal .pk.bad .nm{color:#f3c2cc}
 #yfp .ypmodal .pk.bad.on{border-color:#c9a227;background:rgba(201,162,39,.12)}
-#yfp .ypmodal .empty{grid-column:1/-1;padding:22px 0;text-align:center;color:#7f7a90;font-size:.86em}
+#yfp .ypmodal .empty{width:100%;padding:22px 0;text-align:center;color:#7f7a90;font-size:.86em}
 #yfp .ypmodal .picklist::-webkit-scrollbar{width:8px}
 #yfp .ypmodal .picklist::-webkit-scrollbar-thumb{background:#3a3650;border-radius:4px}
 #yfp .ypmodal .picklist::-webkit-scrollbar-thumb:hover{background:#4a455e}
@@ -7813,6 +7817,25 @@ function ypSoulBoxHtml() {
       <div class="row"><button class="btn danger" data-yp="soulgo" data-v="synth">确认合成这组</button><button class="btn" data-yp="soularm" data-v="">取消</button></div>
     </div>`;
   }
+  // 按魂名超度
+  if (arm === 'sp') {
+    // 该种：总量 / 多余 / 保留 / 可超度上限
+    const o = ypSoulSpInfo(YP.soulSp, p);
+    // 数量（0 = 默认全部多余）
+    const n = YP.soulN > 0 ? Math.min(YP.soulN, o.spare) : o.spare;
+    // 确认块
+    armBox = `<div class="box bad"><div class="t">按魂名超度：${ypEsc(o.name)}</div>
+      <div class="d">壶里 ${o.all} 只 · 建议保留 ${o.keep} 只 · 可超度 ${o.spare} 只</div>
+      <div class="row"><span class="nm">数量</span>
+        <input class="search" type="number" min="1" max="${Math.max(1, o.spare)}" style="width:110px;flex:none" data-yp="souln" value="${n}">
+        <button class="btn danger" data-yp="soulgo" data-v="sp" ${o.spare ? '' : 'disabled'}>确认超度</button>
+        <button class="btn" data-yp="soularm" data-v="">取消</button>
+      </div>
+      <div class="hint">只处理该种里「多余」的那部分，带鸣 / 画押 / 收藏 / 每族最好的一只不会被超度。</div>
+    </div>`;
+  }
+  // 按魂名：每种魂一行，多的排前面
+  const spChips = ypSoulSpList(p).map(o => `<button class="pill" data-yp="soulpick" data-v="${ypEsc(o.sp)}" title="壶里 ${o.all} 只，可超度 ${o.spare} 只">${ypEsc(o.name)} <small>${o.all}</small>${o.spare ? `<small style="color:#ff9fb2">有余 ${o.spare}</small>` : ''}</button>`).join('');
   // 返回
   return `<div class="box" style="margin-top:8px">
     <div class="t">魂管理：壶里 ${p.list.length} 只魂 · 有鸣 ${mingN} · 建议保留 ${p.kept.size} · 多余 ${p.spare.length}</div>
@@ -7822,9 +7845,69 @@ function ypSoulBoxHtml() {
       <button class="btn" data-yp="soularm" data-v="soup" ${p.spare.length ? '' : 'disabled'}>批量超度多余（${p.spare.length} 只）</button>
       <button class="btn" data-yp="soularm" data-v="synth" ${p.groups.length ? '' : 'disabled'}>合成重复魂（${p.groups.length} 组）</button>
     </div>
+    ${spChips ? `<div class="row" style="align-items:center;gap:5px;margin-top:4px"><span class="hint">按魂名超度</span>${spChips}</div>` : ''}
     ${armBox}
     ${open ? `<div class="tgtgroup" style="margin-top:6px">${rows}</div>` : ''}
   </div>`;
+}
+// 按魂名统计：每种魂的总数、建议保留数、可超度数（只算「多余」）
+function ypSoulSpList(p) {
+  // 分组
+  const m = new Map();
+  // 逐个累计
+  for (const it of p.list) {
+    // 新组
+    if (!m.has(it.s.sp)) m.set(it.s.sp, { sp: it.s.sp, name: yaoName(it.s), all: 0, keep: 0, spare: 0 });
+    // 计数
+    const o = m.get(it.s.sp);
+    o.all++;
+    // 保留 / 多余
+    if (p.kept.has(it.s.id)) o.keep++; else o.spare++;
+  }
+  // 返回：多的排前面，同数按名字
+  return [...m.values()].sort((a, b) => b.all - a.all || String(a.name).localeCompare(String(b.name)));
+}
+// 取某一种魂的统计（找不到就返回 0）
+function ypSoulSpInfo(sp, p) {
+  // 匹配
+  const o = ypSoulSpList(p).find(x => x.sp === sp);
+  // 兜底
+  return o || { sp, name: sp || '—', all: 0, keep: 0, spare: 0 };
+}
+// 按魂名超度：只动该种「多余」的，优先超度特性最少的
+function ypSoulSpRun() {
+  // 计划
+  const p = ypSoulPlan();
+  // 该种统计
+  const o = ypSoulSpInfo(YP.soulSp, p);
+  // 该种多余的那部分，特性少的先处理
+  const list = p.spare.filter(it => it.s.sp === YP.soulSp).sort((a, b) => a.n - b.n || a.hi - b.hi);
+  // 数量（0 = 全部多余）
+  const want = YP.soulN > 0 ? Math.min(YP.soulN, list.length) : list.length;
+  // 没得超度
+  if (!want) { YP.note = `${o.name} 没有多余可超度（建议保留 ${o.keep} 只）`; YP.noteKind = ''; YP.soulArm = ''; YP.soulSp = ''; ypRender(); return; }
+  // 计数
+  let ok = 0, fail = 0, err = '';
+  // 逐只超度
+  for (const it of list.slice(0, want)) {
+    // 结果
+    const r = ypSoulSoupOne(it.s.id);
+    // 失败立刻停，避免接口不通还一只只试
+    if (r && r.err) { fail++; err = r.err; break; }
+    // 成功
+    ok++;
+  }
+  // 壶变了
+  ypPotDirty();
+  // 说明
+  YP.note = `超度 ${o.name}：成功 ${ok} 只${fail ? `，已停：${err}` : ''}，该种还剩 ${Math.max(0, o.all - ok)} 只`;
+  // 颜色
+  YP.noteKind = fail ? 'warn' : 'good';
+  // 收起
+  YP.soulArm = '';
+  YP.soulSp = '';
+  // 重画
+  ypRender();
 }
 // 超度一只魂：走游戏 yaoSoup（内部会存档）
 function ypSoulSoupOne(id) {
@@ -8030,8 +8113,12 @@ function ypPickBasicHtml() {
   let list = pool.basic.filter(k => !q || ypKn(k).indexOf(q) >= 0 || String(k).indexOf(q) >= 0 || ypCatLabel(k).indexOf(q) >= 0);
   // 分类过滤（点了小分类才细化）
   if (p.cat !== 'all') list = list.filter(k => ypCat(k) === p.cat);
-  // 排序：持有多的靠前，再按名字
+  // 排序：已选中的排最前，其次持有多的，再按名字
   list.sort((a, b) => {
+    // 已选优先
+    const sa = p.draft.has(a) ? 0 : 1, sb = p.draft.has(b) ? 0 : 1;
+    // 选中状态不同
+    if (sa !== sb) return sa - sb;
     // 持有数
     const x = pool.stat.get(a) || { n: 0 }, y = pool.stat.get(b) || { n: 0 };
     // 数量降序，再按名字
@@ -8085,8 +8172,12 @@ function ypPickSpecialHtml() {
   let list = sub === 'all' ? pool.special.slice() : pool.special.filter(k => ypTargetKind(k) === sub);
   // 搜索：名字 / key / 类型名（搜「契」= 全部契）
   if (q) list = list.filter(k => ypKn(k).indexOf(q) >= 0 || String(k).indexOf(q) >= 0 || ypKindLabel(k).indexOf(q) >= 0);
-  // 排序：有来源的靠前，再按类型、名字
+  // 排序：已选中的排最前，其次有来源的，再按类型、名字
   list.sort((a, b) => {
+    // 已选优先
+    const sa = p.draft.has(a) ? 0 : 1, sb = p.draft.has(b) ? 0 : 1;
+    // 选中状态不同
+    if (sa !== sb) return sa - sb;
     // 来源状态
     const oa = ypPickAvail(a, base), ob = ypPickAvail(b, base);
     // 有来源优先
@@ -9935,9 +10026,11 @@ function ypClick(e) {
     // 魂管理：展开 / 收起清单
     case 'soulopen': { YP.soulOpen = !YP.soulOpen; YP.soulArm = ''; ypRender(); return; }
     // 魂管理：进入 / 取消确认（v 空 = 取消）
-    case 'soularm': { YP.soulArm = (v === 'soup' || v === 'synth') ? v : ''; ypRender(); return; }
+    case 'soularm': { YP.soulArm = (v === 'soup' || v === 'synth' || v === 'sp') ? v : ''; if (!v) YP.soulSp = ''; ypRender(); return; }
     // 魂管理：执行（清单已在确认块里列过）
-    case 'soulgo': { if (v === 'synth') ypSoulSynthRun(); else ypSoulSoupRun(); return; }
+    case 'soulgo': { if (v === 'synth') ypSoulSynthRun(); else if (v === 'sp') ypSoulSpRun(); else ypSoulSoupRun(); return; }
+    // 按魂名超度：点某一种魂，默认数量 = 该种多余
+    case 'soulpick': { YP.soulSp = v || ''; YP.soulN = 0; YP.soulArm = 'sp'; ypRender(); return; }
     // 关闭
     case 'close': ypClose(); return;
     // 切换炼妖 / 拓印模式
@@ -10442,6 +10535,8 @@ function ypInput(e) {
   if (act === 'presetname') { YP.presetName = el.value || ''; return; }
   // 粘贴文本：只记下来，不重画（否则光标会跳）
   if (act === 'paste') { YP.paste = el.value || ''; return; }
+  // 按魂名超度：数量只记下来，重画会把输入框重建掉
+  if (act === 'souln') { YP.soulN = Math.max(0, Math.floor(+el.value || 0)); return; }
   // 资质下限
   if (act === 'apt') {
     // 第几项

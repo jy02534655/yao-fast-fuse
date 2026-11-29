@@ -51,7 +51,7 @@ const YP = {
   // 资质下限，[攻, 御, 灵]，0 = 不限
   aptMin: [0, 0, 0],
   // 目标选择器：打开状态 / 当前 Tab / 特殊子类 / 搜索 / 分类 / 诀筛选 / 显示缺页 / 草稿
-  picker: { open: false, tab: 'basic', sub: 'hua', q: '', cat: 'all', showLack: false, draft: new Set() },
+  picker: { open: false, tab: 'basic', sub: 'all', q: '', cat: 'all', help: false, draft: new Set() },
   // 当前底子 id
   baseId: null,
   // 用户手动指定的材料 id
@@ -5493,58 +5493,64 @@ function ypStyle() {
 /* 词条选择器弹窗 */
 #yfp .ypmask{position:absolute;inset:0;z-index:30;background:radial-gradient(circle at 50% 28%,rgba(34,29,50,.88),rgba(4,3,8,.93));display:flex;align-items:center;justify-content:center;padding:14px}
 #yfp .ypmodal{width:820px;max-width:96%;height:min(80vh,680px);max-height:90%;display:flex;flex-direction:column;background:linear-gradient(180deg,#1e1c28,#16151d);border:1px solid #474360;border-radius:14px;box-shadow:0 26px 80px rgba(0,0,0,.8);overflow:hidden}
-/* 头部：图标 + 标题 + 计数 + 关闭 */
-#yfp .pickhead{display:flex;align-items:center;gap:11px;padding:12px 16px;border-bottom:1px solid #2b2939;background:linear-gradient(180deg,#272435,#1b1a24);flex:none}
-#yfp .pickhead .ico{width:28px;height:28px;flex:none;display:flex;align-items:center;justify-content:center;border-radius:9px;font-size:.86em;color:#f4dd8a;background:rgba(201,162,39,.14);border:1px solid rgba(201,162,39,.4)}
-#yfp .pickhead .ttl{display:flex;flex-direction:column;gap:2px;min-width:0}
-#yfp .pickhead .ttl b{font-size:1.04em;color:#efeCF7;letter-spacing:.02em}
-#yfp .pickhead .ttl .hint{margin:0;font-size:.78em;color:#8d88a0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#yfp .pickhead .count{margin-left:auto;display:flex;align-items:baseline;gap:6px;font-size:.82em;color:#c9c4d8;background:#221f2e;border:1px solid #3a3650;border-radius:999px;padding:3px 11px;white-space:nowrap;font-variant-numeric:tabular-nums}
-#yfp .pickhead .count b{color:#f0d070;font-size:1.1em;font-weight:600}
-#yfp .pickhead .count small{color:#8d88a0;font-size:.95em}
-#yfp .pickhead .btn.icon{width:26px;height:26px;flex:none;padding:0;border-radius:8px;font-size:1.1em;line-height:1;color:#b7b2c6;background:#262435}
+/* 头部：标题 + 基础/特殊切换 + 已选摘要 + 关闭（省掉独立 Tab 行） */
+#yfp .pickhead{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid #2b2939;background:linear-gradient(180deg,#272435,#1b1a24);flex:none}
+#yfp .pickhead .ico{width:24px;height:24px;flex:none;display:flex;align-items:center;justify-content:center;border-radius:8px;font-size:.8em;color:#f4dd8a;background:rgba(201,162,39,.14);border:1px solid rgba(201,162,39,.4)}
+#yfp .pickhead .ttl{flex:none}
+#yfp .pickhead .ttl b{font-size:1em;color:#efeCF7;letter-spacing:.02em;white-space:nowrap}
+#yfp .pickhead .seg{display:flex;gap:4px;flex:none}
+#yfp .pickhead .tab{background:#1d1c26;border:1px solid #322f44;border-radius:7px;color:#a9a4bb;padding:3px 11px;font:inherit;font-size:.84em;cursor:pointer;white-space:nowrap}
+#yfp .pickhead .tab:hover{color:#e6e3ee;background:#242231}
+#yfp .pickhead .tab.on{background:rgba(201,162,39,.17);border-color:#c9a227;color:#f4dd8a}
+#yfp .pickhead .sel{flex:1 1 auto;min-width:0;font-size:.8em;color:#a9a4bb;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:right}
+#yfp .pickhead .sel b{color:#f0d070}
+#yfp .pickhead .btn.icon{width:24px;height:24px;flex:none;padding:0;border-radius:7px;font-size:1.05em;line-height:1;color:#b7b2c6;background:#262435}
 #yfp .pickhead .btn.icon:hover{color:#fff;border-color:#c9a227;background:#2e2b3d}
-/* Tab 分段 */
-#yfp .ypmodal .tabs{display:flex;gap:6px;padding:9px 16px;border-bottom:1px solid #262435;background:#17161f;flex:none}
-#yfp .ypmodal .tab{background:#1d1c26;border:1px solid #322f44;border-radius:8px;color:#a9a4bb;padding:4px 20px;font:inherit;font-size:.9em;cursor:pointer}
-#yfp .ypmodal .tab:hover{color:#e6e3ee;background:#242231}
-#yfp .ypmodal .tab.on{background:rgba(201,162,39,.17);border-color:#c9a227;color:#f4dd8a}
 #yfp .btn.on{background:#8a6d1f;border-color:#c9a227;color:#fff6d8}
-/* 搜索 + 筛选 */
-#yfp .ypmodal .pickbar{padding:11px 16px;border-bottom:1px solid #262435;display:flex;flex-direction:column;gap:8px;flex:none;background:#191823}
-#yfp .ypmodal .sbox{position:relative;display:flex;align-items:center}
-#yfp .ypmodal .sbox .sico{position:absolute;left:10px;font-size:.95em;color:#7f7a90;pointer-events:none;line-height:1}
-#yfp .ypmodal .pickbar .search{width:100%;box-sizing:border-box;height:32px;border-radius:9px;background:#211f2b;border:1px solid #3a3750;padding:0 32px 0 30px;font-size:.92em;color:#ddd9e8}
+/* 搜索（固定宽度，不随窗口缩小）+ 筛选 */
+#yfp .ypmodal .pickbar{padding:9px 14px;border-bottom:1px solid #262435;display:flex;flex-direction:column;gap:7px;flex:none;background:#191823}
+#yfp .ypmodal .sbox{position:relative;display:flex;align-items:center;width:300px;max-width:100%;flex:none}
+#yfp .ypmodal .sbox .sico{position:absolute;left:9px;font-size:.9em;color:#7f7a90;pointer-events:none;line-height:1}
+#yfp .ypmodal .pickbar .search{width:300px;max-width:100%;box-sizing:border-box;height:28px;border-radius:8px;background:#211f2b;border:1px solid #3a3750;padding:0 28px 0 26px;font-size:.9em;color:#ddd9e8}
 #yfp .ypmodal .pickbar .search::placeholder{color:#7d7890}
 #yfp .ypmodal .pickbar .search:focus{border-color:#c9a227;outline:none;background:#252332;box-shadow:0 0 0 2px rgba(201,162,39,.16)}
-#yfp .ypmodal .sbox .sclr{position:absolute;right:6px;width:20px;height:20px;padding:0;border:0;border-radius:50%;background:#332f43;color:#c9c4d8;font:inherit;font-size:.9em;line-height:1;cursor:pointer}
+#yfp .ypmodal .sbox .sclr{position:absolute;right:5px;width:18px;height:18px;padding:0;border:0;border-radius:50%;background:#332f43;color:#c9c4d8;font:inherit;font-size:.85em;line-height:1;cursor:pointer}
 #yfp .ypmodal .sbox .sclr:hover{background:#453f58;color:#fff}
 #yfp .filters{display:flex;flex-wrap:wrap;align-items:center;gap:5px}
 #yfp .flabel{font-size:.78em;color:#7f7a90;margin-right:3px;letter-spacing:.05em}
-#yfp .pill{display:inline-flex;align-items:center;gap:5px;background:#211f2b;border:1px solid #353247;border-radius:999px;color:#b7b2c6;font:inherit;font-size:.83em;padding:2px 11px;cursor:pointer}
+#yfp .pill{display:inline-flex;align-items:center;gap:4px;background:#211f2b;border:1px solid #353247;border-radius:999px;color:#b7b2c6;font:inherit;font-size:.82em;padding:1px 10px;cursor:pointer}
 #yfp .pill:hover{border-color:#5a556e;color:#e6e3ee}
 #yfp .pill.on{background:rgba(201,162,39,.16);border-color:#c9a227;color:#f4dd8a}
 #yfp .pill small{color:#8d88a0;font-size:.86em}
 #yfp .pill.on small{color:#d8c37a}
 #yfp .inlinehint{font-size:.8em;color:#8d88a0;background:#1d1c26;border-left:2px solid #4a455e;padding:4px 9px;border-radius:0 5px 5px 0;line-height:1.45}
-#yfp .picklack{margin-left:auto;font-size:.84em;color:#a9a4bb}
-#yfp .picklack input{accent-color:#c9a227}
-/* 标签网格：两行式卡片（名称 + 来源） */
-#yfp .ypmodal .picklist{flex:1;overflow:auto;padding:11px 14px;min-height:0;display:grid;grid-template-columns:repeat(auto-fill,minmax(172px,1fr));gap:7px;align-content:start}
-#yfp .ypmodal .picklist .chip{position:relative;display:flex;flex-direction:column;align-items:flex-start;gap:2px;width:100%;margin:0;padding:7px 26px 7px 10px;border-radius:9px;font-size:.9em;text-align:left;background:#1f1d29;border:1px solid #332f45;overflow:hidden}
-#yfp .ypmodal .picklist .chip:hover{border-color:#5a556e;background:#262334}
-#yfp .ypmodal .picklist .chip.on{border-color:#c9a227;background:rgba(201,162,39,.15)}
-#yfp .ypmodal .picklist .chip.on::after{content:'✓';position:absolute;right:8px;top:6px;color:#f0d070;font-size:.85em;line-height:1}
-#yfp .ypmodal .picklist .chip .nm{width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:#e6e3ee;line-height:1.35}
-#yfp .ypmodal .picklist .chip.on .nm{color:#f7e9b8}
-#yfp .ypmodal .picklist .chip small{font-size:.8em;color:#8d88a0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:100%;line-height:1.35}
-#yfp .ypmodal .picklist .chip small.ok{color:#78dc96}
-#yfp .ypmodal .picklist .chip small.warn{color:#e3b878}
-#yfp .ypmodal .picklist .chip small.bad{color:#c98a99}
-#yfp .ypmodal .picklist .chip.bad{border-style:dashed;opacity:.62}
-#yfp .ypmodal .picklist .chip.bad.on{opacity:1;border-color:#c9a227;background:rgba(201,162,39,.12)}
-#yfp .ypmodal .empty{grid-column:1/-1;padding:22px 0;text-align:center;color:#7f7a90;font-size:.86em}
-#yfp .ypmodal footer{flex-direction:row;align-items:center;gap:8px;padding:10px 16px;background:#1a1923;border-top:1px solid #2b2939}
+/* 来源说明（可折叠） */
+#yfp .srcline{background:none;border:0;padding:0;font:inherit;font-size:.8em;color:#c9a227;cursor:pointer;text-align:left}
+#yfp .srcline:hover{color:#f4dd8a}
+#yfp .srcbox{display:flex;flex-direction:column;gap:3px;font-size:.8em;color:#9d98ad;background:#1b1a24;border:1px solid #2f2c3d;border-radius:7px;padding:7px 9px;max-height:9em;overflow:auto}
+#yfp .srcbox b{color:#d9d5e6}
+#yfp .srcbox .hint{margin:0;color:#7f7a90}
+/* 词条列表：一行一条（名称 + 类型 + 数量 / 来源），缺来源整行标红 */
+#yfp .ypmodal .picklist{flex:1;overflow:auto;padding:8px 12px;min-height:0;display:flex;flex-direction:column;gap:4px}
+#yfp .ypmodal .pk{display:flex;align-items:center;gap:8px;padding:4px 9px;border-radius:7px;border:1px solid #2f2c3d;background:#1d1c26;cursor:pointer;color:#e6e3ee;font-size:.9em;line-height:1.5}
+#yfp .ypmodal .pk:hover{background:#252233;border-color:#4a455e}
+#yfp .ypmodal .pk.on{border-color:#c9a227;background:rgba(201,162,39,.15)}
+#yfp .ypmodal .pk .nm{flex:1 1 auto;min-width:0;color:#e6e3ee;white-space:normal;word-break:break-word}
+#yfp .ypmodal .pk.on .nm{color:#f7e9b8}
+#yfp .ypmodal .pk .kd{flex:none;font-size:.8em;color:#9d98ad;border:1px solid #3a3650;border-radius:5px;padding:0 5px;line-height:1.5}
+#yfp .ypmodal .pk .qt{flex:none;font-size:.82em;color:#8d88a0;font-variant-numeric:tabular-nums;white-space:nowrap}
+#yfp .ypmodal .pk .qt.ok{color:#78dc96}
+#yfp .ypmodal .pk .qt.bad{color:#ff8fa3}
+#yfp .ypmodal .pk.bad{border-color:#8d3a4c;background:#221a20}
+#yfp .ypmodal .pk.bad:hover{border-color:#b04a60;background:#2a1e26}
+#yfp .ypmodal .pk.bad .nm{color:#f3c2cc}
+#yfp .ypmodal .pk.bad.on{border-color:#c9a227;background:rgba(201,162,39,.12)}
+#yfp .ypmodal .empty{padding:22px 0;text-align:center;color:#7f7a90;font-size:.86em}
+#yfp .ypmodal .picklist::-webkit-scrollbar{width:8px}
+#yfp .ypmodal .picklist::-webkit-scrollbar-thumb{background:#3a3650;border-radius:4px}
+#yfp .ypmodal .picklist::-webkit-scrollbar-thumb:hover{background:#4a455e}
+#yfp .ypmodal .picklist::-webkit-scrollbar-track{background:transparent}
+#yfp .ypmodal footer{flex-direction:row;align-items:center;gap:8px;padding:9px 14px;background:#1a1923;border-top:1px solid #2b2939}
 #yfp .ypmodal footer .hint{margin:0}
 #yfp .ypmodal footer .btn{padding:4px 14px}
 /* 拓印页：筛选条 + 卡片网格 + 底部详情 */
@@ -7741,34 +7747,84 @@ function ypTargetChip(k, stat) {
     <span class="nm">${ypEsc(ypKn(k))}</span>${tier}<button class="del" data-yp="targetdel" data-v="${ypEsc(k)}" title="移出目标">×</button>
   </span>`;
 }
-// 词条选择器：一个弹窗两个 Tab，主页面只保留已选清单
+// 已选摘要（标题栏右侧）：最多列 4 个名字，剩下的用「等 N 条」收掉
+function ypPickSelTx() {
+  // 草稿
+  const pd = YP.picker.draft;
+  // 名字
+  const names = [...pd].map(k => ypEsc(ypKn(k)));
+  // 摘要
+  const sum = names.length ? `${names.slice(0, 4).join('、')}${names.length > 4 ? ` 等 ${names.length} 条` : ''}` : '还没选';
+  // 返回
+  return `已选 <b>${pd.size}</b> 条：${sum}`;
+}
+// 基础词条的类别中文名（列表里当「类型」列显示）
+function ypCatLabel(k) {
+  // 类别
+  const c = ypCat(k);
+  // 映射
+  return ({ off: '攻击', def: '防御', fx: '特效' })[c] || '特效';
+}
+// 某条基础词条在壶里的单条数值范围（只用于悬停预览）
+function ypAffValRange(k) {
+  // 最小 / 最大
+  let lo = Infinity, hi = -Infinity;
+  // 扫壶
+  for (const s of (A.yao.pot || [])) {
+    // 逐条
+    for (const x of (s.sk || [])) {
+      // 命中且带数值
+      if (x.k !== k || !Number.isFinite(x.v)) continue;
+      // 更新区间
+      if (x.v < lo) lo = x.v;
+      if (x.v > hi) hi = x.v;
+    }
+  }
+  // 没有数值
+  if (!Number.isFinite(lo)) return '';
+  // 单值 / 区间
+  return lo === hi ? `+${ypV1(lo)}` : `+${ypV1(lo)} ~ +${ypV1(hi)}`;
+}
+// 特殊词条来源说明（可折叠）
+function ypSrcHelpHtml() {
+  // 展开状态
+  const open = !!YP.picker.help;
+  // 入口
+  const line = `<button class="srcline" data-yp="pickhelp">这些特殊词条怎么获得？${open ? ' ▴' : ' ▾'}</button>`;
+  // 收起只留一行
+  if (!open) return line;
+  // 展开
+  return line + `<div class="srcbox">
+    <div><b>化</b>（词条化 / 元素化 / 状态化）：用「化页」残页批命写入。</div>
+    <div><b>契</b>：用「契页」残页批命写入。</div>
+    <div><b>变</b>：用「变页」残页批命写入。</div>
+    <div><b>诀</b>：1 张诀页（时机）+ 1 张术页（术）合出一条诀，改诀只吃普通残页。</div>
+    <div><b>鸣</b>：只出在魂身上，残页抽不到；把带这条鸣的魂当副灵「夺魂」抢过来（每次 25%，失败只损失魂）。</div>
+    <div><b>秘技</b>：用「秘技页」残页批命写入；秘技上限 4 条，契 / 变 / 化 / 诀 / 鸣都算在这 4 条里。</div>
+    <div><b>拓印</b>：不是残页词条，也不进目标；在「拓印」页拿背包里的上古 / 太古传奇灵器当料，花魂玉刻到已装备灵器的器灵上（魂玉 太古 60 / 上古 120，同名不叠加、有生效上限）。</div>
+    <div class="hint">残页来源：普通残页＝刷图掉落 / 超度妖灵 / 12 魂玉换随机一张；高级（朱批）残页＝精英 / 秘境 / 幽冥掉落，普通残页不能升成高级。</div>
+  </div>`;
+}
+// 词条选择器：标题栏放 Tab 与已选摘要，列表一行一条
 function ypPickerHtml() {
   // 状态
   const p = YP.picker;
   // 草稿总数
   const n = p.draft.size;
-  // 草稿里的基础数量
-  const nb = [...p.draft].filter(k => !ypIsSpecial(k)).length;
   // 当前 Tab
   const basic = p.tab === 'basic';
-  // 标题
-  const title = basic ? '添加基础词条' : '添加特殊词条';
-  // 副标题：把来源讲清楚，避免以为所有词条都靠残页
-  const sub = basic
-    ? '按壶内持有量排序，点标签多选，再点一次取消'
-    : '化 / 契 / 变 / 诀 靠残页；鸣只出在魂身上，靠夺魂拿到';
   // 返回
   return `<div class="ypmask" data-yp="pickclose">
     <div class="ypmodal" data-yp="pickstop">
       <div class="pickhead">
         <span class="ico">${basic ? '灵' : '秘'}</span>
-        <div class="ttl"><b>${title}</b><span class="hint">${sub}</span></div>
-        <span class="count" data-yp-pickn>已选 <b>${n}</b><small>基础 ${nb} · 特殊 ${n - nb}</small></span>
+        <div class="ttl"><b>添加词条</b></div>
+        <div class="seg">
+          <button class="tab${basic ? ' on' : ''}" data-yp="picktab" data-v="basic">基础词条</button>
+          <button class="tab${basic ? '' : ' on'}" data-yp="picktab" data-v="special">特殊词条</button>
+        </div>
+        <span class="sel" data-yp-pickn>${ypPickSelTx()}</span>
         <button class="btn icon" data-yp="pickclose" title="关闭">×</button>
-      </div>
-      <div class="tabs">
-        <button class="tab${basic ? ' on' : ''}" data-yp="picktab" data-v="basic">基础词条</button>
-        <button class="tab${basic ? '' : ' on'}" data-yp="picktab" data-v="special">特殊词条</button>
       </div>
       ${basic ? ypPickBasicHtml() : ypPickSpecialHtml()}
       <footer><span class="hint">保存后写回第 1 步目标</span><span class="sp" style="margin-left:auto"></span><button class="btn" data-yp="pickcancel">放弃</button><button class="btn pri" data-yp="pickconfirm" data-yp-pickbtn>${n ? `保存目标（${n} 条）` : '清空目标'}</button></footer>
@@ -7783,9 +7839,9 @@ function ypPickBasicHtml() {
   const pool = ypTargetPool();
   // 搜索词
   const q = p.q.trim();
-  // 过滤：名字 / key
-  let list = pool.basic.filter(k => !q || ypKn(k).indexOf(q) >= 0 || String(k).indexOf(q) >= 0);
-  // 分类过滤
+  // 过滤：名字 / key / 类型名（搜「攻击」= 整类攻击词条）
+  let list = pool.basic.filter(k => !q || ypKn(k).indexOf(q) >= 0 || String(k).indexOf(q) >= 0 || ypCatLabel(k).indexOf(q) >= 0);
+  // 分类过滤（点了小分类才细化）
   if (p.cat !== 'all') list = list.filter(k => ypCat(k) === p.cat);
   // 排序：持有多的靠前，再按名字
   list.sort((a, b) => {
@@ -7794,35 +7850,37 @@ function ypPickBasicHtml() {
     // 数量降序，再按名字
     return y.n - x.n || String(ypKn(a)).localeCompare(String(ypKn(b)));
   });
-  // 标签
+  // 行
   const rows = list.map(k => {
     // 壶内统计
     const o = pool.stat.get(k) || { n: 0, hi: 0 };
     // 草稿里已选
     const on = p.draft.has(k);
-    // 持有说明
-    const meta = o.n ? `持有 ${o.n}${o.hi ? ` · 高 ${o.hi}` : ''}` : '未持有';
-    // 悬停说明带上 key，方便对日志
-    const tip = `${k} · ${meta}`;
-    // 返回：整个标签可点，再点一次取消
-    return `<button class="chip${on ? ' on' : ''}" data-yp="picktoggle" data-v="${ypEsc(k)}" title="${ypEsc(tip)}">
-      <span class="nm">${ypEsc(ypKn(k))}</span><small class="${o.n ? 'ok' : 'warn'}">${meta}</small>
-    </button>`;
+    // 类型
+    const cat = ypCatLabel(k);
+    // 数值区间
+    const val = ypAffValRange(k);
+    // 悬停预览：数量 + 单条数值
+    const tip = `${ypKn(k)}（${cat}）\n${o.n ? `壶里持有 ${o.n} 条${o.hi ? `，其中高级 ${o.hi} 条` : ''}` : '壶里没有带这条的妖灵'}${val ? `\n单条数值 ${val}` : ''}\n点一下加入目标，再点一次取消`;
+    // 返回
+    return `<div class="pk${on ? ' on' : ''}" data-yp="picktoggle" data-v="${ypEsc(k)}" data-tip="${ypEsc(tip)}">
+      <span class="nm">${ypEsc(ypKn(k))}</span><span class="kd">${cat}</span><span class="qt${o.n ? ' ok' : ''}">${o.n ? `持有 ${o.n}` : '未持有'}</span>
+    </div>`;
   }).join('');
   // 返回
   return `<div class="pickbar">
     <div class="sbox"><span class="sico">⌕</span>
-      <input class="search" data-yp="pickq" placeholder="搜索基础词条（名字 / key）…" value="${ypEsc(p.q)}">
+      <input class="search" data-yp="pickq" placeholder="搜索词条名 / 类型…" value="${ypEsc(p.q)}">
       ${p.q ? '<button class="sclr" data-yp="pickclear" title="清空搜索">×</button>' : ''}
     </div>
-    <div class="filters"><span class="flabel">分类</span>
+    <div class="filters"><span class="flabel">类型</span>
       ${[['all', '全部'], ['off', '攻击'], ['def', '防御'], ['fx', '特效']].map(([v, n]) => `<button class="pill${p.cat === v ? ' on' : ''}" data-yp="pickcat" data-v="${v}">${n}</button>`).join('')}
       <span class="flabel" style="margin-left:auto">共 ${list.length} 条</span>
     </div>
   </div>
   <div class="picklist">${rows || '<div class="empty">没有匹配的基础词条</div>'}</div>`;
 }
-// 特殊词条选择区：化 / 契 / 变 / 诀 / 鸣 / 秘技
+// 特殊词条选择区：全部 / 化 / 契 / 变 / 诀 / 鸣 / 秘技
 function ypPickSpecialHtml() {
   // 状态
   const p = YP.picker;
@@ -7830,64 +7888,57 @@ function ypPickSpecialHtml() {
   const pool = ypTargetPool();
   // 当前底子只取一次，避免每个候选都扫壶
   const base = ypBase();
-  // 子类（鸣单独一类：来源是魂，不是残页）
-  const subs = [['hua', '化'], ['qi', '契'], ['bian', '变'], ['jue', '诀'], ['ming', '鸣'], ['mi', '秘技']];
+  // 子类（「全部」放在最前：搜索时先在整个大分类里找）
+  const subs = [['all', '全部'], ['hua', '化'], ['qi', '契'], ['bian', '变'], ['jue', '诀'], ['ming', '鸣'], ['mi', '秘技']];
   // 当前子类
-  const sub = p.sub;
-  // 当前子类候选
-  let list = pool.special.filter(k => ypTargetKind(k) === sub);
+  const sub = p.sub && p.sub !== '' ? p.sub : 'all';
   // 搜索词
   const q = p.q.trim();
-  // 名字 / key 过滤
-  if (q) list = list.filter(k => ypKn(k).indexOf(q) >= 0 || String(k).indexOf(q) >= 0);
-  // 排序：可写优先，再按名字
+  // 候选：全部 = 所有特殊词条；点了子类才缩小范围
+  let list = sub === 'all' ? pool.special.slice() : pool.special.filter(k => ypTargetKind(k) === sub);
+  // 搜索：名字 / key / 类型名（搜「契」= 全部契）
+  if (q) list = list.filter(k => ypKn(k).indexOf(q) >= 0 || String(k).indexOf(q) >= 0 || ypKindLabel(k).indexOf(q) >= 0);
+  // 排序：有来源的靠前，再按类型、名字
   list.sort((a, b) => {
-    // 可写状态
+    // 来源状态
     const oa = ypPickAvail(a, base), ob = ypPickAvail(b, base);
-    // 先按可写，再按名字
-    return (oa.ok === ob.ok ? 0 : oa.ok ? -1 : 1) || String(ypKn(a)).localeCompare(String(ypKn(b)));
+    // 有来源优先
+    if (oa.ok !== ob.ok) return oa.ok ? -1 : 1;
+    // 同状态按类型名、再按词条名
+    return String(ypKindLabel(a)).localeCompare(String(ypKindLabel(b))) || String(ypKn(a)).localeCompare(String(ypKn(b)));
   });
-  // 默认隐藏缺页；已选的即使缺页也保留；鸣没有「页」的概念，永远全列出来
-  const shown = sub === 'ming' ? list : list.filter(k => p.showLack || p.draft.has(k) || ypPickAvail(k, base).ok);
   // 子类按钮
   const tabs = subs.map(([v, n]) => {
     // 该子类数量
-    const cnt = pool.special.filter(k => ypTargetKind(k) === v).length;
+    const cnt = v === 'all' ? pool.special.length : pool.special.filter(k => ypTargetKind(k) === v).length;
     // 返回
     return `<button class="pill${sub === v ? ' on' : ''}" data-yp="picksub" data-v="${v}">${n}${cnt ? `<small>${cnt}</small>` : ''}</button>`;
   }).join('');
-  // 子类说明
-  const hint = sub === 'jue'
-    ? '<div class="inlinehint">诀按「时机 · 术」命名，搜「火雨」「施放技能时」都能找到；写一条诀要 1 张诀页 + 1 张术页。</div>'
-    : (sub === 'ming'
-      ? '<div class="inlinehint">鸣是魂天生带的词条：残页抽不到，只能把带这条鸣的魂当副灵「夺魂」抢过来（每次 25%，失败只损失魂）。下面标的是壶里带这条鸣的魂有几只。</div>'
-      : '');
-  // 标签
-  const rows = shown.map(k => {
-    // 可写状态
+  // 行：缺来源的整行标红，默认就列出来
+  const rows = list.map(k => {
+    // 来源状态
     const av = ypPickAvail(k, base);
     // 草稿里已选
     const on = p.draft.has(k);
-    // 返回：缺来源的置灰但仍可点选，方便先攒目标
-    return `<button class="chip${on ? ' on' : ''}${av.ok ? '' : ' bad'}" data-yp="picktoggle" data-v="${ypEsc(k)}" title="${ypEsc(k)} · ${ypEsc(av.tip || av.text)}">
-      <span class="nm">${ypEsc(ypKn(k))}</span><small class="${av.ok ? 'ok' : 'bad'}">${ypEsc(av.text)}</small>
-    </button>`;
+    // 类型
+    const kd = ypKindLabel(k);
+    // 悬停预览
+    const tip = `${ypKn(k)}（${kd}）\n${av.tip || av.text}\n点一下加入目标，再点一次取消`;
+    // 返回
+    return `<div class="pk${av.ok ? '' : ' bad'}${on ? ' on' : ''}" data-yp="picktoggle" data-v="${ypEsc(k)}" data-tip="${ypEsc(tip)}">
+      <span class="nm">${ypEsc(ypKn(k))}</span><span class="kd">${kd}</span><span class="qt ${av.ok ? 'ok' : 'bad'}">${ypEsc(av.text)}</span>
+    </div>`;
   }).join('');
-  // 空态文案：鸣和残页的补法不一样
-  const empty = sub === 'ming'
-    ? '<div class="empty">没有匹配的鸣</div>'
-    : `<div class="empty">没有匹配的特殊词条${p.showLack ? '' : '，可勾「显示缺页」查看'}</div>`;
   // 返回
   return `<div class="pickbar">
     <div class="sbox"><span class="sico">⌕</span>
-      <input class="search" data-yp="pickq" placeholder="搜索特殊词条（名字 / key）…" value="${ypEsc(p.q)}">
+      <input class="search" data-yp="pickq" placeholder="搜索词条名 / 类型（如 鸣、诀）…" value="${ypEsc(p.q)}">
       ${p.q ? '<button class="sclr" data-yp="pickclear" title="清空搜索">×</button>' : ''}
     </div>
-    <div class="filters"><span class="flabel">类型</span>${tabs}<span class="flabel" style="margin-left:auto">共 ${shown.length} 条</span></div>
-    ${hint}
-    ${sub === 'ming' ? '' : '<div class="filters"><label class="sw picklack" title="缺页的词条也列出来，方便先攒目标"><input type="checkbox" data-yp="picklack"' + (p.showLack ? ' checked' : '') + '>显示缺页</label></div>'}
+    <div class="filters"><span class="flabel">类型</span>${tabs}<span class="flabel" style="margin-left:auto">共 ${list.length} 条</span></div>
+    ${ypSrcHelpHtml()}
   </div>
-  <div class="picklist">${rows || empty}</div>`;
+  <div class="picklist">${rows || '<div class="empty">没有匹配的特殊词条</div>'}</div>`;
 }
 // 可行结论 + 可展开原因
 // 缺口对应的下一步：能跳到对应块就跳，跳不过去给操作指引
@@ -9501,7 +9552,7 @@ function ypTipInit() {
   // id
   t.id = 'ypht';
   // 固定定位 + 视口坐标；pointer-events 关掉避免挡住点击
-  t.style.cssText = 'position:fixed;z-index:2147483000;display:none;padding:8px 10px;border-radius:8px;background:#252232;border:1px solid #4a455e;color:#ddd9e8;font:12px/1.5 "Microsoft YaHei",sans-serif;box-shadow:0 6px 18px rgba(0,0,0,.45);white-space:normal;word-break:break-word;pointer-events:none';
+  t.style.cssText = 'position:fixed;z-index:2147483000;display:none;padding:8px 10px;border-radius:8px;background:#252232;border:1px solid #4a455e;color:#ddd9e8;font:12px/1.5 "Microsoft YaHei",sans-serif;box-shadow:0 6px 18px rgba(0,0,0,.45);white-space:pre-line;word-break:break-word;pointer-events:none';
   // 挂到 body
   document.body.appendChild(t);
 }
@@ -9558,7 +9609,7 @@ function ypClick(e) {
   // 值
   const v = el.getAttribute('data-v') || '';
   // 输入 / 下拉交给 input / change
-  if (act === 'q' || act === 'pickq' || act === 'picklack' || act === 'apt' || act === 'kind' || act === 'sp' || act === 'limit' || act === 'base' || act === 'host' || act === 'plan' || act === 'preset' || act === 'presetname' || act === 'guardon' || act === 'guard' || act === 'paste' || act === 'tuohost') return;
+  if (act === 'q' || act === 'pickq' || act === 'apt' || act === 'kind' || act === 'sp' || act === 'limit' || act === 'base' || act === 'host' || act === 'plan' || act === 'preset' || act === 'presetname' || act === 'guardon' || act === 'guard' || act === 'paste' || act === 'tuohost') return;
   // 实验执行中：只允许收起 / 展开面板（关面板会在下一帧中止实验并还原快照）
   if (YP.expBusy && act !== 'expprobe' && act !== 'mini' && act !== 'close') return;
   // 分发
@@ -9569,15 +9620,8 @@ function ypClick(e) {
       YP.picker.open = true;
       // 入口决定 Tab
       YP.picker.tab = v === 'special' ? 'special' : 'basic';
-      // 清搜索与筛选
-      YP.picker.q = ''; YP.picker.cat = 'all'; YP.picker.sub = 'hua'; YP.picker.showLack = false;
-      // 特殊入口默认落到第一个有货的子类，避免一进来是空列表
-      if (YP.picker.tab === 'special') {
-        // 候选池
-        const pool0 = ypTargetPool();
-        // 第一个有货的子类
-        YP.picker.sub = ['hua', 'qi', 'bian', 'jue', 'ming', 'mi'].find(x => pool0.special.some(k => ypTargetKind(k) === x)) || 'hua';
-      }
+      // 清搜索与筛选：子类回到「全部」，进来先看整个大分类
+      YP.picker.q = ''; YP.picker.cat = 'all'; YP.picker.sub = 'all'; YP.picker.help = false;
       // 草稿 = 当前目标
       YP.picker.draft = new Set(YP.targets);
       // 重画
@@ -9603,26 +9647,28 @@ function ypClick(e) {
     case 'picktab': {
       // Tab
       YP.picker.tab = v === 'special' ? 'special' : 'basic';
-      // 换 Tab 清搜索
+      // 换 Tab 清搜索与子类，回到「全部」，搜索时先在整个大分类里找
       YP.picker.q = '';
-      // 切到特殊时默认落到第一个有货的子类
-      if (YP.picker.tab === 'special') {
-        // 候选池
-        const pool0 = ypTargetPool();
-        // 第一个有货的子类
-        YP.picker.sub = ['hua', 'qi', 'bian', 'jue', 'ming', 'mi'].find(x => pool0.special.some(k => ypTargetKind(k) === x)) || 'hua';
-      }
+      // 子类回到全部
+      YP.picker.sub = 'all';
       // 重画
       ypRender();
       // 结束
       return;
     }
-    // 切特殊子类
+    // 切特殊子类：只缩小范围，不清搜索词（搜索→点小分类 = 继续细化）
     case 'picksub': {
       // 子类
-      YP.picker.sub = v || 'hua';
-      // 清搜索
-      YP.picker.q = '';
+      YP.picker.sub = v || 'all';
+      // 重画
+      ypRender();
+      // 结束
+      return;
+    }
+    // 展开 / 收起「这些特殊词条怎么获得」
+    case 'pickhelp': {
+      // 切换
+      YP.picker.help = !YP.picker.help;
       // 重画
       ypRender();
       // 结束
@@ -9660,15 +9706,10 @@ function ypClick(e) {
       if (pd.has(v)) pd.delete(v); else pd.add(v);
       // 就地更新标签选中态
       if (el && el.classList) el.classList.toggle('on', pd.has(v));
-      // 更新标题计数
+      // 更新标题栏的已选摘要
       const cnt = document.querySelector('[data-yp-pickn]');
       // 有就更新
-      if (cnt) {
-        // 基础数量
-        const nb = [...pd].filter(k => !ypIsSpecial(k)).length;
-        // 文案
-        cnt.innerHTML = `已选 <b>${pd.size}</b><small>基础 ${nb} · 特殊 ${pd.size - nb}</small>`;
-      }
+      if (cnt) cnt.innerHTML = ypPickSelTx();
       // 保存按钮文案跟随数量变化，语义始终明确
       const btn = document.querySelector('[data-yp-pickbtn]');
       // 有就更新
@@ -10234,8 +10275,6 @@ function ypChange(e) {
   if (!el || !el.getAttribute) return;
   // 动作
   const act = el.getAttribute('data-yp');
-  // 选择器：显示缺页
-  if (act === 'picklack') { YP.picker.showLack = !!el.checked; ypRender(); return; }
   // 拓印目标灵器下拉
   if (act === 'tuohost') {
     // 记住目标
@@ -10482,19 +10521,25 @@ function ypInit() {
     // 点别处关掉固定
     if (YP.tipPin) { YP.tipPin = null; ypTipHide(); }
   }, true);
-  // 悬浮显示
+  // 悬浮显示（徽标 + 词条选择器里带 data-tip 的行）
   document.addEventListener('mouseover', e => {
-    // 徽标
-    const h = e.target && e.target.closest ? e.target.closest('#yfp .help') : null;
+    // 目标元素
+    const h = e.target && e.target.closest ? (e.target.closest('#yfp .help') || e.target.closest('#yfp [data-tip]')) : null;
     // 没被点击固定才跟随
     if (h && YP.tipPin !== h) ypTipShow(h);
   });
   // 移出隐藏
   document.addEventListener('mouseout', e => {
-    // 徽标
-    const h = e.target && e.target.closest ? e.target.closest('#yfp .help') : null;
+    // 目标元素
+    const h = e.target && e.target.closest ? (e.target.closest('#yfp .help') || e.target.closest('#yfp [data-tip]')) : null;
+    // 没命中就不管
+    if (!h) return;
+    // 只在同一个元素内部移动（子元素之间）时不隐藏，避免闪烁
+    const to = e.relatedTarget;
+    // 还在同一个元素里
+    if (to && h.contains(to)) return;
     // 固定的不隐藏
-    if (h && YP.tipPin !== h) ypTipHide();
+    if (YP.tipPin !== h) ypTipHide();
   });
   // 事件委托
   document.addEventListener('click', e => { const r = document.getElementById('yfp'); if (r && r.contains(e.target)) ypClick(e); });

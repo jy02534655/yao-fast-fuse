@@ -424,7 +424,8 @@ function ypIsSpecial(k) {
   return ypTargetKind(k) !== 'basic';
 }
 // 特殊词条当前能不能写：诀看 jt+js 两类普通页；其余看自身普通残页
-function ypPickAvail(k, base0) {
+// mingMap：可选的「鸣 -> 魂只数」预统计结果，批量判定时传入以避免逐条扫壶
+function ypPickAvail(k, base0, mingMap) {
   // 分类
   const t = ypTargetKind(k);
   // 底子已经带这条：不需要再消耗残页；批量调用时由外部传入，避免重复扫壶
@@ -433,8 +434,8 @@ function ypPickAvail(k, base0) {
   if (base && base.sk.some(x => x.k === k && (!ypHiReq(k) || x.hi))) return { ok: true, text: '底子已带', cls: '' };
   // 鸣：来源是魂（夺魂），跟残页无关
   if (t === 'ming') {
-    // 壶里带这条鸣的魂有几只
-    const n = ypMingSoulN(k, base);
+    // 壶里带这条鸣的魂有几只：有预统计就直接读，没有才扫壶
+    const n = mingMap ? (mingMap.get(k) || 0) : ypMingSoulN(k, base);
     // 有魂就能夺魂，没有只能先去打魂；短文案避免整屏重复长句，完整说明放悬停
     return n > 0
       ? { ok: true, text: `魂 ${n} 只`, cls: '', tip: `壶里带这条鸣的魂 ${n} 只，可当副灵夺魂（每次 25%，失败只损失魂）` }
@@ -4547,6 +4548,25 @@ function ypMingSoulN(k, base) {
   // 复用扫壶
   return ypMingSouls(k, base).length;
 }
+// 一次扫壶，统计每条鸣有多少只可夺魂的魂（批量判定时避免逐条扫壶）
+function ypMingCountMap(base) {
+  // 结果：鸣 key -> 魂只数
+  const m = new Map();
+  // 没有账号数据
+  if (typeof A === 'undefined' || !A || !A.yao || !A.yao.pot) return m;
+  // 扫一遍壶
+  for (const s of A.yao.pot) {
+    // 排除非魂、当前底子与誓约之魂
+    if (!ypIsSoul(s) || (base && s.id === base.id) || s.bind) continue;
+    // 逐条词条
+    for (const x of (s.sk || [])) {
+      // 只统计鸣
+      if (ypIsMing(x.k)) m.set(x.k, (m.get(x.k) || 0) + 1);
+    }
+  }
+  // 返回
+  return m;
+}
 // 枚举全部鸣（YAO_MI 里 kind=ming）；读不到表返回空
 function ypAllMingKeys() {
   // 表不存在返回空
@@ -4696,6 +4716,27 @@ function ypGradFinish(reason) {
   // 重画
   ypRender();
 }
+// 重置毕业状态：读档 / 重新开始时清掉所有会话态
+function ypGradReset() {
+  // 状态
+  const G = YP.grad;
+  // 令牌 +1：已排队的一步直接作废
+  G.tok++;
+  // 清定时器
+  if (G.timer) { clearTimeout(G.timer); G.timer = 0; }
+  // 运行态
+  G.on = false; G.paused = false; G.phase = '';
+  // 底子与计划
+  G.baseId = ''; G.name = ''; G.ling = []; G.qi = ''; G.mings = [];
+  // 进度
+  G.mingDone = []; G.mingFail = []; G.steps = 0;
+  // 资源计数
+  G.used = { pages: 0, hi: 0, soul: 0, jade: 0, gold: 0 };
+  // 夺魂计数
+  G.soulTry = 0; G.soulOk = 0; G.soulFail = 0;
+  // 结束态
+  G.stop = ''; G.imbued = ''; G.result = null; G.finalSk = null; G.upShort = 0; G.paint = 0;
+}
 // 夺魂前资源安全阀：返回 true 表示已停
 function ypGradGuard() {
   // 安全阀关
@@ -4773,12 +4814,12 @@ function ypGradUp(G, base) {
   const P = ypPages();
   // 有高级残页的那条
   const able = lo.find(x => P[x.k] && (P[x.k][1] || 0) > 0);
-  // 高级残页用完：记下来但不阻断，继续夺魂
-  if (!able) { G.upShort = lo.length; G.phase = 'soul'; return true; }
+  // 高级残页用完：不能带着普通灵技入器，直接收尾并保留底子
+  if (!able) { G.upShort = lo.length; ypGradFinish(`有 ${lo.length} 条灵技缺高级残页，已停止（底子未入器）`); return false; }
   // 升一条
   const r = yaoBook(base.id, able.k, 1);
-  // 游戏拒绝：记下来继续
-  if (r && r.err) { G.upShort = lo.length; G.phase = 'soul'; return true; }
+  // 游戏拒绝：同样不能假装升满，直接收尾
+  if (r && r.err) { G.upShort = lo.length; ypGradFinish('升高级被拒：' + r.err + '；已停止（底子未入器）'); return false; }
   // 计数：高级残页
   G.used.pages++; G.used.hi++;
   // 壶内容变了
@@ -4792,27 +4833,34 @@ function ypGradSoul(G, base) {
   for (const k of G.mings) if (!G.mingDone.includes(k) && base.sk.some(x => x.k === k)) G.mingDone.push(k);
   // 还没处理的鸣
   const todo = G.mings.filter(k => !G.mingDone.includes(k));
-  // 都处理完了 → 入器
-  if (!todo.length) { G.phase = 'imbue'; return true; }
-  // 秘技满 4 条即停（用户要求）
-  if (ypMiN(base) >= 4) {
-    // 逐条记原因
-    for (const k of todo) G.mingFail.push({ k, why: '秘技已满 4 条' });
-    // 进入入器
+  // 都处理完了：有失败鸣就不入器
+  if (!todo.length) {
+    // 缺鸣：保留底子，说明未入器
+    if (G.mingFail.length) { ypGradFinish(`有 ${G.mingFail.length} 条鸣未拿到，已停止（底子未入器）`); return false; }
+    // 全部拿到才进下一步
     G.phase = 'imbue';
     // 继续
     return true;
   }
+  // 秘技满 4 条：再补也补不进，直接收尾
+  if (ypMiN(base) >= 4) {
+    // 逐条记原因
+    for (const k of todo) G.mingFail.push({ k, why: '秘技已满 4 条' });
+    // 不入器
+    ypGradFinish(`秘技已满 4 条，仍有 ${todo.length} 条鸣未拿到；已停止（底子未入器）`);
+    // 结束
+    return false;
+  }
   // 总条数满
   const cap = ypCapN(base);
-  // 到上限：加不进新鸣
+  // 到上限：加不进新鸣，直接收尾
   if (base.sk.length >= cap) {
     // 逐条记原因
     for (const k of todo) G.mingFail.push({ k, why: `总条数已到 ${cap} 条上限` });
-    // 进入入器
-    G.phase = 'imbue';
-    // 继续
-    return true;
+    // 不入器
+    ypGradFinish(`总条数已到 ${cap} 条上限，仍有 ${todo.length} 条鸣未拿到；已停止（底子未入器）`);
+    // 结束
+    return false;
   }
   // 当前要抢的鸣
   const ming = todo[0];
@@ -4823,7 +4871,7 @@ function ypGradSoul(G, base) {
   // 安全阀
   if (ypGradGuard()) return false;
   // 次数上限
-  if (G.soulTry >= 60) { ypGradFinish('夺魂超过 60 次仍未补满'); return false; }
+  if (G.soulTry >= 60) { ypGradFinish('夺魂超过 60 次仍未补满；已停止（底子未入器）'); return false; }
   // 夺魂前资源
   const j0 = A.yao.jade, g0 = S.gold;
   // 真炼：魂当副灵，结果永远是主灵副本
@@ -4835,7 +4883,7 @@ function ypGradSoul(G, base) {
   // 实际扣的金币
   G.used.gold += Math.max(0, g0 - S.gold);
   // 出错
-  if (!r || r.err) { ypGradFinish('夺魂失败：' + ((r && r.err) || '未知错误')); return false; }
+  if (!r || r.err) { ypGradFinish('夺魂失败：' + ((r && r.err) || '未知错误') + '；已停止（底子未入器）'); return false; }
   // 换底子 id（旧主灵已被移除）
   G.baseId = r.child.id;
   // 壶内容变了
@@ -4869,6 +4917,22 @@ function ypGradImbue(G, base) {
   const host = (YP.hostId && hosts.find(x => x.id === YP.hostId)) || hosts[0];
   // 没有宿主
   if (!host) { ypGradFinish('没有可入器的白装宿主（武器 / 戒指 / 护符）'); return false; }
+  // 入器前复核：缺高级灵技 / 缺鸣 / 缺契都不入器，保住底子
+  const missLing = G.ling.filter(k => !base.sk.some(x => x.k === k && x.hi));
+  // 目标鸣是否都已拿到
+  const missMing = G.mings.filter(k => !base.sk.some(x => x.k === k));
+  // 契是否已写入
+  const missQi = G.qi && !base.sk.some(x => x.k === G.qi);
+  // 拼复核说明
+  const miss = [];
+  // 缺高级
+  if (missLing.length) miss.push(`缺高级灵技 ${missLing.map(k => ypKn(k)).join('、')}`);
+  // 缺鸣
+  if (missMing.length) miss.push(`缺鸣 ${missMing.map(k => ypKn(k)).join('、')}`);
+  // 缺契
+  if (missQi) miss.push(`缺契 ${ypKn(G.qi)}`);
+  // 有缺口就停止
+  if (miss.length) { ypGradFinish(`入器前复核未通过：${miss.join('；')}；已停止（底子未入器）`); return false; }
   // 魂玉需求
   const need = (typeof YAO_BAL !== 'undefined' && YAO_BAL.jade && YAO_BAL.jade.imbue) || 10;
   // 魂玉不够
@@ -4968,6 +5032,22 @@ function ypGradStart() {
   const plan = ypGradPlan(base);
   // 一条灵技都没有
   if (!plan.ling.length) { YP.note = '没有可写的灵技：先勾选目标，或准备一些普通残页'; YP.noteKind = 'bad'; ypRender(); return; }
+  // 宿主：入器需要一件可用的白装宿主
+  const hosts = ypHosts();
+  // 指定宿主还在就用指定的，否则用第一件（与实际入器逻辑保持一致）
+  const host = (YP.hostId && hosts.find(x => x.id === YP.hostId)) || hosts[0] || null;
+  // 没有宿主就别开跑，避免跑完才发现无法入器
+  if (!host) { YP.note = '没有可入器的白装宿主（武器 / 戒指 / 护符 / 副手），请先准备一件'; YP.noteKind = 'bad'; ypRender(); return; }
+  // 契页：毕业模板需要 1 条契
+  if (!plan.qi) { YP.note = '没有可写的契（缺少契页），无法开始一键毕业'; YP.noteKind = 'bad'; ypRender(); return; }
+  // 残页表
+  const P = ypPages();
+  // 选中的契没有普通残页
+  if (!P[plan.qi] || !(P[plan.qi][0] > 0)) { YP.note = `契「${ypKn(plan.qi)}」没有普通残页，无法开始一键毕业`; YP.noteKind = 'bad'; ypRender(); return; }
+  // 每条目标鸣都要有可夺魂的魂，否则开跑后必然卡在补鸣
+  const noSoul = plan.mings.filter(k => !ypMingSouls(k, base).length);
+  // 缺魂就列出名字，让用户先准备
+  if (noSoul.length) { YP.note = `这些鸣壶里没有魂：${noSoul.map(k => ypKn(k)).join('、')}；先准备带鸣的魂，或取消这些目标`; YP.noteKind = 'bad'; ypRender(); return; }
   // 重置状态
   G.on = true; G.paused = false; G.phase = 'ling'; G.tok++;
   // 底子与计划
@@ -5059,19 +5139,30 @@ function ypGradBox() {
   const noSoul = ms.filter(x => !x.n);
   // 残页表
   const P = ypPages();
+  // 宿主候选：与 ypGradStart 的检查保持一致
+  const hosts = ypHosts();
+  // 有可用宿主
+  const hostOk = !!((YP.hostId && hosts.find(x => x.id === YP.hostId)) || hosts[0]);
+  // 契有普通残页
+  const qiOk = !!(plan.qi && P[plan.qi] && (P[plan.qi][0] || 0) > 0);
+  // 启动前置条件是否满足
+  const blocked = !hostOk || !qiOk || noSoul.length > 0;
   // 灵技里缺普通残页的
   const noPage = plan.ling.filter(k => !base.sk.some(x => x.k === k) && !(P[k] && (P[k][0] || 0) > 0));
   // 灵技名
   const lingTx = plan.ling.map(k => ypKn(k)).join('、');
   // 返回
-  return `<div class="box ${(!short && plan.qi && !noSoul.length && !noPage.length) ? 'good' : 'warn'}" id="yp-grad">
+  return `<div class="box ${(!short && qiOk && !noSoul.length && !noPage.length) ? 'good' : 'warn'}" id="yp-grad">
     <div class="t">一键毕业：12 灵技 → 1 契 → 升高级 → 夺魂补鸣 → 入器</div>
     <div class="d">底子 <b>${ypEsc(yaoName(base))}</b>；计划 ${plan.ling.length} 条灵技${plan.qi ? ` + 1 契（${ypEsc(ypKn(plan.qi))}）` : '（没有可用契）'} + ${plan.mings.length} 鸣</div>
     <div class="hint">灵技：${ypEsc(lingTx || '—')}${short ? `（候选不足，还差 ${short} 条）` : ''}</div>
     ${plan.mings.length ? `<div class="hint">鸣：${ms.map(x => `${ypEsc(ypKn(x.k))}${x.n ? `（魂 ${x.n} 只）` : '（壶里没有魂）'}`).join(' · ')}</div>` : '<div class="hint">还没选目标鸣：去「1 目标」勾选，或准备好带鸣的魂</div>'}
     ${plan.room < 3 ? `<div class="hint" style="color:#f0d070">底子已有秘技占格，本次最多补 ${plan.room} 条鸣</div>` : ''}
+    ${!hostOk ? '<div class="hint" style="color:#ffb0b0">没有可入器的白装宿主（武器 / 戒指 / 护符 / 副手），请先准备一件</div>' : ''}
+    ${!qiOk ? '<div class="hint" style="color:#ffb0b0">没有可写的契（缺少契页），无法开始一键毕业</div>' : ''}
+    ${noSoul.length ? `<div class="hint" style="color:#ffb0b0">缺魂：${ypEsc(noSoul.map(x => ypKn(x.k)).join('、'))}；先准备带鸣的魂，或取消这些目标</div>` : ''}
     ${noPage.length ? `<div class="hint" style="color:#ffb0b0">缺普通残页：${ypEsc(noPage.map(k => ypKn(k)).join('、'))}</div>` : ''}
-    <div class="row"><button class="btn pri" data-yp="gradstart">开始一键毕业</button><span class="hint">按顺序自动跑，结束给汇总；可随时停止</span></div>
+    <div class="row"><button class="btn pri" data-yp="gradstart"${blocked ? ' disabled' : ''}>开始一键毕业</button><span class="hint">按顺序自动跑，结束给汇总；可随时停止</span></div>
   </div>`;
 }
 // 过程页的毕业进度
@@ -7637,8 +7728,10 @@ function ypStepTarget() {
   const selSpecial = sel.filter(k => ypIsSpecial(k));
   // 当前底子只取一次，避免批量判断重复扫壶
   const baseNow = ypBase();
+  // 鸣 -> 魂只数只扫一遍壶，供可写数量与已选标签复用
+  const mingMap = ypMingCountMap(baseNow);
   // 可写的特殊词条数量
-  const spOk = pool.special.filter(k => ypPickAvail(k, baseNow).ok).length;
+  const spOk = pool.special.filter(k => ypPickAvail(k, baseNow, mingMap).ok).length;
   // 种族列表
   const sps = typeof yaoSpecies === 'function' ? Object.values(yaoSpecies()).filter(s => !s.ming) : [];
   // 种族选项
@@ -7683,8 +7776,8 @@ function ypStepTarget() {
     </div>
     <div class="hint">基础来自装备 / 壶内，特殊按残页写入。</div>
     ${sel.length ? `<div class="tgtgroups">
-      ${selBasic.length ? `<div class="tgtgroup"><div class="tgthead"><span>基础</span><b class="n">${selBasic.length}</b></div><div class="chipwrap">${selBasic.map(k => ypTargetChip(k, stat)).join('')}</div></div>` : ''}
-      ${selSpecial.length ? `<div class="tgtgroup"><div class="tgthead"><span>特殊</span><b class="n">${selSpecial.length}</b></div><div class="chipwrap">${selSpecial.map(k => ypTargetChip(k, stat)).join('')}</div></div>` : ''}
+      ${selBasic.length ? `<div class="tgtgroup"><div class="tgthead"><span>基础</span><b class="n">${selBasic.length}</b></div><div class="chipwrap">${selBasic.map(k => ypTargetChip(k, stat, baseNow, mingMap)).join('')}</div></div>` : ''}
+      ${selSpecial.length ? `<div class="tgtgroup"><div class="tgthead"><span>特殊</span><b class="n">${selSpecial.length}</b></div><div class="chipwrap">${selSpecial.map(k => ypTargetChip(k, stat, baseNow, mingMap)).join('')}</div></div>` : ''}
     </div>` : `<div class="box"><div class="t">还没有目标</div><div class="d">点上面的按钮添加，或把装备描述整段粘到左上角（基础属性行、特殊词条名、鸣的名字都能识别）。</div></div>`}
   </div>
   <div>
@@ -7995,13 +8088,13 @@ function ypTargetPool() {
   return { basic, special, stat, pages };
 }
 // 已选目标的一个标签：基础可切档位，特殊显示类型与缺页状态，右侧删除
-function ypTargetChip(k, stat) {
+function ypTargetChip(k, stat, base, mingMap) {
   // 是否基础词条
   const basic = ypTargetKind(k) === 'basic';
   // 壶内统计
   const o = stat.get(k) || { n: 0, hi: 0 };
-  // 特殊词条的可写状态
-  const av = basic ? null : ypPickAvail(k);
+  // 特殊词条的可写状态：复用外部底子与鸣统计，避免每颗标签重复扫壶
+  const av = basic ? null : ypPickAvail(k, base, mingMap);
   // 悬停说明：基础看持有量，特殊看残页需求
   const tip = basic
     ? `${o.n ? `持有 ${o.n}` : '未持有'}${o.hi ? ` · 高 ${o.hi}` : ''}`
@@ -8172,14 +8265,20 @@ function ypPickSpecialHtml() {
   let list = sub === 'all' ? pool.special.slice() : pool.special.filter(k => ypTargetKind(k) === sub);
   // 搜索：名字 / key / 类型名（搜「契」= 全部契）
   if (q) list = list.filter(k => ypKn(k).indexOf(q) >= 0 || String(k).indexOf(q) >= 0 || ypKindLabel(k).indexOf(q) >= 0);
+  // 鸣 -> 魂只数只扫一遍壶，排序与行渲染共用
+  const mingMap = ypMingCountMap(base);
+  // 逐条预计算来源状态：排序比较器里只读结果，不再扫壶
+  const avMap = new Map();
+  // 逐条候选
+  for (const k of list) avMap.set(k, ypPickAvail(k, base, mingMap));
   // 排序：已选中的排最前，其次有来源的，再按类型、名字
   list.sort((a, b) => {
     // 已选优先
     const sa = p.draft.has(a) ? 0 : 1, sb = p.draft.has(b) ? 0 : 1;
     // 选中状态不同
     if (sa !== sb) return sa - sb;
-    // 来源状态
-    const oa = ypPickAvail(a, base), ob = ypPickAvail(b, base);
+    // 来源状态：直接读预计算结果
+    const oa = avMap.get(a), ob = avMap.get(b);
     // 有来源优先
     if (oa.ok !== ob.ok) return oa.ok ? -1 : 1;
     // 同状态按类型名、再按词条名
@@ -8194,8 +8293,8 @@ function ypPickSpecialHtml() {
   }).join('');
   // 行：缺来源的整行标红，默认就列出来
   const rows = list.map(k => {
-    // 来源状态
-    const av = ypPickAvail(k, base);
+    // 来源状态：直接读预计算结果
+    const av = avMap.get(k);
     // 草稿里已选
     const on = p.draft.has(k);
     // 类型
@@ -8300,8 +8399,10 @@ function ypSpecialCheckHtml() {
   const P = ypPages();
   // 当前底子只取一次
   const base = ypBase();
+  // 鸣 -> 魂只数只扫一遍壶，供可写判断与行内计数复用
+  const mingMap = ypMingCountMap(base);
   // 是否全部可写
-  const allOk = list.every(k => ypPickAvail(k, base).ok);
+  const allOk = list.every(k => ypPickAvail(k, base, mingMap).ok);
   // 行
   const rows = list.map(k => {
     // 分类
@@ -8318,7 +8419,8 @@ function ypSpecialCheckHtml() {
       ok = true;
     } else if (kind === 'ming') {
       // 鸣：不带「页」，只看壶里有没有带这条鸣的魂
-      const n = ypMingSoulN(k, base);
+      // 该鸣的魂数直接读预统计，避免逐条扫壶
+      const n = mingMap.get(k) || 0;
       // 文案
       need = '带该鸣的魂 1 只（夺魂）';
       have = `壶里 ${n} 只`;
@@ -10879,6 +10981,22 @@ function ypInit() {
       YP.mc = null; YP.mcKey = ''; YP.arm = '';
       // 清拓印状态：旧存档的灵器 / 料 id 都不能再用
       YP.tuoHost = ''; YP.tuoArm = ''; YP.tuoArmAt = 0; YP.tuoNote = ''; YP.tuoBusy = false; YP.tuoCool = 0;
+      // 一键毕业会话态全部作废：底子 id、阶段与汇总都可能指向旧存档
+      ypGradReset();
+      // 关闭选择器并清草稿，避免旧目标草稿写回新存档
+      YP.picker.open = false; YP.picker.draft = new Set();
+      // 搜索与筛选也回到默认
+      YP.picker.q = ''; YP.picker.cat = 'all'; YP.picker.sub = 'all'; YP.picker.help = false;
+      // 刚合成魂的保留集不能跨存档复用
+      YP.soulPin.clear();
+      // 魂管理的待确认与按魂名选择一并收起
+      YP.soulArm = ''; YP.soulSp = ''; YP.soulN = 0;
+      // 批命直写作业显式作废：令牌 +1 让已排队的 tick 直接 return
+      ypBookTok++;
+      // 清进度与询问态
+      YP.bw = 0; YP.bwN = 0; YP.bwAsk = false; ypBookJob = null;
+      // 不可逆确认态与倒计时一起清掉
+      ypArmClear();
       // 显式置脏：读档后壶整体换了，顺手清掉 ypPotTouch 的旧哈希，避免第一次渲染拿旧值做判断
       ypPotTouchFull = '';
       // 让壶指纹也失效

@@ -5555,20 +5555,32 @@ function ypFarm(v) {
     const k = arg;
     // 神兽表
     const T = (typeof MYTH !== 'undefined' && MYTH) ? MYTH[k] : null;
-    // 这只神兽的最佳层（该界最低的逢十层）
+    // 这只神兽的起始层（该界最低的逢十层）
     const bestFloor = ypMythFloorOf(k);
-    // 目标层：手填层与最佳层取大，避免填低了神兽根本不出现
-    const floor = YP.riftFloor > 0 ? Math.max(bestFloor, YP.riftFloor) : bestFloor;
     // 当前能进的最高层
-    const max = (typeof riftPickMax === 'function') ? riftPickMax() : floor;
-    // 上限不够
-    if (max < floor) { YP.note = `「${T ? T.n : k}」只在传奇秘境 ${floor} 层以上出现，你现在最高只能进 ${max} 层；先把秘境纪录推上去`; YP.noteKind = 'bad'; ypRender(); return; }
+    const max = ypRiftMaxNow();
     // 许愿是否成功（没击败过会失败）
     let wished = false;
-    // 设心愿
+    // 先设心愿：满格换目标也能立刻算成就绪
     if (typeof mythSetWish === 'function') wished = mythSetWish(k);
-    // 把层数调到这只神兽所在的界
-    if (typeof S !== 'undefined' && S && S.rift) S.rift.pick = Math.min(max, Math.max(floor, S.rift.pick || 0));
+    // 心愿是否已满
+    const wishReady = ypMythReadyFor(k);
+    // 自动推荐 / 手动覆盖
+    let floor = YP.riftFloor > 0 ? YP.riftFloor : ypOptimalRiftFloor(k);
+    // 低于目标界：抬到起始层，否则目标根本不会出现
+    if (floor < bestFloor) floor = bestFloor;
+    // 超过上限就按上限算
+    if (floor > max) floor = max;
+    // 上限不够
+    if (max < bestFloor && !wishReady) { YP.note = `「${T ? T.n : k}」只在传奇秘境 ${bestFloor} 层以上出现，你现在最高只能进 ${max} 层；先把秘境纪录推上去`; YP.noteKind = 'bad'; ypRender(); return; }
+    // 层数来源
+    const bestNow = ypRiftBestNow();
+    // 四象深层
+    const deep4 = !!(T && T.realm >= 4 && bestNow >= 150);
+    // 来源文案
+    const floorWhy = YP.riftFloor > 0 ? '手动覆盖' : (wishReady ? '心愿已就绪，取最高稳定层' : (deep4 ? '四象深层：权重固定，真身 / 结晶 / 经验更多' : '目标界起始层，权重最高'));
+    // 把层数调到目标层
+    if (typeof S !== 'undefined' && S && S.rift) S.rift.pick = Math.min(max, Math.max(1, floor));
     // 存档
     ypSaveGame();
     // 先关面板，再打开秘境面板
@@ -5576,8 +5588,8 @@ function ypFarm(v) {
     // 打开秘境
     if (typeof openRift === 'function') openRift();
     // 说明（面板已关，这条提示下次打开还能看到）
-    YP.note = wished ? `已把心愿设为「${T ? T.n : k}」并把层数调到 ${floor} 层：每通关一层传奇秘境心愿 +1，满 10 格后下一个守护者必是它`
-      : `已把秘境层数调到 ${floor} 层；还没击败过「${T ? T.n : k}」，不能许愿，先刷到它一次再回来设心愿`;
+    YP.note = wished ? `已把心愿设为「${T ? T.n : k}」并把层数调到 ${floor} 层（${floorWhy}）：每通关一层传奇秘境心愿 +1，满 10 格后下一个守护者必是它`
+      : `已把秘境层数调到 ${floor} 层（${floorWhy}）；还没击败过「${T ? T.n : k}」，不能许愿，先刷到它一次再回来设心愿`;
     // 颜色
     YP.noteKind = wished ? 'good' : 'warn';
     // 结束
@@ -5934,26 +5946,145 @@ function ypUltraBox() {
     <div class="hint">复用官方终焉入口与团本引擎：首领之间的继续是官方自带的（几秒后自动继续）；本模组只补「一局打完后自动再开一局」。首通结局会停一局，避免跳过剧情。</div>
   </div>`;
 }
-// 秘境层数设置 + 每个神兽最佳层数的固定表
+// 当前角色最高秘境层 / 可挑战上限（官方 riftBest / riftPickMax，角色级）
+function ypRiftBestNow() {
+  // 有官方函数就用官方口径
+  if (typeof riftBest === 'function') return Math.max(0, Math.floor(riftBest() || 0));
+  // 退回存档字段：新规则 best2，旧规则 best
+  const r = (typeof S !== 'undefined' && S && S.rift) ? S.rift : {};
+  // 新规则标记
+  const nr = (typeof isNewRules === 'function') ? isNewRules() : true;
+  // 记录值
+  return Math.max(0, Math.floor((nr ? r.best2 : r.best) || 0));
+}
+// 可挑战上限：官方允许比最高纪录高 1 层
+function ypRiftMaxNow() {
+  // 官方函数优先
+  if (typeof riftPickMax === 'function') return Math.max(1, Math.floor(riftPickMax() || 1));
+  // 退回最高 +1
+  return Math.max(1, ypRiftBestNow() + 1);
+}
+// 心愿是否已满：满 10 格且击败过这只神兽，下一只够格守护者必是它
+function ypMythReadyFor(k) {
+  // 数据不全
+  if (!k || typeof MYTH === 'undefined' || !MYTH[k] || typeof mythWish !== 'function' || typeof mythAcc !== 'function') return false;
+  // 心愿
+  const w = mythWish();
+  // 需要格数
+  const need = (typeof MYTH_BAL === 'object' && MYTH_BAL && MYTH_BAL.wish) ? MYTH_BAL.wish.need : 10;
+  // 击败记录
+  const kills = mythAcc().kills || {};
+  // 满格且击败过才算就绪
+  return !!(w && w.k === k && w.n >= need && kills[k] > 0);
+}
+// 普通掉落封顶层：官方 RULES2.rift.capFloor（默认 46，等效第 100 阶段）
+function ypRiftCapFloor() {
+  // 官方配置
+  const c = (typeof RULES2 === 'object' && RULES2 && RULES2.rift && RULES2.rift.capFloor) || 46;
+  // 至少 1 层
+  return Math.max(1, Math.floor(c));
+}
+// 单只神兽的最优层：心愿就绪取最高稳定层；四象 150+ 取最高；其他界取起始层
+function ypOptimalRiftFloor(k) {
+  // 当前最高 / 可挑战
+  const best = ypRiftBestNow(), max = ypRiftMaxNow();
+  // 不是神兽：取普通掉落封顶层，封顶后只多结晶 / 巅峰经验
+  const gate = (typeof MYTH !== 'undefined' && MYTH && MYTH[k]) ? ypMythFloorOf(k) : 0;
+  // 没目标
+  if (!gate) return Math.max(1, Math.min(best || 1, ypRiftCapFloor()));
+  // 心愿已就绪：目标必出，越高越赚（真身、结晶、巅峰经验）
+  if (ypMythReadyFor(k)) return Math.max(gate, Math.min(best || gate, max));
+  // 四象：140 起权重固定，150 起 30% 真身（收魂 16%、双倍神话掉落），取最高稳定层
+  if (MYTH[k].realm >= 4 && best >= 150) return Math.min(best, max);
+  // 其他界：起始层权重最高
+  return gate;
+}
+// 方案页展示用：当前最高 + 推荐层 + 依据（多目标取最高起始层）
+function ypRiftInfo() {
+  // 最高 / 可挑战
+  const best = ypRiftBestNow(), max = ypRiftMaxNow();
+  // 普通掉落封顶层
+  const cap = ypRiftCapFloor();
+  // 目标列表（去重）
+  const targets = [];
+  // 当前心愿目标
+  const w = (typeof mythWish === 'function') ? mythWish() : null;
+  // 有心愿先放进去
+  if (w && w.k && typeof MYTH !== 'undefined' && MYTH[w.k]) targets.push({ k: w.k, floor: ypMythFloorOf(w.k), name: MYTH[w.k].n });
+  // 当前底子
+  const base = (typeof G !== 'undefined' && G && G.baseId) ? ypSoulById(G.baseId) : null;
+  // 从方案里缺魂的鸣反推神兽来源
+  if (base) {
+    // 方案
+    const plan = ypGradPlan(base);
+    // 逐条缺魂的鸣
+    for (const k of plan.mings) {
+      // 底子已有就不缺
+      if (base.sk.some(x => x.k === k)) continue;
+      // 来源
+      const s = ypMingSrc(k);
+      // 只收秘境神兽
+      if (!s || s.src !== 'myth' || typeof MYTH === 'undefined' || !MYTH[s.id]) continue;
+      // 去重
+      if (targets.some(x => x.k === s.id)) continue;
+      // 加入
+      targets.push({ k: s.id, floor: ypMythFloorOf(s.id), name: MYTH[s.id].n });
+    }
+  }
+  // 没有目标：普通掉落封顶层
+  if (!targets.length) {
+    return { best, max, cap, rec: Math.max(1, Math.min(best || 1, cap)), why: `普通掉落 ${cap} 层封顶：再高只多深渊结晶 / 巅峰经验，词条和残页不涨`, gate: 0, targets };
+  }
+  // 单目标：按目标界 + 心愿状态算
+  if (targets.length === 1) {
+    // 单目标
+    const t = targets[0];
+    // 推荐
+    const rec = ypOptimalRiftFloor(t.k);
+    // 目标界未解锁
+    if (max < t.floor) return { best, max, cap, rec: t.floor, why: `目标界要 ${t.floor} 层，当前最高只能进 ${max} 层；先冲层`, gate: t.floor, targets };
+    // 心愿就绪
+    if (ypMythReadyFor(t.k)) return { best, max, cap, rec, why: `心愿「${t.name}」已就绪：目标必出，取最高稳定层，真身 / 结晶 / 巅峰经验更多`, gate: t.floor, targets };
+    // 四象深层
+    if (MYTH[t.k].realm >= 4 && best >= 150) return { best, max, cap, rec, why: `四象 140 起权重固定；150 起 30% 真身（收魂 16%、双倍神话掉落），取最高稳定层`, gate: t.floor, targets };
+    // 其他界
+    return { best, max, cap, rec, why: `${t.floor} 层是该界起始层：神兽权重最高${best > t.floor ? '；再往上只会稀释目标权重' : ''}`, gate: t.floor, targets };
+  }
+  // 多目标：取最高起始层，保证每只都能出现
+  const gate = Math.max(...targets.map(x => x.floor));
+  // 目标界未解锁
+  if (max < gate) return { best, max, cap, rec: gate, why: `目标界要 ${gate} 层，当前最高只能进 ${max} 层；先冲层`, gate, targets };
+  // 多目标建议分开刷
+  return { best, max, cap, rec: gate, why: `${gate} 层能同时容下这些神兽；目标多时建议按每只的起始层分别跑，权重更高`, gate, targets };
+}
+// 秘境层数设置 + 每个神兽起始层（许愿生效层）固定表
 function ypRiftBox() {
   // 分组
   const groups = ypMythFloorGroups();
   // 表行
   const rows = groups.map(g => `<div class="kv"><span>${ypEsc(g.name)} · ${g.floor}+ 层</span><b>${g.names.map(ypEsc).join('、')}</b></div>`).join('');
-  // 当前层提示：逢十层神兽率 25%，普通层 8%
+  // 当前设置
   const cur = YP.riftFloor || 0;
+  // 进度与推荐
+  const info = ypRiftInfo();
   // 当前层说明
   const curTx = cur
-    ? (cur % 10 === 0 ? `${cur} 层是逢十层：神兽刷新率 25%（普通层 8%），首领层残页也更高` : `${cur} 层是普通层：神兽刷新率 8%；逢十层才是 25%`)
-    : '自动：按目标神兽最佳层（都是逢十层，神兽率 25%）';
+    ? (cur % 10 === 0 ? `${cur} 层是逢十层：神兽刷新率 25%（普通层 8%）` : `${cur} 层是普通层：神兽刷新率 8%；逢十层才是 25%`) + (cur >= 150 ? '；150 层起 30% 真身（收魂 16%、双倍神话掉落）' : '；150 层起才有 30% 真身')
+    : `自动推荐 ${info.rec} 层：${info.why}`;
+  // 进度不足
+  const low = info.gate && info.max < info.gate;
   // 返回
   return `<div class="box" id="yp-rift">
     <div class="t">秘境层数</div>
-    <div class="row"><span class="nm">默认层数</span><input data-yp="riftfloor" type="number" min="0" max="999" style="width:5em" value="${YP.riftFloor}"><span class="hint">0 = 按目标神兽最佳层</span></div>
+    <div class="hint">当前角色最高通过 <b>${info.best}</b> 层（可挑战 <b>${info.max}</b> 层）</div>
+    <div class="hint">推荐层 <b>${info.rec}</b>：${info.why}</div>
+    <div class="hint">普通掉落（装备 ilvl / 宝石 / 魂玉 / 稀有率）在 <b>${info.cap}</b> 层封顶；再高只增加深渊结晶 / 巅峰经验（王庭碎片到 85 层封顶）。想刷这些再手填更高层（当前可填 ${info.max}）。</div>
+    ${low ? `<div class="hint" style="color:#ff8a8a">目标界要 ${info.gate} 层，当前最高只能进 ${info.max} 层；先把秘境纪录推上去</div>` : ''}
+    <div class="row"><span class="nm">默认层数</span><input data-yp="riftfloor" type="number" min="0" max="999" style="width:5em" value="${YP.riftFloor}"><span class="hint">0 = 自动推荐</span></div>
     <div class="hint">${curTx}</div>
-    <div class="hint">「设心愿并开秘境」会取 max(最佳层, 上面手填层)；手填低于最佳层时按最佳层算，避免神兽根本不出现。</div>
-    ${rows ? `<details><summary class="hint">每个神兽的最佳层数（固定数据）</summary>${rows}
-      <div class="hint">最佳层 = 该界最低的逢十层：逢十层神兽刷新率 25%（普通层 8%）；许愿也只在 ≥ 该层生效，所以这是难度最低的定向刷法。层数只提高怪物强度与装备 ilvl，不提高词条概率。</div>
+    <div class="hint">手填 = 手动覆盖：高于推荐层就按手填；低于目标界起始层会被抬到起始层，避免神兽根本不出现；超过可挑战上限按上限算。</div>
+    ${rows ? `<details><summary class="hint">每个神兽的起始层 / 许愿生效层（固定数据）</summary>${rows}
+      <div class="hint">这些层都是该界最低的逢十层：神兽刷新率 25%（普通层 8%）；许愿也只在 ≥ 该层生效。起点之后每 10 层同样是 25%，但目标界权重不会更高，且怪物更强。</div>
     </details>` : ''}
   </div>`;
 }
@@ -5964,7 +6095,7 @@ function ypDropInfoBox() {
     <div class="t">词条从哪来（难度 / 层数不决定词条）</div>
     <div class="hint">· 妖灵自带词条：由种族池 + 品质决定（野生 1-3 条 / 幼灵 2-4 条 / 异色 3-5 条；天生秘技率 10% / 50% / 100%，带秘技的种族首领必带 1 条）；与主线 / 秘境 / 幽冥的难度、层数无关。</div>
     <div class="hint">· 残页：秘境 / 幽冥的守护者 / 鬼将必掉 2 张普通残页（每张 15% 是朱批），另有 25% 化页 / 5% 契页 / 15% 诀页 / 5% 变页；幽冥每通过一层 30% 普通残页，每 10 层的首领层 100% 掉本区秘技页；主线 / 远征 / 王庭首领只有 10% 化页。深渊誓约的产出绑角色，不掉账号壶里的词条。</div>
-    <div class="hint">· 想稳定拿词条：打秘境 / 幽冥的守护者与首领层（每 10 层），不是在低层主线刷小怪；层数只影响怪物强度与装备 ilvl。</div>
+    <div class="hint">· 想稳定拿词条：打秘境 / 幽冥的守护者与首领层（每 10 层），不是在低层主线刷小怪。秘境普通掉落（装备 ilvl / 宝石 / 魂玉 / 稀有率）在 46 层封顶，46 层以上只线性增加深渊结晶与巅峰经验；词条和残页概率不随层数上涨。</div>
   </div>`;
 }
 // 阶段中文名

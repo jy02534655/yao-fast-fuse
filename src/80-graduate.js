@@ -743,6 +743,15 @@ function ypUltraStateText() {
   // 运行中：用 tick 写的具体状态
   return U.state || '进行中';
 }
+// 终焉浮动条层级：面板打开时压到面板之下（避免遮住面板底部按钮），关面板恢复高于游戏 UI
+function ypUltraFloatZ() {
+  // 节点
+  const el = document.getElementById('yp-ultra-float');
+  // 没有就不用管
+  if (!el) return;
+  // 面板（#yfp）z-index 是 2147483000；面板开着就降到它下面
+  el.style.zIndex = (typeof YP !== 'undefined' && YP.open) ? '2147482990' : '2147483600';
+}
 function ypUltraFloat() {
   // 没有 DOM
   if (typeof document === 'undefined') return;
@@ -760,6 +769,8 @@ function ypUltraFloat() {
     const why = U.stop ? `：${U.stop}` : '';
     // 显示已停止
     el.style.display = 'flex';
+    // 停止提示同样遵守层级：面板开着时不盖住面板
+    ypUltraFloatZ();
     el.innerHTML = `<div style="color:#b9b5c8;font-size:12px;line-height:1.45">终焉循环已停止${ypEsc(why)}</div>`;
     // 5 秒后隐藏
     U.floatT = setTimeout(() => {
@@ -798,6 +809,8 @@ function ypUltraFloat() {
   }
   // 显示
   el.style.display = 'flex';
+  // 层级随手：面板开着时压到面板之下
+  ypUltraFloatZ();
   // 主状态：与面板共用同一句话
   const main = ypUltraStateText();
   // 毕业并行状态

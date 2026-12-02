@@ -451,6 +451,8 @@ function ypRender() {
   if (!root) return;
   // 悬浮条模式：只留一条，不挡游戏
   if (YP.mini && YP.running) {
+    // 根节点标记为 mini：整层点击穿透，只让悬浮条可点
+    root.classList.add('mini');
     // 只画悬浮条
     root.innerHTML = `<div class="minibar"><span>炼妖</span><b data-yp-mm></b><span data-yp-pg></span><span class="p" data-yp-progress></span>
       <button class="btn" data-yp="mini">展开</button>
@@ -461,6 +463,8 @@ function ypRender() {
     // 结束
     return;
   }
+  // 回到完整面板：去掉 mini 的点击穿透
+  root.classList.remove('mini');
   // 记录正文滚动位置
   const body = root.querySelector('.body');
   // 位置
@@ -534,6 +538,8 @@ function ypOpen() {
   YP.open = true;
   // 显示
   root.classList.add('on');
+  // 面板打开：终焉浮动条压到面板之下，避免盖住面板底部按钮
+  if (typeof ypUltraFloatZ === 'function') ypUltraFloatZ();
   // 重画
   ypRender();
   // 滚到结果
@@ -600,6 +606,10 @@ function ypClose(keepGrad) {
   const root = document.getElementById('yfp');
   // 隐藏
   if (root) root.classList.remove('on');
+  // 悬浮条标记一并清掉，避免下次打开残留点击穿透
+  if (root) root.classList.remove('mini');
+  // 面板关闭：终焉浮动条恢复高于游戏 UI
+  if (typeof ypUltraFloatZ === 'function') ypUltraFloatZ();
   // 重画（停止后的说明要落下来）
   if (root) ypRender();
 }

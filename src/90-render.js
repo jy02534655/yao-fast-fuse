@@ -13,6 +13,8 @@ function ypStyle() {
    标题 1.12em / 正文 1em / 次要 .92em / 辅助 .86em / 极小 .8em */
 #yfp{position:fixed;inset:0;z-index:2147483000;display:none;--ypz:clamp(1,var(--z,1),2.2);color:#e6e3ee}
 #yfp.on{display:block}
+/* 悬浮条模式：根节点只铺一层透明层，不能拦截游戏点击，只有悬浮条本身可点 */
+#yfp.mini{pointer-events:none;background:none}
 #yfp .mask{position:absolute;inset:0;background:rgba(6,5,10,.66)}
 #yfp .win{position:relative;width:calc(1000px / var(--ypz));height:calc(88vh / var(--ypz));max-width:calc(96vw / var(--ypz));max-height:calc(92vh / var(--ypz));margin:calc(4vh / var(--ypz)) auto;zoom:var(--ypz);font-family:-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;font-size:var(--fs,12px);line-height:1.5;background:#15141c;border:1px solid #3b3849;border-radius:10px;display:flex;flex-direction:column;box-shadow:0 16px 48px rgba(0,0,0,.65);overflow:hidden}
 #yfp header{display:flex;align-items:center;gap:8px;padding:7px 10px;border-bottom:1px solid #2c2a38;background:#1b1a24;flex:none;flex-wrap:wrap}
@@ -87,7 +89,7 @@ function ypStyle() {
 #yfp .plan.off{opacity:.62}
 #yfp .plan .t{font-size:.92em;display:flex;align-items:center;gap:6px}
 #yfp .plan .d{color:#8d88a0;font-size:.8em;margin-left:1.4em}
-#yfp .minibar{position:fixed;right:10px;bottom:10px;zoom:var(--ypz);display:flex;align-items:center;gap:8px;padding:5px 10px;background:#1b1a24;border:1px solid #c9a227;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.6);font:var(--fs,12px)/1.4 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;color:#e6e3ee}
+#yfp .minibar{position:fixed;right:10px;bottom:10px;zoom:var(--ypz);display:flex;align-items:center;gap:8px;padding:5px 10px;background:#1b1a24;border:1px solid #c9a227;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.6);font:var(--fs,12px)/1.4 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;color:#e6e3ee;pointer-events:auto}
 #yfp .minibar .p{color:#f0d070;font-variant-numeric:tabular-nums}
 /* 已选目标：分组标签 */
 #yfp h3 .cnt{display:inline-block;min-width:18px;padding:0 6px;margin-left:2px;border-radius:999px;background:#262435;color:#f0d070;font-size:.86em;text-align:center;vertical-align:1px}

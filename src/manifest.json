@@ -1,3 +1,20 @@
 [
-  "late.src.js"
+  "00-head.js",
+  "10-utils.js",
+  "20-inventory.js",
+  "30-prob.js",
+  "40-tutorial.js",
+  "50-confirm.js",
+  "60-plan.js",
+  "65-montecarlo.js",
+  "70-result.js",
+  "75-exec.js",
+  "80-graduate.js",
+  "85-step.js",
+  "90-render.js",
+  "92-config.js",
+  "94-paste.js",
+  "96-experiment.js",
+  "97-tuo.js",
+  "98-events.js"
 ]

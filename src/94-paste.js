@@ -802,6 +802,7 @@ function ypSlotBox() {
     <div class="box ${sb.over ? 'bad' : ''}">
       <div class="t">占位预算：灵技 ${sb.ling} + 秘技 ${sb.mi} = ${sb.total} / ${sb.cap} 格</div>
       <div class="d">${sb.msg || `秘技占 ${sb.mi} 格（底子永久 ${sb.baseMi} + 本次新增 ${sb.added}，上限 ${sb.miCap}），灵技还能放 ${sb.lingRoom} 条`}</div>
+      ${sb.over ? '<div class="hint" style="color:#f0b0b0">超格怎么办：减少秘技目标、换一只没有永久杂秘技的底子，或改用可压鸣的底子；否则「下一步」会一直不可点。</div>' : ''}
       <div class="hint">按游戏实际上限判断：底子非目标秘技 + 不可压的秘技目标超上限会直接判为不可行；可压的鸣只压鸣位，底子杂灵技会挤占目标格</div>
     </div>`;
 }

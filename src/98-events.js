@@ -1240,10 +1240,16 @@ function ypChange(e) {
   if (act === 'gmin') { YP.gMin = Math.max(0, +el.value || 0); YP.mc = null; ypRender(); return; }
   // 方案勾选
   if (act === 'plan') {
+    // 方案 id
+    const pv = el.getAttribute('data-v');
     // 勾上
-    if (el.checked) YP.plans.add(el.getAttribute('data-v'));
+    if (el.checked) YP.plans.add(pv);
     // 取消
-    else YP.plans.delete(el.getAttribute('data-v'));
+    else YP.plans.delete(pv);
+    // 反馈：勾了什么、当前一共勾了哪些
+    YP.note = `${el.checked ? '已勾选' : '已取消'}「${YPM[pv] || pv}」方案；当前：${['sp', 'book', 'lock', 'synth', 'fuse'].filter(id => YP.plans.has(id)).map(id => YPM[id]).join(' → ') || '一个都没勾（下一步会不可点）'}`;
+    // 颜色：一个都没勾时提醒
+    YP.noteKind = YP.plans.size ? 'good' : 'warn';
     // 清模拟
     YP.mc = null; YP.mcKey = '';
     // 重画

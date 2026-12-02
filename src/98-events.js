@@ -645,6 +645,8 @@ function ypClickPlan(act, v, el) {
     YP.noteKind = ypBaseFits(fav, ypT()) ? 'good' : 'warn';
     // 重画
     if (YP.open) ypRender();
+    // 滚到底子行，确保刚指定的收藏底子看得见
+    ypScrollFix('base');
     // 结束
     return true;
   }

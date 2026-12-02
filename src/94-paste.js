@@ -1508,12 +1508,13 @@ function ypStepPlan(d0) {
   return `<div class="grid">
   <div>
     ${ypGradBox()}
+    <div class="box" id="ypfix-book"><h3>方案</h3>${plans}</div>
     <div class="hint">一键毕业会自动写灵技 / 契、升高级、夺魂补鸣、入器；条件不足时底部「下一步」不可点，按上方清单补齐即可。</div>
     <div class="hint">策略：先写普通灵技（便宜、可补），再写契；升高级不会顶词条，夺魂补鸣只加不顶。稀缺秘技尽量放在最后写，必要时画押保护。</div>
   </div>
   <div id="yp-base-block">
     <h3>底子与目标装备</h3>
-    <div class="row"><span class="nm">底子</span><select data-yp="base" style="flex:1">${baseOpt || '<option>没有可用主灵</option>'}</select>
+    <div class="row" id="ypfix-base"><span class="nm">底子</span><select data-yp="base" style="flex:1">${baseOpt || '<option>没有可用主灵</option>'}</select>
       <button class="btn" data-yp="favpick" title="从收藏里挑命中目标最多的一只当底子；收藏只保护不被当材料">从收藏中选择</button></div>
     <div class="hint">收藏的底子已置顶（分组「收藏（优先）」），可直接在这里指定；收藏只保护不被当材料，仍可作为主灵批命 / 入器。</div>
     ${base && base.keep && !ypBaseFits(base, ypT()) ? '<div class="hint" style="color:#f0d070">当前是收藏底子，但放不下全部目标：先减少秘技目标 / 换更干净的收藏底子，或接受少写 1 条。</div>' : ''}

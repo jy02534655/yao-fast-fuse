@@ -16,13 +16,16 @@
    ============================================================ */
 
 // 界面版本，方便在游戏日志里确认加载的是哪一版
-const YP_VER = '2.8.68';
+const YP_VER = '2.8.69';
 // 每次让出事件循环炼几次，保证「停止」能点到
 const YP_STEP = 5;
 // 每段炼多少次，跑满一段就停下展示结果
 const YP_CHUNK = 20;
 // 保留条数权重表兜底：优先读 YAO_BAL.fuse.r；这份对应 2.8.x 的 yao.js
 const YP_R = [[.3, 30], [.4, 30], [.5, 24], [.65, 11], [.8, 4], [1, 1]];
+// 神兽最佳层数固定表：界序号 → 该界最低的逢十层（2026-12-02 按 data_myth.js MYTH_REALMS 核对）
+// 口径：逢十层神兽刷新率 25%（普通层 8%）；许愿也只在 ≥ 该层生效，所以最低层就是难度最低的定向刷法
+const YP_MYTH_FLOOR = { 0: 100, 1: 110, 2: 120, 3: 130, 4: 140 };
 // 开面板的快捷键
 const YP_KEY = 'y';
 
@@ -291,6 +294,37 @@ const YP = {
     result: null,
     // 最近一次重画时间（节流用）
     paint: 0,
+  },
+  // 秘境层数：0 = 按目标神兽的最佳层（该界最低的逢十层）；大于 0 时取 max(最佳层, 手填层)
+  riftFloor: 0,
+  // 终焉本自动循环：状态全部只在内存里，关面板也继续跑，直到手动停 / 次数到 / 条件失效
+  ultra: {
+    // 是否正在循环
+    on: false,
+    // 计划轮数：0 = 持续到手动停止
+    count: 1,
+    // 已完成轮数
+    done: 0,
+    // 连续失败轮数（连续 3 轮失败自动停，避免无意义空转）
+    fail: 0,
+    // 下一步定时器
+    timer: 0,
+    // 上一拍是否看到 ULTRA.on（用来识别一局的开始与结束）
+    seenOn: false,
+    // 用户点了停止：当前局打完后不再开下一局
+    stopReq: false,
+    // 停止原因
+    stop: '',
+    // 发起循环时的角色存档对象：换角色就停，避免在新角色上继续乱开
+    owner: null,
+    // 状态一句话（面板展示）
+    state: '',
+    // 最近一局结果
+    last: null,
+    // 开始循环时是否已经首通过（首通结局要停一局）
+    cleared0: false,
+    // 失败也继续（默认开；关掉则一失败就停）
+    contFail: true,
   },
 };
 
@@ -5339,7 +5373,7 @@ function ypMingSrc(k) {
     // 首领名
     const nm = B ? B.name : id;
     // 返回
-    return { src: 'ultra', id, name: nm, detail: `终焉残魂：超高难本击败「${nm}」收魂 25%（保底 4 次）`, act: 'ultra', actLabel: '打开终焉本' };
+    return { src: 'ultra', id, name: nm, detail: `终焉残魂：超高难本击败「${nm}」收魂 25%（保底 4 次）；可自动选最高战力友军循环挑战`, act: 'ultra', actLabel: '自动刷终焉' };
   }
   // 誓约之魂
   if (D.src === 'vow') {
@@ -5494,9 +5528,11 @@ function ypFarm(v) {
   const kind = i < 0 ? s : s.slice(0, i);
   // 参数
   const arg = i < 0 ? '' : s.slice(i + 1);
-  // 战斗中先不动
+  // 秘境 / 幽冥占用：直接走官方退出接口自动结束，不再要求用户手动退
+  if (typeof RF !== 'undefined' && RF && RF.on) ypLeaveRift();
+  // 退出后仍可能有王庭 / 终焉占用
   const busy = ypFarmBusy();
-  // 有战斗就提示先退出
+  // 还有战斗就提示先退出
   if (busy) { YP.note = `${busy}，先退出来再一键开刷`; YP.noteKind = 'bad'; ypRender(); return; }
   // 幽冥：直接开对应层
   if (kind === 'yin') {
@@ -5519,8 +5555,10 @@ function ypFarm(v) {
     const k = arg;
     // 神兽表
     const T = (typeof MYTH !== 'undefined' && MYTH) ? MYTH[k] : null;
-    // 目标层（这只神兽所在的界）
-    const floor = (T && typeof MYTH_REALMS !== 'undefined' && MYTH_REALMS[T.realm]) ? MYTH_REALMS[T.realm].from : 100;
+    // 这只神兽的最佳层（该界最低的逢十层）
+    const bestFloor = ypMythFloorOf(k);
+    // 目标层：手填层与最佳层取大，避免填低了神兽根本不出现
+    const floor = YP.riftFloor > 0 ? Math.max(bestFloor, YP.riftFloor) : bestFloor;
     // 当前能进的最高层
     const max = (typeof riftPickMax === 'function') ? riftPickMax() : floor;
     // 上限不够
@@ -5560,20 +5598,10 @@ function ypFarm(v) {
     // 结束
     return;
   }
-  // 终焉：打开墓墙选人
+  // 终焉：自动选最高战力友军并循环
   if (kind === 'ultra') {
-    // 没解锁
-    if (typeof ultraUnlocked === 'function' && !ultraUnlocked()) { YP.note = '终焉本还没解锁：先通关永夜王庭普通难度'; YP.noteKind = 'bad'; ypRender(); return; }
-    // 没有入口
-    if (typeof ultraOpen !== 'function') { YP.note = '这个版本没有终焉入口'; YP.noteKind = 'bad'; ypRender(); return; }
-    // 关面板
-    ypClose();
-    // 打开墓墙
-    ultraOpen();
-    // 说明
-    YP.note = '已打开终焉本：打完对应首领有 25% 收残魂（保底 4 次）';
-    // 颜色
-    YP.noteKind = 'good';
+    // 直接启动自动循环（条件 / 队伍 / 占用都在 ypUltraStart 里校验）
+    ypUltraStart();
     // 结束
     return;
   }
@@ -5594,6 +5622,350 @@ function ypFarm(v) {
   }
   // 未知动作
   YP.note = '这个来源暂时不能一键打开，按说明手动前往'; YP.noteKind = 'bad'; ypRender();
+}
+// 神兽最佳层数：界越低层越浅；读不到神兽表时退回 100
+function ypMythFloorOf(k) {
+  // 神兽表
+  const T = (typeof MYTH !== 'undefined' && MYTH) ? MYTH[k] : null;
+  // 表的界序号
+  const r = T ? T.realm : 0;
+  // 固定表命中就用固定表
+  if (YP_MYTH_FLOOR[r]) return YP_MYTH_FLOOR[r];
+  // 兜底读游戏界表
+  if (T && typeof MYTH_REALMS !== 'undefined' && MYTH_REALMS[r]) return MYTH_REALMS[r].from;
+  // 最终兜底
+  return 100;
+}
+// 每个界的神兽名单（用于面板里的固定层数表）
+function ypMythFloorGroups() {
+  // 没有神兽表就返回空
+  if (typeof MYTH === 'undefined' || !MYTH) return [];
+  // 逐界收集
+  return [0, 1, 2, 3, 4].map(r => {
+    // 这一界的神兽 key
+    const keys = Object.keys(MYTH).filter(k => MYTH[k] && MYTH[k].realm === r);
+    // 界名
+    const nm = (typeof MYTH_REALMS !== 'undefined' && MYTH_REALMS[r]) ? MYTH_REALMS[r].n : `界 ${r + 1}`;
+    // 返回：层数 / 界名 / 神兽名
+    return { realm: r, floor: ypMythFloorOf(keys[0] || ''), name: nm, keys, names: keys.map(k => MYTH[k].n) };
+  }).filter(x => x.keys.length);
+}
+// 自动退出秘境 / 幽冥（含深渊誓约 / 远征）：走官方 riftQuit，按失败结算，不返还钥匙
+function ypLeaveRift() {
+  // 不在秘境里
+  if (typeof RF === 'undefined' || !RF || !RF.on) return false;
+  // 官方退出入口
+  if (typeof riftQuit === 'function') riftQuit();
+  // 兜底：直接标记退出并结算
+  else { RF.quit = true; if (typeof riftEnd === 'function') riftEnd(false); }
+  // 退出时的结算弹窗顺手关掉，避免挡住后面要开的玩法
+  if (typeof closeModal === 'function' && typeof document !== 'undefined') {
+    // 弹窗节点
+    const m = document.getElementById('modal');
+    // 开着才关
+    if (m && m.classList.contains('on')) closeModal();
+  }
+  // 已退出
+  return true;
+}
+// 刷新当前资源：清掉壶 / 选材 / 批命 / 自检 / 进度缓存，按当前存档重算
+function ypRefresh() {
+  // 壶指纹失效
+  ypPotDirty();
+  // 上次重画看到的 id 集合哈希清空
+  ypPotTouchFull = '';
+  // 底子候选缓存
+  ypBasesCk = ''; ypBasesOut = null;
+  // 最优材料缓存
+  ypBestCk = ''; ypBestVal = null;
+  // 批命棘轮缓存
+  ypBookRatCk = ''; ypBookRatVal = null;
+  // 合成缓存
+  ypSynthCk = ''; ypSynthVal = null;
+  // 自检缓存
+  ypSelfCk = ''; ypSelfVal = null;
+  // 进度材料缓存
+  ypProgCk = ''; ypProgVal = null; ypProgAt = 0;
+  // 资质 / 数值基准缓存
+  ypAptDimKey = ''; ypAptDimVal = null; ypValKey = ''; ypValBase = 0;
+  // 方案标记重算
+  YP.replan = true;
+  // 蒙特卡洛 / 不可行原因缓存
+  YP.mc = null; YP.mcKey = ''; YP.why = false;
+  // 说明
+  YP.note = '已刷新：魂玉 / 金币 / 朱砂 / 壶与残页按当前存档重读';
+  // 颜色
+  YP.noteKind = 'good';
+  // 重画
+  ypRender();
+}
+// 终焉友军：自己 + 战力最高的 3 位可用影子队友（官方 ultraCandidates 的 eff 口径）
+function ypUltraPick() {
+  // 官方候选
+  const list = (typeof ultraCandidates === 'function') ? ultraCandidates() : [];
+  // 自己
+  const self = list.find(c => c && c.self && c.ok) || null;
+  // 其他可用队友，按面板战力从高到低
+  const others = list.filter(c => c && c.ok && !c.self).sort((a, b) => (b.eff || 0) - (a.eff || 0));
+  // 4 人队：自己固定 1 号位，再取最强 3 位
+  const party = (self ? [self] : []).concat(others.slice(0, 3));
+  // 返回
+  return { list, self, others, party };
+}
+// 开始终焉自动循环：先校验入口与队伍，再进入循环拍
+function ypUltraStart() {
+  // 状态
+  const U = YP.ultra;
+  // 已经在跑
+  if (U.on) return;
+  // 一键毕业在跑时不并行
+  if (YP.grad.on || YP.grad.paused) { YP.note = '一键毕业正在运行，先停止再开终焉循环'; YP.noteKind = 'bad'; ypRender(); return; }
+  // 炼妖 / 批命在跑时不并行
+  if (YP.running || YP.bw > 0) { YP.note = '先暂停炼妖或批命写入，再开终焉循环'; YP.noteKind = 'bad'; ypRender(); return; }
+  // 王庭团本里不能开终焉
+  if (typeof RD !== 'undefined' && RD && RD.on) { YP.note = '现在正在王庭团本里，先退出再开终焉循环'; YP.noteKind = 'bad'; ypRender(); return; }
+  // 已经在终焉里：只接管当前局，不重开
+  if (typeof ULTRA !== 'undefined' && ULTRA && ULTRA.on) { YP.note = '已经在终焉本里：这一局打完后会自动接着开下一局'; YP.noteKind = 'warn'; }
+  // 秘境 / 幽冥占用：自动退出后再继续
+  if (typeof RF !== 'undefined' && RF && RF.on) { ypLeaveRift(); YP.note = '已自动退出秘境 / 幽冥，继续开终焉循环'; YP.noteKind = 'warn'; }
+  // 没解锁
+  if (typeof ultraUnlocked === 'function' && !ultraUnlocked()) { YP.note = '终焉本还没解锁：先通关永夜王庭普通难度'; YP.noteKind = 'bad'; ypRender(); return; }
+  // 没有官方入口
+  if (typeof ultraStart !== 'function') { YP.note = '这个版本没有终焉入口'; YP.noteKind = 'bad'; ypRender(); return; }
+  // 队伍
+  const pick = ypUltraPick();
+  // 可用友军不足 4 人
+  if (pick.party.length < 4) { YP.note = `可用友军不足：需要自己 + 3 位 ${typeof LEVEL_CAP !== 'undefined' ? LEVEL_CAP : 70} 级新规则角色（当前 ${pick.party.length} 人）`; YP.noteKind = 'bad'; ypRender(); return; }
+  // 初始化循环
+  U.on = true; U.done = 0; U.fail = 0; U.timer = 0; U.seenOn = false; U.stopReq = false; U.stop = ''; U.owner = S; U.last = null;
+  // 记开始时是否已经首通
+  U.cleared0 = !!(typeof A !== 'undefined' && A && A.ultra && A.ultra.cleared);
+  // 次数合法化：0 = 一直跑
+  U.count = Math.max(0, Math.min(999, Math.floor(+U.count || 0)));
+  // 状态
+  U.state = '准备开始第 1 轮';
+  // 说明
+  YP.note = `终焉自动循环开始：自己 + ${pick.party.slice(1).map(c => c.name).join('、')}；${U.count ? `计划 ${U.count} 轮` : '持续到手动停止'}`;
+  // 颜色
+  YP.noteKind = 'good';
+  // 关面板，避免遮住战斗
+  ypClose();
+  // 开跑
+  ypUltraTick();
+}
+// 终焉循环一拍：等待战斗结束 → 结算 / 关弹窗 → 判断停止 → 开下一局
+function ypUltraTick() {
+  // 状态
+  const U = YP.ultra;
+  // 没在跑
+  if (!U.on) return;
+  // 面板开着且停在方案页时顺便刷状态（节流重画，保住滚动位置）
+  if (YP.open && YP.step === 2 && !YP.tuoMode) ypRenderSoon();
+  // 清旧定时器
+  if (U.timer) { clearTimeout(U.timer); U.timer = 0; }
+  // 排下一拍
+  const next = (ms) => { U.timer = setTimeout(ypUltraTick, ms); };
+  // 换角色：停
+  if (S !== U.owner) return ypUltraStop('角色已切换');
+  // 逻辑入口被关：停
+  if (typeof ultraUnlocked === 'function' && !ultraUnlocked()) return ypUltraStop('终焉本未解锁');
+  // 进了秘境 / 幽冥：停，避免两套自动互相抢
+  if (typeof RF !== 'undefined' && RF && RF.on) return ypUltraStop('检测到秘境 / 幽冥，循环已停');
+  // 进了王庭团本（非终焉）：停
+  if (typeof RD !== 'undefined' && RD && RD.on && !(typeof ULTRA !== 'undefined' && ULTRA.on)) return ypUltraStop('检测到王庭团本，循环已停');
+  // 游戏暂停（剧情 / 后台）：等它恢复，不误判为结束
+  if (typeof GAME !== 'undefined' && GAME && GAME.running === false) { U.state = '等待剧情 / 暂停结束'; next(800); return; }
+  // 角色倒地：等复活
+  if (typeof R !== 'undefined' && R && R.hero && R.hero.dead > 0) { U.state = '等待角色复活'; next(600); return; }
+  // 正在战斗：官方会在首领之间自动继续，这里只等
+  if (typeof ULTRA !== 'undefined' && ULTRA && ULTRA.on) {
+    // 标记这一局已经开始
+    U.seenOn = true;
+    // 状态
+    U.state = `第 ${U.done + 1} 轮战斗中`;
+    // 一秒后再看
+    next(1000);
+    // 结束这一拍
+    return;
+  }
+  // 上一拍看到战斗、现在结束了：结算这一局
+  if (U.seenOn) {
+    // 清标记
+    U.seenOn = false;
+    // 轮数 +1
+    U.done++;
+    // 结果
+    const r = (typeof ULTRA !== 'undefined' && ULTRA) ? ULTRA.result : null;
+    // 记最近一局
+    U.last = r ? { win: !!r.win, kills: r.kills || 0, wipes: r.wipes || 0, elapsed: r.elapsed || 0 } : { win: false, kills: 0, wipes: 0, elapsed: 0 };
+    // 成功清失败连击
+    if (U.last.win) U.fail = 0; else U.fail++;
+    // 首通提醒：这一局是首通就停，保留结算 / 结局弹窗让玩家看完
+    const firstClear = !!(r && r.win && r.full && !U.cleared0);
+    // 首通：不关弹窗，直接停
+    if (firstClear) {
+      // 清定时器
+      if (U.timer) { clearTimeout(U.timer); U.timer = 0; }
+      // 清运行态
+      U.on = false; U.seenOn = false; U.stopReq = false; U.stop = '首通记录已保存：先看完结局';
+      // 状态
+      U.state = '已停止：首通记录已保存';
+      // 说明
+      YP.note = '首通记录已保存：结局看完后点「开始循环」可继续刷残魂';
+      // 颜色
+      YP.noteKind = 'good';
+      // 重画
+      ypRender();
+      // 结束
+      return;
+    }
+    // 关掉结算弹窗，准备下一局（剧情还在播时 GAME.running 为 false，上面已经等过了）
+    if (r && typeof closeModal === 'function' && typeof document !== 'undefined') {
+      // 弹窗节点
+      const m = document.getElementById('modal');
+      // 开着才关
+      if (m && m.classList.contains('on')) closeModal();
+      // 清官方结算态
+      ULTRA.result = null;
+    }
+    // 次数到了：停
+    if (U.count && U.done >= U.count) return ypUltraStop(`已完成 ${U.done} 轮`);
+    // 用户点了停止：当前局打完就停
+    if (U.stopReq) return ypUltraStop('已按请求停止');
+    // 失败不继续：停
+    if (!U.contFail && !U.last.win) return ypUltraStop('本局失败，已按设置停止');
+    // 连续 3 轮失败：停
+    if (U.fail >= 3) return ypUltraStop('连续 3 轮失败，已停止');
+    // 准备下一局
+    U.state = `第 ${U.done + 1} 轮准备中`;
+    // 给游戏一点时间收尾
+    next(1200);
+    // 结束这一拍
+    return;
+  }
+  // 没有在战斗：清掉上一局残留的结算弹窗（避免挡住开新局）
+  if (typeof ULTRA !== 'undefined' && ULTRA && ULTRA.result) {
+    // 弹窗节点
+    const m = (typeof document !== 'undefined') ? document.getElementById('modal') : null;
+    // 开着才关
+    if (m && m.classList.contains('on') && typeof closeModal === 'function') closeModal();
+    // 清官方结算态
+    ULTRA.result = null;
+  }
+  // 检查条件后开一局
+  const pick = ypUltraPick();
+  // 队伍不够：停
+  if (pick.party.length < 4) return ypUltraStop('可用友军不足 4 人');
+  // 开打
+  const ok = ultraStart(pick.party.map(c => c.slot), 0);
+  // 开不起来：停（避免无限重试）
+  if (!ok) return ypUltraStop('终焉本开不起来（可能仍在战斗 / 团本 / 秘境里）');
+  // 状态
+  U.state = `第 ${U.done + 1} 轮已开打`;
+  // 一秒后再看
+  next(1000);
+}
+// 停止终焉循环：战斗中只停「下一局」，没战斗就立即停
+function ypUltraStop(reason) {
+  // 状态
+  const U = YP.ultra;
+  // 没在跑
+  if (!U.on) return;
+  // 战斗中还不能立刻收手：标记当前局打完后停
+  if (typeof ULTRA !== 'undefined' && ULTRA && ULTRA.on) {
+    // 记停止请求
+    U.stopReq = true;
+    // 状态
+    U.state = '当前局打完后停止';
+    // 说明
+    YP.note = '已停止终焉循环：当前这一局打完就不再开下一局';
+    // 颜色
+    YP.noteKind = 'warn';
+    // 重画
+    ypRender();
+    // 结束
+    return;
+  }
+  // 清定时器
+  if (U.timer) { clearTimeout(U.timer); U.timer = 0; }
+  // 清运行态
+  U.on = false; U.seenOn = false; U.stopReq = false; U.stop = reason || '';
+  // 状态
+  U.state = reason ? ('已停止：' + reason) : '已停止';
+  // 关掉残留结算弹窗（剧情暂停时不关，避免打断结局）
+  if (typeof ULTRA !== 'undefined' && ULTRA && ULTRA.result && typeof closeModal === 'function' && typeof document !== 'undefined' && (typeof GAME === 'undefined' || !GAME || GAME.running !== false)) {
+    // 弹窗节点
+    const m = document.getElementById('modal');
+    // 开着才关
+    if (m && m.classList.contains('on')) closeModal();
+    // 清官方结算态
+    ULTRA.result = null;
+  }
+  // 说明
+  YP.note = '终焉循环已停止' + (reason ? `：${reason}` : '');
+  // 颜色
+  YP.noteKind = 'warn';
+  // 重画
+  ypRender();
+}
+// 终焉自动循环设置框
+function ypUltraBox() {
+  // 没解锁就不显示
+  if (typeof ultraUnlocked === 'function' && !ultraUnlocked()) return '';
+  // 状态
+  const U = YP.ultra;
+  // 队伍预览
+  const pick = ypUltraPick();
+  // 队友文案
+  const team = pick.party.length ? pick.party.map(c => `${ypEsc(c.name)}（${typeof fmtBig === 'function' ? fmtBig(c.eff || 0) : Math.round(c.eff || 0)}）`).join(' + ') : '没有可用队友';
+  // 状态行
+  const st = U.on ? U.state : (U.stop ? `上次：${U.stop}` : '未开始');
+  // 返回
+  return `<div class="box" id="yp-ultra">
+    <div class="t">终焉本自动循环</div>
+    <div class="d">自动选最高战力友军：${team}</div>
+    <div class="row"><span class="nm">轮数</span><input data-yp="ultracount" type="number" min="0" max="999" style="width:5em" value="${U.count}"><span class="hint">0 = 持续到手动停</span></div>
+    <div class="row"><label class="sw"><input type="checkbox" data-yp="ultracontfail"${U.contFail ? ' checked' : ''}>失败也继续（连续 3 轮失败自动停）</label></div>
+    <div class="row">
+      ${U.on ? `<button class="btn danger" data-yp="ultrastop">停止循环</button>` : `<button class="btn pri" data-yp="ultrastart"${pick.party.length < 4 ? ' disabled title="自己 + 3 位可用友军才能开"' : ''}>开始循环</button>`}
+      <button class="btn" data-yp="ultrapen" title="不想自动选人时打开官方墓墙">手动选人</button>
+      <span class="hint">${ypEsc(st)}${U.on ? ` · 已完成 ${U.done} 轮${U.last ? ` · 最近一局${U.last.win ? '胜' : '负'} ${U.last.kills} 首领` : ''}` : ''}</span>
+    </div>
+    <div class="hint">复用官方终焉入口与团本引擎：首领之间的继续是官方自带的（几秒后自动继续）；本模组只补「一局打完后自动再开一局」。首通结局会停一局，避免跳过剧情。</div>
+  </div>`;
+}
+// 秘境层数设置 + 每个神兽最佳层数的固定表
+function ypRiftBox() {
+  // 分组
+  const groups = ypMythFloorGroups();
+  // 表行
+  const rows = groups.map(g => `<div class="kv"><span>${ypEsc(g.name)} · ${g.floor}+ 层</span><b>${g.names.map(ypEsc).join('、')}</b></div>`).join('');
+  // 当前层提示：逢十层神兽率 25%，普通层 8%
+  const cur = YP.riftFloor || 0;
+  // 当前层说明
+  const curTx = cur
+    ? (cur % 10 === 0 ? `${cur} 层是逢十层：神兽刷新率 25%（普通层 8%），首领层残页也更高` : `${cur} 层是普通层：神兽刷新率 8%；逢十层才是 25%`)
+    : '自动：按目标神兽最佳层（都是逢十层，神兽率 25%）';
+  // 返回
+  return `<div class="box" id="yp-rift">
+    <div class="t">秘境层数</div>
+    <div class="row"><span class="nm">默认层数</span><input data-yp="riftfloor" type="number" min="0" max="999" style="width:5em" value="${YP.riftFloor}"><span class="hint">0 = 按目标神兽最佳层</span></div>
+    <div class="hint">${curTx}</div>
+    <div class="hint">「设心愿并开秘境」会取 max(最佳层, 上面手填层)；手填低于最佳层时按最佳层算，避免神兽根本不出现。</div>
+    ${rows ? `<details><summary class="hint">每个神兽的最佳层数（固定数据）</summary>${rows}
+      <div class="hint">最佳层 = 该界最低的逢十层：逢十层神兽刷新率 25%（普通层 8%）；许愿也只在 ≥ 该层生效，所以这是难度最低的定向刷法。层数只提高怪物强度与装备 ilvl，不提高词条概率。</div>
+    </details>` : ''}
+  </div>`;
+}
+// 词条产出条件说明：难度 / 层数不决定词条
+function ypDropInfoBox() {
+  // 返回
+  return `<div class="box" id="yp-dropinfo">
+    <div class="t">词条从哪来（难度 / 层数不决定词条）</div>
+    <div class="hint">· 妖灵自带词条：由种族池 + 品质决定（野生 1-3 条 / 幼灵 2-4 条 / 异色 3-5 条；天生秘技率 10% / 50% / 100%，带秘技的种族首领必带 1 条）；与主线 / 秘境 / 幽冥的难度、层数无关。</div>
+    <div class="hint">· 残页：秘境 / 幽冥的守护者 / 鬼将必掉 2 张普通残页（每张 15% 是朱批），另有 25% 化页 / 5% 契页 / 15% 诀页 / 5% 变页；幽冥每通过一层 30% 普通残页，每 10 层的首领层 100% 掉本区秘技页；主线 / 远征 / 王庭首领只有 10% 化页。深渊誓约的产出绑角色，不掉账号壶里的词条。</div>
+    <div class="hint">· 想稳定拿词条：打秘境 / 幽冥的守护者与首领层（每 10 层），不是在低层主线刷小怪；层数只影响怪物强度与装备 ilvl。</div>
+  </div>`;
 }
 // 阶段中文名
 const YP_GRAD_PHASE = { ling: '写灵技', qi: '写契', up: '升高级', soul: '夺魂补鸣', imbue: '入器', done: '完成' };
@@ -5643,6 +6015,14 @@ function ypGradSnapshot() {
     imbued: G.imbued || '',
     // 入器失败但保留了最终词条快照
     finalOnly: !G.imbued && !!(G.finalSk && G.finalSk.length),
+    // 产物是否还在壶里（入器成功 / 被别处消耗时为 false）
+    baseAlive: !!base,
+    // 产物 id（结果页收藏按钮用）
+    baseId: base ? base.id : '',
+    // 产物名字（产物不在时也能显示）
+    baseName: base ? yaoName(base) : '',
+    // 是否已收藏（收藏后批量超度 / 自动超度 / 批量炼妖都不会动它）
+    kept: !!(base && base.keep),
     stop: G.stop || '',
   };
 }
@@ -5660,6 +6040,10 @@ function ypGradFinish(reason) {
   G.phase = 'done';
   // 停止原因
   G.stop = reason || '';
+  // 失败 / 中止时产物仍在壶里：按「停止时自动收藏」设置直接收藏，避免被批量超度清掉
+  const keepBase = G.baseId ? ypSoulById(G.baseId) : null;
+  // 还在壶里、还没收藏、且用户允许自动收藏
+  if (keepBase && !keepBase.keep && YP.autoKeep) ypKeep(keepBase);
   // 汇总快照
   G.result = ypGradSnapshot();
   // 说明
@@ -6017,6 +6401,8 @@ function ypGradStart() {
   const G = YP.grad;
   // 已经在跑
   if (G.on || G.paused) { YP.note = '一键毕业正在运行，先停止再重开'; YP.noteKind = 'bad'; ypRender(); return; }
+  // 终焉自动循环在跑时不并行
+  if (YP.ultra.on) { YP.note = '终焉自动循环正在运行，先停止再开一键毕业'; YP.noteKind = 'bad'; ypRender(); return; }
   // 炼妖 / 批命在跑时不并行
   if (YP.running || YP.bw > 0) { YP.note = '先暂停炼妖或批命写入，再开一键毕业'; YP.noteKind = 'bad'; ypRender(); return; }
   // 统一体检：方案页清单与开始按钮用同一份判定
@@ -6281,6 +6667,8 @@ function ypGradResultBox() {
     <div class="kv"><span>鸣</span><b>${r.mings.length ? ypEsc(r.mings.join('、')) : '无'}</b></div>
     ${r.mingFail.length ? `<div class="kv"><span>未拿到</span><b>${r.mingFail.map(x => `${ypEsc(ypKn(x.k))}（${ypEsc(x.why)}）`).join('；')}</b></div>` : ''}
     <div class="kv"><span>入器</span><b>${r.imbued ? '已入器：' + ypEsc(r.imbued) : (r.finalOnly ? '未入器（仅记录最终词条，可手动入器）' : '未入器')}</b></div>
+    <div class="kv"><span>产物</span><b>${r.baseAlive ? `${ypEsc(r.baseName || '底子')} · ${r.kept ? '已收藏（炼妖壶 → 壶中 → 筛选「收藏」）' : '未收藏（批量超度 / 自动超度可能会清掉）'}` : (r.imbued ? '已入器，底子已消耗' : '不在壶里（可能已被消耗）')}</b></div>
+    ${r.baseAlive && !r.kept ? `<div class="row"><button class="btn" data-yp="gradkeep" data-v="${ypEsc(r.baseId || '')}">收藏产物（方便找到）</button><button class="btn" data-yp="yaopen">打开炼妖壶</button></div>` : `<div class="row"><button class="btn" data-yp="yaopen">打开炼妖壶（壶中 → 筛选「收藏」）</button></div>`}
     ${r.stop ? `<div class="hint" style="color:#ffb0b0">停止原因：${ypEsc(r.stop)}</div>` : ''}
   </div>`;
 }
@@ -7467,7 +7855,7 @@ const YP_CFG = 'yfp_cfg_v1';
 // 读配置
 function ypCfg() {
   // 默认（cfgVer 2：魂默认保护）
-  const def = { presets: [], guard: null, lastRun: null, scoreMode: 'growth', allowCoverLoss: true, onlyHi: true, allowSoul: false, cfgVer: 2, autoBookUp: true, autoBookWrite: true, autoSoul: true, autoPageBuy: false, estPlus: true, estAbyss: true, autoDown: true, loSet: [], hiSet: [], tgtMaxBasic: 12, tgtMaxMi: 4 };
+  const def = { presets: [], guard: null, lastRun: null, scoreMode: 'growth', allowCoverLoss: true, onlyHi: true, allowSoul: false, cfgVer: 2, autoBookUp: true, autoBookWrite: true, autoSoul: true, autoPageBuy: false, estPlus: true, estAbyss: true, autoDown: true, loSet: [], hiSet: [], tgtMaxBasic: 12, tgtMaxMi: 4, riftFloor: 0, ultraCount: 1, ultraContFail: true };
   try {
     // 没有 storage
     if (typeof localStorage === 'undefined') return def;
@@ -7516,6 +7904,12 @@ function ypCfg() {
       // 目标上限：普通词条 / 秘技（不写死，允许配置更小）
       tgtMaxBasic: Math.min(12, Math.max(1, Math.floor(+(o && o.tgtMaxBasic) || 12))),
       tgtMaxMi: Math.min(4, Math.max(1, Math.floor(+(o && o.tgtMaxMi) || 4))),
+      // 秘境默认层数：0 = 按目标神兽最佳层
+      riftFloor: Math.min(999, Math.max(0, Math.floor(+(o && o.riftFloor) || 0))),
+      // 终焉自动循环轮数：0 = 持续到手动停
+      ultraCount: Math.min(999, Math.max(0, Math.floor(+(o && o.ultraCount) || 0))),
+      // 终焉自动循环：失败也继续
+      ultraContFail: typeof (o && o.ultraContFail) === 'boolean' ? o.ultraContFail : true,
     };
   } catch (e) {
     // 出错返回默认
@@ -7794,6 +8188,11 @@ function ypExecSave() {
   // 目标条数上限
   c.tgtMaxBasic = YP.tgtMaxBasic;
   c.tgtMaxMi = YP.tgtMaxMi;
+  // 秘境默认层数
+  c.riftFloor = YP.riftFloor;
+  // 终焉循环轮数 / 失败继续
+  c.ultraCount = YP.ultra.count;
+  c.ultraContFail = YP.ultra.contFail;
   // 落盘
   ypCfgSet(c);
 }
@@ -9321,6 +9720,7 @@ function ypStepPlan(d0) {
   <div>
     ${ypGradBox()}
     <div class="hint">一键毕业会自动写灵技 / 契、升高级、夺魂补鸣、入器；条件不足时底部「下一步」不可点，按上方清单补齐即可。</div>
+    <div class="hint">策略：先写普通灵技（便宜、可补），再写契；升高级不会顶词条，夺魂补鸣只加不顶。稀缺秘技尽量放在最后写，必要时画押保护。</div>
   </div>
   <div id="yp-base-block">
     <h3>底子与目标装备</h3>
@@ -9347,6 +9747,10 @@ function ypStepPlan(d0) {
     <div class="row" id="ypfix-host"><span class="nm">宿主</span><select data-yp="host" style="flex:1">${ypHostOption()}</select></div>
     <div class="hint">${ypHosts().length ? `背包里有 ${ypHosts().length} 件可用白装；入器需 10 魂玉` : '没有可用白装（武器 / 戒指 / 护符，未封过器灵）'}</div>
     ${ypSlotBox()}
+    <h3 style="margin-top:8px">秘境 / 终焉</h3>
+    ${ypRiftBox()}
+    ${ypDropInfoBox()}
+    ${ypUltraBox()}
     <h3 style="margin-top:8px">资源安全阀</h3>
     <div class="row"><label class="sw"><input type="checkbox" data-yp="guardon"${gd.on ? ' checked' : ''}>低于下限自动停止</label></div>
     <div class="row"><span class="nm">魂玉 ≥</span><input data-yp="guard" data-k="jade" type="number" style="width:5em" value="${gd.jade}"></div>
@@ -9595,6 +9999,7 @@ function ypStepResult(d0) {
     <div class="row">
       <button class="btn ${YP.confirm && YP.confirm.act === 'imbue' ? 'danger' : ''}" data-yp="imbue" data-yp-confirm="imbue" ${(!hosts.length || (YP.confirm && YP.confirm.act === 'imbue' && ypArmLeft())) ? 'disabled' : ''}>${YP.confirm && YP.confirm.act === 'imbue' ? (ypArmLeft() ? `确认（${ypArmLeft()}s）` : '点击确认入器') : '入器'}</button>
       <button class="btn" data-yp="keep" ${(!res || !yaoFind(res.child.id)) ? 'disabled title="还没有可收藏的产出"' : ''}>收藏产出</button>
+      <button class="btn" data-yp="yaopen" title="去炼妖壶 → 壶中 → 筛选「收藏」找产物">打开炼妖壶</button>
     </div>
   </div>
   <div>
@@ -10032,6 +10437,7 @@ function ypFoot(d0) {
       <button class="btn pri" data-yp="redo" title="沿用当前目标、档位、底子、材料与方案，直接开下一轮">再来一轮</button>
       <button class="btn" data-yp="cont" ${ypCanContinue() ? '' : 'disabled'}>以此结果继续炼</button>
       <button class="btn" data-yp="keep" ${(!res || !yaoFind(res.child.id)) ? 'disabled title="还没有可收藏的产出"' : ''}>收藏产出</button>
+      <button class="btn" data-yp="yaopen" title="去炼妖壶 → 壶中 → 筛选「收藏」找产物">打开炼妖壶</button>
       <button class="btn ${YP.confirm && YP.confirm.act === 'imbue' ? 'danger' : ''}" data-yp="imbue" data-yp-confirm="imbue" ${(!res || !ypHosts().length || (YP.confirm && YP.confirm.act === 'imbue' && ypArmLeft())) ? 'disabled' : ''}>${YP.confirm && YP.confirm.act === 'imbue' ? (ypArmLeft() ? `确认（${ypArmLeft()}s）` : '点击确认入器') : '入器'}</button>
       <button class="btn ${YP.confirm && YP.confirm.act === 'synth' ? 'danger' : ''}" data-yp="synth" data-yp-confirm="synth" ${(synBad || (YP.confirm && YP.confirm.act === 'synth' && ypArmLeft())) ? 'disabled' : ''}${synBad ? ` title="${ypEsc(synTip)}"` : ''}>${YP.confirm && YP.confirm.act === 'synth' ? (ypArmLeft() ? `确认（${ypArmLeft()}s）` : '点击确认合成') : '直接合成'}</button>
       <button class="btn" data-yp="diag">保存日志</button>
@@ -10520,11 +10926,12 @@ function ypRender() {
   // 内容
   root.innerHTML = `<div class="mask" data-yp="close"></div><div class="win">
     <header><b>${YP.tuoMode ? '拓印清单' : '炼妖方案'}</b><div class="steps">${steps}</div><span class="res">${res}</span>
+      <button class="btn" data-yp="refresh" title="重新读取魂玉 / 金币 / 朱砂 / 壶与残页，清掉旧缓存">刷新资源</button>
       ${(!YP.tuoMode && YP.running && YP.step !== 3) ? '<button class="btn pri" data-yp="go" data-v="3" title="执行在后台继续，过程页只是停止刷新">执行中 · 回过程页</button>' : ''}
       ${(!YP.tuoMode && YP.running) ? '<button class="btn" data-yp="mini">收起</button>' : ''}
       <button class="btn" data-yp="close">×</button></header>
     ${(!YP.tuoMode && !YP.running) ? ypResumeBar() : ''}
-    <div class="body">${YP.tuoMode ? '' : ypSelfLine() + ypSelfList()}${page}</div>
+    <div class="body">${YP.tuoMode ? '' : (YP.step === 2 ? '' : ypSelfLine() + ypSelfList())}${page}</div>
     ${YP.tuoMode ? '' : ypFoot(pd)}
     ${YP.picker.open && !YP.tuoMode ? ypPickerHtml() : ''}
   </div>`;
@@ -11352,6 +11759,8 @@ function ypClickPlan(act, v, el) {
   }
   // 分发
   switch (act) {
+    // 刷新当前资源：清缓存后按存档重读
+    case 'refresh': ypRefresh(); return true;
     // 提高蒙特卡洛精度：清抽样缓存与最优材料缓存后重算
     case 'mchi': {
       // 提到 4000 次
@@ -11379,6 +11788,8 @@ function ypClickPlan(act, v, el) {
       YP.autoBookUp = true; YP.autoBookWrite = true; YP.autoSoul = true; YP.autoPageBuy = false; YP.estPlus = true; YP.estAbyss = true; YP.autoDown = true;
       // 选材
       YP.scoreMode = 'growth'; YP.gMin = 1.1; YP.gHard = false;
+      // 秘境层数与终焉循环
+      YP.riftFloor = 0; YP.ultra.count = 1; YP.ultra.contFail = true;
       // 持久化
       ypExecSave(); ypScoreSave();
       // 清缓存
@@ -11575,6 +11986,55 @@ function ypClickGrad(act, v, el) {
     case 'gradstop': ypGradStop(); return true;
     // 继续一键毕业
     case 'gradresume': ypGradResume(); return true;
+    // 收藏毕业产物：让用户能在炼妖壶 → 壶中 → 筛选「收藏」里找到
+    case 'gradkeep': {
+      // 汇总里的产物 id
+      const r = YP.grad.result;
+      // 实时从壶里取，避免拿旧对象
+      const s = (r && r.baseId) ? ypSoulById(r.baseId) : null;
+      // 还在就收藏
+      if (s) {
+        // 已收藏就不重复点（避免反而取消）
+        if (!s.keep) ypKeep(s);
+        // 回写汇总状态
+        r.kept = !!s.keep;
+        // 说明
+        YP.note = '已收藏产物：炼妖壶 → 壶中 → 筛选「收藏」就能找到';
+        // 颜色
+        YP.noteKind = 'good';
+      } else {
+        // 产物已不在
+        YP.note = '产物已不在壶里（可能已入器或被消耗）';
+        // 颜色
+        YP.noteKind = 'warn';
+      }
+      // 重画
+      ypRender();
+      // 结束
+      return true;
+    }
+    // 开始终焉自动循环
+    case 'ultrastart': ypUltraStart(); return true;
+    // 打开炼妖壶，直接去壶中筛选「收藏」找产物
+    case 'yaopen': {
+      // 有官方入口就打开
+      if (typeof openYao === 'function') { ypClose(); openYao(); }
+      // 结束
+      return true;
+    }
+    // 停止终焉自动循环（战斗中会在当前局打完后停）
+    case 'ultrastop': ypUltraStop('手动停止'); return true;
+    // 打开官方墓墙手动选人（不想自动选人时用）
+    case 'ultrapen': {
+      // 没有入口
+      if (typeof ultraOpen !== 'function') { YP.note = '这个版本没有终焉入口'; YP.noteKind = 'bad'; ypRender(); return true; }
+      // 关面板
+      ypClose();
+      // 打开墓墙
+      ultraOpen();
+      // 结束
+      return true;
+    }
     // 未命中
     default: return false;
   }
@@ -11708,6 +12168,39 @@ function ypChange(e) {
   if (!el || !el.getAttribute) return;
   // 动作
   const act = el.getAttribute('data-yp');
+  // 秘境默认层数：0 = 按目标神兽最佳层
+  if (act === 'riftfloor') {
+    // 0~999
+    YP.riftFloor = Math.min(999, Math.max(0, Math.floor(+el.value || 0)));
+    // 落盘
+    ypExecSave();
+    // 重画
+    ypRender();
+    // 结束
+    return;
+  }
+  // 终焉循环轮数：0 = 持续到手动停
+  if (act === 'ultracount') {
+    // 0~999
+    YP.ultra.count = Math.min(999, Math.max(0, Math.floor(+el.value || 0)));
+    // 落盘
+    ypExecSave();
+    // 重画
+    ypRender();
+    // 结束
+    return;
+  }
+  // 终焉循环：失败也继续
+  if (act === 'ultracontfail') {
+    // 勾选值
+    YP.ultra.contFail = !!el.checked;
+    // 落盘
+    ypExecSave();
+    // 重画
+    ypRender();
+    // 结束
+    return;
+  }
   // 目标上限：普通 / 秘技，写配置
   if (act === 'tgtmaxbasic' || act === 'tgtmaxmi') {
     // 普通上限 1~12
@@ -11960,6 +12453,12 @@ function ypInit() {
   // 目标条数上限：老配置没有就用 12 / 4
   YP.tgtMaxBasic = Math.min(12, Math.max(1, Math.floor(+cfg.tgtMaxBasic || 12)));
   YP.tgtMaxMi = Math.min(4, Math.max(1, Math.floor(+cfg.tgtMaxMi || 4)));
+  // 秘境默认层数：0 = 按目标神兽最佳层
+  YP.riftFloor = Math.min(999, Math.max(0, Math.floor(+cfg.riftFloor || 0)));
+  // 终焉循环轮数：老配置没存过就用 1
+  YP.ultra.count = (cfg.ultraCount === undefined) ? 1 : Math.min(999, Math.max(0, Math.floor(+cfg.ultraCount || 0)));
+  // 终焉循环：失败也继续
+  YP.ultra.contFail = cfg.ultraContFail !== false;
   // 顶栏按钮：脚本可能在账号加载前跑，重试几次（最多 60 秒）
   let tries = 0;
   // 定时补挂

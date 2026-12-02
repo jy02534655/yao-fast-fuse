@@ -727,14 +727,22 @@ function ypClickRun(act, v, el) {
     case 'resume': {
       // 先看壶里最接近完成的半成品（不依赖上次记录）
       const best = ypResumeBest();
+      // 当前已经选中 / 手动指定的底子
+      const cur = YP.baseId ? yaoFind(YP.baseId) : null;
+      // 已经选好且可用（收藏允许放不下全部目标，尊重玩家指定）就继续当前这只，不再被「最接近完成」覆盖
+      const pick = (cur && (cur.keep || ypBaseFits(cur, ypT()))) ? cur : (best ? best.s : null);
       // 有就直接接着用这只
-      if (best) {
+      if (pick) {
+        // 当前目标
+        const T = ypT();
+        // 已带多少条
+        const hit = T.filter(k => ypHit(pick, k, YP.onlyHi)).length;
         // 设底子
-        YP.baseId = best.s.id;
+        YP.baseId = pick.id;
         // 回过程页
         YP.step = 3; YP.why = false;
         // 提示
-        YP.note = `续跑：接着用壶里最接近完成的「${yaoName(best.s)}」，已带 ${best.hit}/${best.total} 条`;
+        YP.note = `续跑：接着用当前选中的「${yaoName(pick)}」，已带 ${hit}/${T.length} 条`;
         // 颜色
         YP.noteKind = 'good';
         // 开跑

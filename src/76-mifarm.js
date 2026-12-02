@@ -151,6 +151,19 @@ function ypMiCloseModal() {
   // 开着才关
   if (m && m.classList.contains('on')) closeModal();
 }
+// 更新凑秘技状态：面板日志、顶部进度条、卡片共用同一句话，并立即重画
+function ypMiStatus(txt) {
+  // 状态
+  const M = YP.mi;
+  // 卡片 / 进度条
+  M.status = txt;
+  // 面板日志（与进度条保持同一句话）
+  YP.note = txt;
+  // 颜色
+  YP.noteKind = 'good';
+  // 面板开着就立刻重画，避免状态停在上一条
+  if (YP.open) ypRender();
+}
 // 排下一拍：全流程只有这一个定时器
 function ypMiSchedule(ms) {
   // 状态
@@ -171,7 +184,7 @@ function ypMiTick() {
   // 没在跑
   if (!M.on) return;
   // 一键毕业在消耗资源：等它结束
-  if (YP.grad.on) { M.status = '一键毕业进行中，等它结束再补'; ypMiSchedule(30000); return; }
+  if (YP.grad.on) { ypMiStatus('一键毕业进行中，等它结束再补'); ypMiSchedule(30000); return; }
   // 终焉循环（可能是本流程启动的）
   if (YP.ultra.on) {
     // 每拍都重算，凑齐立刻收
@@ -179,18 +192,18 @@ function ypMiTick() {
     // 已无缺口
     if (!p0.farmN) { ypMiStop(p0.manual.length ? ('剩下的秘技没有自动路线：' + p0.manual.map(ypKn).join('、')) : '秘技已凑齐', !p0.manual.length); return; }
     // 等待终焉打完
-    M.status = `终焉自动循环中：${YP.ultra.state || '进行中'}`;
+    ypMiStatus(`终焉自动循环中：${YP.ultra.state || '进行中'}`);
     ypMiSchedule(8000);
     return;
   }
   // 首通结局剧情：保留给玩家看，不当成卡死
-  if (typeof storySession !== 'undefined' && storySession) { M.status = '等待终焉结局剧情结束'; ypMiSchedule(3000); return; }
+  if (typeof storySession !== 'undefined' && storySession) { ypMiStatus('等待终焉结局剧情结束'); ypMiSchedule(3000); return; }
   // 刻名输入必须玩家自己写：停下并提示
   if (typeof document !== 'undefined' && document.getElementById('ultraName')) { ypMiStop('终焉刻名：请先写完名字再继续'); return; }
   // 战斗 / 秘境 / 团本占用：等待
   const busy = ypFarmBusy();
   // 有占用就等
-  if (busy) { M.status = '等待当前战斗结束：' + busy; ypMiSchedule(6000); return; }
+  if (busy) { ypMiStatus('等待当前战斗结束：' + busy); ypMiSchedule(6000); return; }
   // 空闲：关掉上一局结算弹窗
   ypMiCloseModal();
   // 重算缺口
@@ -350,6 +363,8 @@ function ypMiStart() {
   const p = ypMiPlan();
   // 没选秘技目标
   if (!p.T.length) { YP.note = '没有选秘技目标：先去「1 目标」勾选要补的秘技（缺十三 / 何时等），再回来点「一键凑秘技」'; YP.noteKind = 'warn'; if (YP.open) ypRender(); return; }
+  // 没底子：先选底子，否则凑到资源也没地方写
+  if (!p.base) { YP.note = '还没选底子：先在「底子」下拉或「从收藏中选择」指定一只主灵，再点「一键凑秘技」'; YP.noteKind = 'warn'; if (YP.open) ypRender(); return; }
   // 一键毕业正在跑：先别抢资源
   if (YP.grad.on) { YP.note = '一键毕业正在跑，等它结束或先暂停毕业，再点「一键凑秘技」'; YP.noteKind = 'warn'; if (YP.open) ypRender(); return; }
   // 终焉循环正在跑，但缺口里没有终焉鸣：先让终焉停，避免两条自动流程互相等
@@ -459,7 +474,7 @@ function ypMiBox() {
       <button class="btn pri" data-yp="mifarmstart"${M.on || !p.farmN ? ' disabled' : ''}>${M.on ? '自动凑秘技中' : '一键凑秘技'}</button>
       <button class="btn danger" data-yp="mifarmstop"${M.on ? '' : ' disabled'}>停止</button></div>
     ${rows.join('')}${pageLine}
-    <div class="hint">${M.on ? ypEsc(M.status || '运行中') : (p.farmN ? `当前可自动补：${p.farmN} 项` : '当前没有可自动补的缺口')}${M.on ? ` · 已尝试 ${M.runs}/${M.cap} 次` : ''}</div>
+    <div class="hint">${M.on ? ypEsc(M.status || '运行中') : (!p.base ? '先选一只底子，再按目标补秘技' : (p.farmN ? `当前可自动补：${p.farmN} 项` : '当前没有可自动补的缺口'))}${M.on ? ` · 已尝试 ${M.runs}/${M.cap} 次` : ''}</div>
     ${p.manual.length ? `<div class="hint">只能手动：${p.manual.map(k => ypEsc(ypKn(k))).join('、')}</div>` : ''}
     ${rep}
   </div>`;

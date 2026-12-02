@@ -9,3 +9,6 @@ Desktop.ini
 # 本地备份与截图缓存
 backup/
 .screenshots/
+
+# 构建依赖
+node_modules/

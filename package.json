@@ -1,0 +1,14 @@
+{
+  "name": "yao-fast-fuse",
+  "version": "0.0.0",
+  "private": true,
+  "description": "yao_fast_fuse 模组的构建脚本（不发布到 npm）",
+  "scripts": {
+    "build": "node tools/build.js",
+    "build:dev": "node tools/build.js --no-minify",
+    "check": "node --check late.js"
+  },
+  "devDependencies": {
+    "terser": "^5.36.0"
+  }
+}

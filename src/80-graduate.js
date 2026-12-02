@@ -732,6 +732,17 @@ function ypUltraForceLeave() {
   if (YP.open) ypRender();
 }
 // 终焉浮动条：独立挂 body，面板关掉 / 战斗 / 剧情里都能点到
+// 终焉状态一句话：浮动条和面板共用，避免两处文案不一致
+function ypUltraStateText() {
+  // 状态
+  const U = YP.ultra;
+  // 没在跑：区分从未开始 / 上次怎么停的
+  if (!U.on) return U.stop ? ('已停止：' + U.stop) : '未开始';
+  // 已请求停止：本局结束后停
+  if (U.stopReq) return '已请求打完退出：本局结束后停';
+  // 运行中：用 tick 写的具体状态
+  return U.state || '进行中';
+}
 function ypUltraFloat() {
   // 没有 DOM
   if (typeof document === 'undefined') return;
@@ -787,8 +798,8 @@ function ypUltraFloat() {
   }
   // 显示
   el.style.display = 'flex';
-  // 主状态
-  const main = U.stopReq ? '已请求打完退出：本局结束后停' : (U.state || '运行中');
+  // 主状态：与面板共用同一句话
+  const main = ypUltraStateText();
   // 毕业并行状态
   const grad = (YP.grad.on || YP.grad.paused) ? `毕业：${YP.grad.paused ? '已暂停' : (YP.grad.phase || '进行中')}` : '';
   // 跳过统计
@@ -1104,8 +1115,8 @@ function ypUltraBox() {
   const pick = ypUltraPick();
   // 队友文案
   const team = pick.party.length ? pick.party.map(c => `${ypEsc(c.name)}（${typeof fmtBig === 'function' ? fmtBig(c.eff || 0) : Math.round(c.eff || 0)}）`).join(' + ') : '没有可用队友';
-  // 状态行
-  const st = U.on ? U.state : (U.stop ? `上次：${U.stop}` : '未开始');
+  // 状态行：与浮动条共用同一句话
+  const st = ypUltraStateText();
   // 返回
   return `<div class="box" id="yp-ultra">
     <div class="t">终焉本自动循环</div>

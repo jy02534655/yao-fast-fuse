@@ -355,18 +355,24 @@ function ypFoot(d0) {
     const miBtn = (!ready && miPlanNow && miPlanNow.farmN) ? `<button class="btn pri" data-yp="mifarmstart"${YP.mi.on ? ' disabled' : ''}>${YP.mi.on ? '自动凑秘技中' : '一键凑秘技'}</button>` : '';
     // 资源不足时给一个真实的获取途径入口
     const viewBtn = (!ready && pageMiss.length) ? '<button class="btn" data-yp="gapgo" data-v="pages">看获取途径</button>' : '';
+    // 收藏底子放不下全部目标：说清为什么不可点、能怎么办
+    const fitNote = (R.base && R.base.keep && !ypBaseFits(R.base, ypT()))
+      ? `当前收藏底子「${yaoName(R.base)}」放不下全部目标：减少秘技目标、换一只更干净的收藏底子，或接受少写 1 条。`
+      : '';
     // 底部提示：不只报缺什么，还要说清楚去哪里拿
     const guideNote = ready
       ? '确认方案与安全阀，再点下一步执行'
       : (!R.base
         ? '先在下方「底子」下拉里选一只主灵，再点下一步'
-        : (setupMiss.length
-          ? `先按提示处理：${setupMiss.map(x => x.title).join('；')}；回「1 目标」调整后再来`
-          : (pageMiss.length
+        : (fitNote
+          ? fitNote
+          : (setupMiss.length
+            ? `先按提示处理：${setupMiss.map(x => x.title).join('；')}；回「1 目标」调整后再来`
+            : (pageMiss.length
             ? `还缺 ${missTx}；${miTx}获取途径：普通残页＝秘境 / 幽冥守护者每只必掉 2 张（15% 朱批）；秘技页＝幽冥逢十层首领；魂玉＝幽冥 / 秘境通关、分解灵器${soulMiss.length ? `；缺魂（${soulMiss.map(x => x.title).join('、')}）仍要按上方缺口按钮去对应玩法刷` : ''}`
             : (soulMiss.length
               ? `缺 ${soulMiss.map(x => x.title).join('、')}：可先点「一键凑秘技」自动去秘境 / 终焉收带鸣的魂；没有自动路线的会在上方列出`
-              : '条件不足：按上方清单补齐后再点下一步'))));
+              : '条件不足：按上方清单补齐后再点下一步')))));
     // 有错误提示时先保留错误，再接可操作指引
     const footNote = (!ready && YP.noteKind === 'bad' && YP.note) ? `${YP.note}；${guideNote}` : (ready ? (YP.note || guideNote) : guideNote);
     // 返回

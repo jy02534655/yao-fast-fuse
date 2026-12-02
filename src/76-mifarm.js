@@ -197,8 +197,8 @@ function ypMiTick() {
   const p = ypMiPlan();
   // 全齐
   if (!p.farmN) { ypMiStop(p.manual.length ? ('剩下的秘技没有自动路线：' + p.manual.map(ypKn).join('、')) : '秘技已凑齐', !p.manual.length); return; }
-  // 次数上限：防空转
-  if (M.runs >= M.cap) { ypMiStop(`已尝试 ${M.runs} 次仍未凑齐，先停下检查层数 / 队伍 / 钥匙`); return; }
+  // 次数上限：防空转，并说清先检查什么
+  if (M.runs >= M.cap) { ypMiStop(`已尝试 ${M.runs} 次仍未凑齐：先检查①秘境最高层是否够 ②队伍能否稳定击杀 ③秘境钥匙是否充足；调整后再点「一键凑秘技」`); return; }
   // 1) 秘技页
   if (p.pageShort.length) { ypMiRunPage(p); return; }
   // 2) 神兽鸣
@@ -219,7 +219,7 @@ function ypMiRunPage(p) {
   // 首领层
   const floor = ypMiPickYinFloor(fam);
   // 没有入口
-  if (typeof yinStart !== 'function') { ypMiStop('这个版本没有幽冥入口'); return; }
+  if (typeof yinStart !== 'function') { ypMiStop('这个版本没有幽冥入口：先确认模组加载完整'); return; }
   // 临时关自动续层
   ypMiLockAuto();
   // 记状态
@@ -229,7 +229,7 @@ function ypMiRunPage(p) {
   // 进本
   const ok = yinStart(floor);
   // 进不去
-  if (!ok) { M.runs--; ypMiStop('进不去幽冥：可能正在战斗 / 未解锁 / 已到上限'); return; }
+  if (!ok) { M.runs--; ypMiStop(`进不去幽冥第 ${floor} 层：可能正在战斗 / 幽冥未解锁 / 已到层数上限。先清掉当前战斗，或手动进一次幽冥确认能进，再点「一键凑秘技」`); return; }
   // 面板开着就刷一次状态
   if (YP.open) ypRender();
   // 下一拍探活
@@ -244,17 +244,17 @@ function ypMiRunMyth(p) {
   // 神兽数据
   const T = (typeof MYTH !== 'undefined' && MYTH) ? MYTH[it.key] : null;
   // 没数据
-  if (!T) { ypMiStop('神兽表里找不到「' + it.key + '」'); return; }
+  if (!T) { ypMiStop('神兽表里找不到「' + it.key + '」：当前游戏版本可能没有这只，先手动确认'); return; }
   // 没有入口
-  if (typeof riftStart !== 'function') { ypMiStop('这个版本没有秘境入口'); return; }
+  if (typeof riftStart !== 'function') { ypMiStop('这个版本没有秘境入口：先确认模组加载完整'); return; }
   // 当前能进的最高层
   const max = typeof ypRiftMaxNow === 'function' ? ypRiftMaxNow() : 0;
   // 目标界起始层
   const gate = typeof ypMythFloorOf === 'function' ? ypMythFloorOf(it.key) : 0;
   // 上限不够
-  if (!max || max < gate) { ypMiStop(`「${T.n}」需要秘境 ${gate} 层，你现在最高只能进 ${max} 层`); return; }
+  if (!max || max < gate) { ypMiStop(`「${T.n}」需要秘境 ${gate} 层，你现在最高只能进 ${max} 层：先把秘境最高纪录打到 ${Math.max(gate - 1, 1)} 层，再回来一键凑`); return; }
   // 钥匙
-  if (!S || !S.rift || (S.rift.keys || 0) <= 0) { ypMiStop('秘境钥匙不够：先打首领 / 精英补钥匙'); return; }
+  if (!S || !S.rift || (S.rift.keys || 0) <= 0) { ypMiStop('秘境钥匙不够（至少 1 把）：击败首领 / 精英掉钥匙，或去秘境面板用妖魄换，补到 1 把再点「一键凑秘技」'); return; }
   // 推荐层
   const rec = typeof ypOptimalRiftFloor === 'function' ? ypOptimalRiftFloor(it.key) : gate;
   // 最终层
@@ -274,7 +274,7 @@ function ypMiRunMyth(p) {
   // 进本
   const ok = riftStart(lv, {});
   // 进不去
-  if (!ok) { M.runs--; ypMiStop('进不去秘境：钥匙 / 战斗占用'); return; }
+  if (!ok) { M.runs--; ypMiStop(`进不去秘境第 ${lv} 层：钥匙不足 / 当前在战斗 / 团本占用。清掉当前战斗并确认钥匙 ≥ 1，再点「一键凑秘技」`); return; }
   // 面板开着就刷一次状态
   if (YP.open) ypRender();
   // 下一拍探活
@@ -287,7 +287,7 @@ function ypMiRunCore(p) {
   // 森罗殿首领层
   const floor = ypMiPickYinFloor('qi');
   // 没有入口
-  if (typeof yinStart !== 'function') { ypMiStop('这个版本没有幽冥入口'); return; }
+  if (typeof yinStart !== 'function') { ypMiStop('这个版本没有幽冥入口：先确认模组加载完整'); return; }
   // 临时关自动续层
   ypMiLockAuto();
   // 记状态
@@ -297,7 +297,7 @@ function ypMiRunCore(p) {
   // 进本
   const ok = yinStart(floor);
   // 进不去
-  if (!ok) { M.runs--; ypMiStop('进不去幽冥：可能正在战斗 / 未解锁 / 已到上限'); return; }
+  if (!ok) { M.runs--; ypMiStop(`进不去幽冥第 ${floor} 层：可能正在战斗 / 幽冥未解锁。先清掉当前战斗，或手动进一次幽冥确认能进，再点「一键凑秘技」`); return; }
   // 面板开着就刷一次状态
   if (YP.open) ypRender();
   // 下一拍探活
@@ -332,7 +332,7 @@ function ypMiRunUltra(p) {
     // 复位
     M.startedUltra = false;
     // 停
-    ypMiStop('终焉循环开不起来：需要首通、4 人可用队伍、当前空闲');
+    ypMiStop('终焉循环开不起来：需要①已首通终焉本 ②4 个可用角色 ③当前不在秘境 / 团本；满足后再点「一键凑秘技」');
     return;
   }
   // 面板开着就刷一次状态
@@ -349,11 +349,11 @@ function ypMiStart() {
   // 缺口
   const p = ypMiPlan();
   // 没选秘技目标
-  if (!p.T.length) { YP.note = '没有选秘技目标：先在「1 目标」勾选秘技'; YP.noteKind = 'warn'; if (YP.open) ypRender(); return; }
+  if (!p.T.length) { YP.note = '没有选秘技目标：先去「1 目标」勾选要补的秘技（缺十三 / 何时等），再回来点「一键凑秘技」'; YP.noteKind = 'warn'; if (YP.open) ypRender(); return; }
   // 一键毕业正在跑：先别抢资源
-  if (YP.grad.on) { YP.note = '一键毕业正在跑，等它结束再点「一键凑秘技」'; YP.noteKind = 'warn'; if (YP.open) ypRender(); return; }
+  if (YP.grad.on) { YP.note = '一键毕业正在跑，等它结束或先暂停毕业，再点「一键凑秘技」'; YP.noteKind = 'warn'; if (YP.open) ypRender(); return; }
   // 终焉循环正在跑，但缺口里没有终焉鸣：先让终焉停，避免两条自动流程互相等
-  if (YP.ultra.on && !p.ultra.length) { YP.note = '终焉循环正在跑；先点「打完退出」，或等它结束后再一键凑秘技'; YP.noteKind = 'warn'; if (YP.open) ypRender(); return; }
+  if (YP.ultra.on && !p.ultra.length) { YP.note = '终焉循环正在跑；先点浮动条「打完退出」或「马上退出」，等它结束后再一键凑秘技'; YP.noteKind = 'warn'; if (YP.open) ypRender(); return; }
   // 没有可自动补的
   if (!p.farmN) {
     // 说明是已齐还是只能手动

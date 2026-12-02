@@ -588,7 +588,30 @@ function ypClickTarget(act, v, el) {
       return true;
     }
     // 选底子（旧的点击行）
-    case 'base': YP.baseId = v; YP.mateId = null; YP.arm = ''; ypRender(); return true;
+    case 'base': {
+      // 新底子
+      const nb = yaoFind(v);
+      // 设为当前底子
+      YP.baseId = v; YP.mateId = null; YP.arm = '';
+      // 当前目标
+      const T = ypT();
+      // 已带多少条
+      const hit = nb ? T.filter(k => ypHit(nb, k, YP.onlyHi)).length : 0;
+      // 放不放得下
+      const fit = nb ? ypBaseFits(nb, T) : false;
+      // 反馈：选了什么、带了几条、放不放得下一眼看懂
+      YP.note = !nb
+        ? '底子已不在壶里：重新选一只'
+        : (fit
+          ? `已切到底子「${yaoName(nb)}」${nb.keep ? '（收藏）' : ''}：已带 ${hit}/${T.length} 条`
+          : `已切到收藏底子「${yaoName(nb)}」，但它放不下全部目标：减少秘技目标，或接受少写 1 条`);
+      // 颜色
+      YP.noteKind = !nb ? 'bad' : (fit ? 'good' : 'warn');
+      // 重画
+      ypRender();
+      // 结束
+      return true;
+    }
     // 选材料
     case 'mate': YP.mateId = YP.mateId === v ? null : v; ypRender(); return true;
     // 清空目标
@@ -693,11 +716,11 @@ function ypClickPlan(act, v, el) {
     // 缺口 → 下一步动作
     case 'gapgo': {
       // 高级残页：去方案页的批命直写块
-      if (v === 'book') { YP.step = 2; YP.why = false; YP.note = '高级残页（朱批）没有兑换，只能靠精英 / 秘境 / 幽冥掉落；朱批可把已有的普通灵技升成高级，把这条降为普通也能继续写'; YP.noteKind = ''; ypRender(); ypScrollFix('book'); return true; }
-      // 普通残页：刷图 / 超度 / 魂玉换
-      if (v === 'pages') { YP.step = 2; YP.why = false; YP.note = '普通残页：刷图掉落 / 超度妖灵，也可以用魂玉换随机普通残页'; YP.noteKind = ''; ypRender(); ypScrollFix('book'); return true; }
+      if (v === 'book') { YP.step = 2; YP.why = false; YP.note = '高级残页（朱批）没有兑换，只能靠精英 / 秘境 / 幽冥掉落；朱批可把已有的普通灵技升成高级，把这条降为普通也能继续写；缺的是秘技页时直接点「一键凑秘技」'; YP.noteKind = ''; ypRender(); ypScrollFix('book'); return true; }
+      // 普通残页：秘境 / 幽冥守护者必掉，也可用魂玉换
+      if (v === 'pages') { YP.step = 2; YP.why = false; YP.note = '普通残页：秘境 / 幽冥守护者每只必掉 2 张（15% 朱批），也可用魂玉换随机普通残页；只缺秘技页 / 带鸣的魂时，直接点「一键凑秘技」，不用刷普通页'; YP.noteKind = ''; ypRender(); ypScrollFix('book'); return true; }
       // 魂玉：去方案页的宿主行
-      if (v === 'host') { YP.step = 2; ypRender(); ypScrollFix('host'); return true; }
+      if (v === 'host') { YP.step = 2; YP.why = false; YP.note = '入器魂玉固定消耗 10：来源是幽冥 / 秘境通关、分解灵器；不够就先刷这些，或减少入器目标'; YP.noteKind = ''; ypRender(); ypScrollFix('host'); return true; }
       // 材料 / 目标：回第一步
       YP.step = 1;
       YP.note = '按缺口调整目标，或去壶里补材料'; YP.noteKind = '';

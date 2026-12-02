@@ -866,8 +866,6 @@ function ypUltraSkipStory(reason) {
   if (U.skipLog.length > 12) U.skipLog.shift();
   // 状态
   U.state = `已自动跳过剧情：${title || id || '未知'}`;
-  // 控制台日志，方便排查
-  if (typeof console !== 'undefined' && console.log) console.log(`[yao_fast_fuse] 自动跳过剧情 ${id} ${title}（${reason || ''}）`);
   // 刷新浮动条
   ypUltraFloat();
   // 成功
@@ -1142,7 +1140,7 @@ function ypUltraBox() {
       <button class="btn" data-yp="ultrapen" title="不想自动选人时打开官方墓墙">手动选人</button>
       <span class="hint">${ypEsc(st)}${U.on ? ` · 已完成 ${U.done} 轮${U.last ? ` · 最近一局${U.last.win ? '胜' : '负'} ${U.last.kills} 首领` : ''}` : ''}</span>
     </div>
-    ${U.skipped ? `<div class="hint">已自动跳过 ${U.skipped} 次剧情：${U.skipLog.map(ypEsc).join('、')}</div>` : ''}
+    ${U.skipped ? `<div class="hint">已自动跳过 ${U.skipped} 次剧情：${U.skipLog.slice(-3).map(ypEsc).join('、')}${U.skipLog.length > 3 ? ' …' : ''}</div>` : ''}
     <div class="hint">运行中右下角有浮动条：面板关掉 / 战斗 / 剧情里都能点「马上退出」或「打完退出」。复用官方终焉引擎：首领之间官方自动继续；本模组补「一局打完后自动再开一局」并自动跳过剧情；首通结局与刻名会停下，保留给玩家看。</div>
   </div>`;
 }

@@ -1,0 +1,4 @@
+# 源码与构建产物统一用 LF，避免 Windows 的 autocrlf 把构建结果改成 CRLF
+*.js text eol=lf
+*.json text eol=lf
+*.md text eol=lf

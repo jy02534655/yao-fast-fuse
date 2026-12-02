@@ -482,7 +482,7 @@ function ypRender() {
       <button class="btn" data-yp="refresh" style="margin-left:auto" title="重新读取魂玉 / 金币 / 朱砂 / 壶与残页，清掉旧缓存">刷新</button>
       <button class="btn" data-yp="close" title="关闭">关闭</button></header>
     ${(!YP.tuoMode && !YP.running) ? ypResumeBar() : ''}
-    <div class="body">${YP.tuoMode ? '' : (YP.step === 2 ? '' : ypSelfLine() + ypSelfList())}${page}</div>
+    <div class="body">${YP.tuoMode ? '' : (YP.step === 2 ? '' : ypSelfLine() + ypSelfList())}${(!YP.tuoMode && YP.mi.on) ? `<div class="box" style="margin:0 0 8px"><div class="row" style="align-items:center"><span style="flex:1">自动凑秘技：${ypEsc(YP.mi.status || '运行中')} · 已尝试 ${YP.mi.runs}/${YP.mi.cap} 次</span><button class="btn danger" data-yp="mifarmstop">停止</button></div><div class="hint">只补秘技页 / 带鸣的魂；关面板会停止。</div></div>` : ''}${page}</div>
     ${YP.tuoMode ? '' : ypFoot(pd)}
     ${YP.picker.open && !YP.tuoMode ? ypPickerHtml() : ''}
   </div>`;

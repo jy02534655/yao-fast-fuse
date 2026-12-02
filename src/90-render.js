@@ -11,7 +11,7 @@ function ypStyle() {
   st.textContent = `
 /* 字号等级：全部用 em 相对 .win 的 12px 基准，随 zoom 一起缩放，不再混用 px
    标题 1.12em / 正文 1em / 次要 .92em / 辅助 .86em / 极小 .8em */
-#yfp{position:fixed;inset:0;z-index:9000;display:none;--ypz:clamp(1,var(--z,1),2.2);color:#e6e3ee}
+#yfp{position:fixed;inset:0;z-index:2147483000;display:none;--ypz:clamp(1,var(--z,1),2.2);color:#e6e3ee}
 #yfp.on{display:block}
 #yfp .mask{position:absolute;inset:0;background:rgba(6,5,10,.66)}
 #yfp .win{position:relative;width:calc(1000px / var(--ypz));height:calc(88vh / var(--ypz));max-width:calc(96vw / var(--ypz));max-height:calc(92vh / var(--ypz));margin:calc(4vh / var(--ypz)) auto;zoom:var(--ypz);font-family:-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;font-size:var(--fs,12px);line-height:1.5;background:#15141c;border:1px solid #3b3849;border-radius:10px;display:flex;flex-direction:column;box-shadow:0 16px 48px rgba(0,0,0,.65);overflow:hidden}

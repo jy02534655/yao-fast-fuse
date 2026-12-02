@@ -148,8 +148,9 @@ function ypResumeBest() {
   }
   // 没候选
   if (!list.length) return null;
-  // 最接近完成优先；同分优先上次那只，再优先格子少的
-  list.sort((a, b) => (b.hit - a.hit)
+  // 收藏优先；同档再比命中数，再优先上次那只，再优先格子少的
+  list.sort((a, b) => ((b.s.keep ? 1 : 0) - (a.s.keep ? 1 : 0))
+    || (b.hit - a.hit)
     || ((a.s.id === recId) ? -1 : (b.s.id === recId ? 1 : 0))
     || ((a.s.sk || []).length - (b.s.sk || []).length)
     || (a.s.id < b.s.id ? -1 : 1));

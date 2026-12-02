@@ -600,6 +600,31 @@ function ypClickTarget(act, v, el) {
 
 // 方案组：配置开关 / 概率 / 实验
 function ypClickPlan(act, v, el) {
+  // 自动凑秘技：开始
+  if (act === 'mifarmstart') { ypMiStart(); return true; }
+  // 自动凑秘技：手动停止
+  if (act === 'mifarmstop') { ypMiStop('手动停止'); return true; }
+  // 从收藏里挑一只最近的半成品当底子
+  if (act === 'favpick') {
+    // 收藏里的非绑定底子（不做格位过滤，玩家可以强行指定）
+    const favList = ypFavBases();
+    // 收藏底子：命中最多的在前
+    const fav = favList[0];
+    // 没有收藏底子
+    if (!fav) { YP.note = '收藏里没有可用底子：先在游戏里收藏一只，或取消种族 / 目标限制'; YP.noteKind = 'warn'; if (YP.open) ypRender(); return true; }
+    // 直接指定
+    YP.baseId = fav.id;
+    // 说明：放不下全部目标时明确提示
+    YP.note = ypBaseFits(fav, ypT())
+      ? `已从收藏选中「${yaoName(fav)}」：点「继续这只」接着写`
+      : `已从收藏选中「${yaoName(fav)}」，但它放不下全部目标：先减少秘技目标，或接受少写 1 条`;
+    // 颜色
+    YP.noteKind = ypBaseFits(fav, ypT()) ? 'good' : 'warn';
+    // 重画
+    if (YP.open) ypRender();
+    // 结束
+    return true;
+  }
   // 勾选类配置：查出对应字段
   const f = YP_CLICK_BOOL.get(act);
   // 命中配置开关就写回字段、存档、重画
@@ -1450,6 +1475,9 @@ function ypInit() {
       YP.running = false;
       // 清定时器
       ypClearTimer();
+      // 读档后停掉自动凑秘技：旧档的自动设置 / 轮数不要套到新档
+      YP.mi.yinAuto = null; YP.mi.riftAuto = null; YP.mi.ultraCount = null;
+      if (YP.mi.on) ypMiStop('读档', false, true);
       // 读档后停掉终焉循环，避免旧角色的循环在新档上继续开
       if (YP.ultra.on) ypUltraStop('读档', true);
       // 清结果

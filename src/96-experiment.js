@@ -346,9 +346,13 @@ function ypFoot(d0) {
     // 还缺的秘技
     const footMiMiss = footBase ? footMi.filter(k => !ypHit(footBase, k, YP.onlyHi)) : footMi;
     // 秘技缺口提示：缺哪几条 + 获取途径
-    const miTx = footMiMiss.length ? `秘技还缺 ${footMiMiss.slice(0, 4).map(ypKn).join('、')}${footMiMiss.length > 4 ? '…' : ''}；秘技页只在幽冥逢十层首领层掉落；` : '';
+    const miTx = footMiMiss.length ? `秘技还缺 ${footMiMiss.slice(0, 4).map(ypKn).join('、')}${footMiMiss.length > 4 ? '…' : ''}；可点「一键凑秘技」只补这些（秘技页＝幽冥逢十层首领；鸣＝秘境 / 终焉收魂）；` : '';
     // 下一步按钮：条件不齐时保持禁用，不再承诺一键刷资源
     const nextBtn = `<button class="btn pri" data-yp="gradnext"${ready ? '' : ' disabled'} title="${ypEsc(why || '开始一键毕业')}">下一步：执行</button>`;
+    // 秘技缺口：直接给自动凑齐入口（只补秘技，不动普通资源）
+    const miPlanNow = footMiMiss.length ? ypMiPlan() : null;
+    // 只有确实有可自动补的缺口才出按钮
+    const miBtn = (!ready && miPlanNow && miPlanNow.farmN) ? `<button class="btn pri" data-yp="mifarmstart"${YP.mi.on ? ' disabled' : ''}>${YP.mi.on ? '自动凑秘技中' : '一键凑秘技'}</button>` : '';
     // 资源不足时给一个真实的获取途径入口
     const viewBtn = (!ready && pageMiss.length) ? '<button class="btn" data-yp="gapgo" data-v="pages">看获取途径</button>' : '';
     // 底部提示：不只报缺什么，还要说清楚去哪里拿
@@ -361,7 +365,7 @@ function ypFoot(d0) {
           : (pageMiss.length
             ? `还缺 ${missTx}；${miTx}获取途径：普通残页＝秘境 / 幽冥守护者每只必掉 2 张（15% 朱批）；秘技页＝幽冥逢十层首领；魂玉＝幽冥 / 秘境通关、分解灵器${soulMiss.length ? `；缺魂（${soulMiss.map(x => x.title).join('、')}）仍要按上方缺口按钮去对应玩法刷` : ''}`
             : (soulMiss.length
-              ? `缺 ${soulMiss.map(x => x.title).join('、')}：魂要按上方缺口按钮去对应玩法刷`
+              ? `缺 ${soulMiss.map(x => x.title).join('、')}：可先点「一键凑秘技」自动去秘境 / 终焉收带鸣的魂；没有自动路线的会在上方列出`
               : '条件不足：按上方清单补齐后再点下一步'))));
     // 有错误提示时先保留错误，再接可操作指引
     const footNote = (!ready && YP.noteKind === 'bad' && YP.note) ? `${YP.note}；${guideNote}` : (ready ? (YP.note || guideNote) : guideNote);
@@ -371,6 +375,7 @@ function ypFoot(d0) {
     <div class="fbtns">
       <button class="btn" data-yp="go" data-v="1">上一步</button>
       <button class="btn" data-yp="diag">保存日志</button>
+      ${miBtn}
       ${viewBtn}
       ${nextBtn}
     </div>

@@ -465,24 +465,11 @@ function ypRender() {
   const body = root.querySelector('.body');
   // 位置
   const top = body ? body.scrollTop : 0;
-  // 顶栏只留「秘技缺口」：普通残页 / 魂玉后期不缺，不再铺材料数字
-  const hBase = ypBase();
-  // 已选目标
-  const hT = ypT();
-  // 目标里的秘技
-  const hMi = hT.filter(k => ypIsMi(k));
-  // 还缺的秘技
-  const hMiMiss = hBase ? hMi.filter(k => !ypHit(hBase, k, YP.onlyHi)) : hMi;
-  // 秘技缺口一句话
-  const hRes = !hMi.length
-    ? '秘技：未选目标'
-    : (hMiMiss.length ? `秘技：缺 ${hMiMiss.length} 条（${hMiMiss.slice(0, 3).map(ypKn).join('、')}${hMiMiss.length > 3 ? '…' : ''}）` : '秘技：已齐');
-  // 顶栏标题直接给获取途径
-  const res = hRes;
+  // 顶栏右侧只留刷新 / 关闭，不再放提示文字
   // 步骤按钮（拓印模式只留返回炼妖；炼妖模式四步 + 拓印入口，执行中不显示避免打断）
   const steps = YP.tuoMode
     ? `<button class="btn" data-yp="mode" data-v="lian">← 返回炼妖</button>`
-    : [[1, '目标'], [2, '方案'], [3, '过程'], [4, '结果']].map(([v, n]) => `<button class="btn${YP.step === v ? ' on' : ''}${YP.step !== v && YP.reached >= v ? ' done' : ''}" data-yp="go" data-v="${v}" title="切到第 ${v} 步">${v} ${n}</button>`).join('') + (YP.running ? '' : `<button class="btn" data-yp="mode" data-v="tuo" title="打开拓印清单">拓印</button>`);
+    : [[1, '目标'], [2, '方案'], [3, '过程'], [4, '结果']].map(([v, n]) => `<button class="btn${YP.step === v ? ' on' : ''}${YP.step !== v && YP.reached >= v ? ' done' : ''}" data-yp="go" data-v="${v}" title="切到第 ${v} 步">${v} ${n}</button>`).join('') + (YP.running ? '' : `<button class="btn" data-yp="mode" data-v="tuo" title="打开拓印清单">拓印</button>`) + ((!YP.tuoMode && YP.running && YP.step !== 3) ? '<button class="btn pri" data-yp="go" data-v="3" title="执行在后台继续，过程页只是停止刷新">执行中 · 回过程页</button>' : '') + ((!YP.tuoMode && YP.running) ? '<button class="btn" data-yp="mini">收起</button>' : '');
   // 计算阶段：先画一帧进度条，再让出事件循环做实际重算
   const busyPage = `<div class="box"><div class="t">计算中…</div><div class="pbar"><i style="width:${Math.max(8, YP.calcP || 10)}%"></i></div><div class="d">正在重算选材 / 批命 / 合成 / 胜率</div></div>`;
   // 方案数据：方案 / 过程 / 结果页共用一份，避免同帧重复重算（拓印模式不需要）
@@ -491,11 +478,9 @@ function ypRender() {
   const page = YP.tuoMode ? ypTuoPage() : (YP.step === 2 && YP.calcBusy ? busyPage : YP.step === 1 ? ypStepTarget() : YP.step === 2 ? ypStepPlan(pd) : YP.step === 3 ? ypStepRun(pd) : ypStepResult(pd));
   // 内容
   root.innerHTML = `<div class="mask" data-yp="close"></div><div class="win">
-    <header><b>${YP.tuoMode ? '拓印清单' : '炼妖方案'}</b><div class="steps">${steps}</div><span class="res" title="秘技页获取：幽冥逢十层首领层掉本区秘技页；普通 / 高级残页：秘境 / 幽冥守护者每只必掉 2 张（15% 朱批）">${res}</span>
-      ${(!YP.tuoMode && YP.running && YP.step !== 3) ? '<button class="btn pri" data-yp="go" data-v="3" title="执行在后台继续，过程页只是停止刷新">执行中 · 回过程页</button>' : ''}
-      ${(!YP.tuoMode && YP.running) ? '<button class="btn" data-yp="mini">收起</button>' : ''}
-      <button class="btn" data-yp="refresh" title="重新读取魂玉 / 金币 / 朱砂 / 壶与残页，清掉旧缓存">刷新资源</button>
-      <button class="btn" data-yp="close">×</button></header>
+    <header><b>${YP.tuoMode ? '拓印清单' : '炼妖方案'}</b><div class="steps">${steps}</div>
+      <button class="btn" data-yp="refresh" style="margin-left:auto" title="重新读取魂玉 / 金币 / 朱砂 / 壶与残页，清掉旧缓存">刷新</button>
+      <button class="btn" data-yp="close" title="关闭">关闭</button></header>
     ${(!YP.tuoMode && !YP.running) ? ypResumeBar() : ''}
     <div class="body">${YP.tuoMode ? '' : (YP.step === 2 ? '' : ypSelfLine() + ypSelfList())}${page}</div>
     ${YP.tuoMode ? '' : ypFoot(pd)}
@@ -565,6 +550,8 @@ function ypClose(keepGrad) {
   if (YP.running) ypPauseNow();
   // 一键毕业默认随面板暂停；keepGrad=true 时（开终焉循环）保留后台继续跑
   if (YP.grad.on && !keepGrad) ypGradPause('关闭面板');
+  // 自动凑秘技随面板关闭停止（内部启动终焉时用 busyClose 跳过）
+  if (YP.mi.on && !YP.mi.busyClose) ypMiStop('面板已关闭', false, true);
   // 取消还没执行的搜索防抖，避免关面板后又重画
   if (ypQTimer) { clearTimeout(ypQTimer); ypQTimer = 0; }
   // 取消排队中的档位合并重画

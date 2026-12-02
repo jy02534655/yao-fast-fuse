@@ -227,10 +227,11 @@ function ypBases() {
   if (ck === ypBasesCk && ypBasesOut) return ypBasesOut;
   // 目标数组
   const T = ypT();
-  // 全部可炼的；魂虽然不能当主灵炼妖，但可以当底子直接批命培养，所以也放进候选
-  // 先筛：选中就会超槽位的底子不进候选（自带非目标秘技也在预算里算）
+  // 全部可当底子的：收藏（keep）只禁止当材料，不禁止当主灵批命 / 炼妖 / 入器
+  // 之前用 yaoFuseOk 过滤会把收藏的底子整只排除，导致「继续这只」永远选不到收藏
+  // 现在只排除已绑定；魂仍可当底子直接批命培养
   const list = A.yao.pot
-    .filter(s => (typeof yaoFuseOk === 'function' ? yaoFuseOk(s) : true) || (ypIsSoul(s) && !s.keep && !s.bind))
+    .filter(s => !s.bind)
     .filter(s => ypRaceOk(s))
     .filter(s => ypBaseFits(s, T));
   // 每个底子的评分（decorate：只算 n 次）
@@ -331,14 +332,29 @@ function ypBaseForeignMi(s, T0) {
   // 有任意一条秘技不在目标里就算
   return (s.sk || []).some(x => ypIsMi(x.k) && !set.has(x.k));
 }
+// 收藏底子：只排除绑定，不做格位过滤；玩家可以强制指定，面板再提示放不放得下
+function ypFavBases() {
+  // 没有壶就不做
+  if (typeof A === 'undefined' || !A || !A.yao || !Array.isArray(A.yao.pot)) return [];
+  // 当前目标
+  const T = ypT();
+  // 收藏里的非绑定底子
+  const list = A.yao.pot.filter(s => s && s.keep && !s.bind).filter(s => ypRaceOk(s));
+  // 命中数
+  const hitOf = s => T.filter(k => ypHit(s, k, YP.onlyHi)).length;
+  // 命中多的在前
+  list.sort((a, b) => hitOf(b) - hitOf(a));
+  // 返回
+  return list;
+}
 // 当前底子
 function ypBase() {
   // 目标
   const T = ypT();
-  // 指定了就用指定的，但必须放得下当前目标（放不下就不能继续当底子）
+  // 指定了就用指定的；收藏底子允许玩家强行指定（放不下全部目标时由面板提示）
   const s = YP.baseId ? yaoFind(YP.baseId) : null;
-  // 还在且放得下
-  if (s && ypBaseFits(s, T)) return s;
+  // 还在且（放得下 或 是玩家指定的收藏）
+  if (s && (ypBaseFits(s, T) || s.keep)) return s;
   // 结果里的孩子
   const r = YP.result ? yaoFind(YP.result.child.id) : null;
   // 还在且放得下
@@ -349,8 +365,8 @@ function ypBase() {
   if (rb && rb.s) { YP.baseId = rb.s.id; return rb.s; }
   // 自动挑一个：ypBases 已先筛掉放不下目标的底子，再按「带目标秘技 → 无秘技 → 带非目标秘技」排好
   const list = ypBases();
-  // 魂不能当主灵
-  return list.find(s => !ypIsSoul(s)) || list[0] || null;
+  // 收藏优先：没有半成品可续跑时，也先拿收藏里的非魂底子
+  return list.find(s => !ypIsSoul(s) && s.keep) || list.find(s => !ypIsSoul(s)) || list[0] || null;
 }
 // 宿主装备候选：白装、无器灵、部位合法
 function ypHosts() {

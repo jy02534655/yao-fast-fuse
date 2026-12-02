@@ -1330,6 +1330,29 @@ function ypGapBtn(g) {
 function ypResumeBar() {
   // 壶里最接近完成的半成品
   const best = ypResumeBest();
+  // 玩家手动指定的收藏底子：直接按这只显示，不再被「最接近完成」盖掉
+  const curFav = YP.baseId ? yaoFind(YP.baseId) : null;
+  // 指定的是收藏底子
+  if (curFav && curFav.keep) {
+    // 当前目标
+    const T = ypT();
+    // 已命中
+    const hit = T.filter(k => ypHit(curFav, k, YP.onlyHi)).length;
+    // 还缺的名字
+    const miss = T.filter(k => !ypHit(curFav, k, YP.onlyHi)).slice(0, 5).map(ypKn).join('、');
+    // 放不放得下
+    const fit = ypBaseFits(curFav, T);
+    // 上次跑过的那只
+    const rec = ypCfg().lastRun;
+    // 是否是上次那只
+    const isLast = !!(rec && rec.baseId === curFav.id);
+    // 返回
+    return `<div class="box warn" style="margin:6px 8px 0">
+      <div class="row" style="align-items:center"><span style="flex:1">${isLast ? '这是上次那只（收藏）' : '当前是收藏底子'}「${ypEsc(yaoName(curFav))}」：已带 <b>${hit}</b>/${T.length}${miss ? `，还缺 ${ypEsc(miss)}` : ''}；点「继续这只」接着写，不会把已写好的词条重来。${fit ? '' : '（这只放不下全部目标，可能需要少写 1 条）'}</span>
+        <button class="btn pri" data-yp="resume">继续这只</button></div>
+      <div class="hint">想换一只：用下方「底子」下拉的「收藏（优先）」分组，或点「从收藏中选择」。</div>
+    </div>`;
+  }
   // 没手动换过底子时，直接提示已自动接上
   if (best && (!YP.baseId || YP.baseId === best.s.id)) {
     // 上次跑过的那只
@@ -1338,15 +1361,21 @@ function ypResumeBar() {
     const isLast = !!(rec && rec.baseId === best.s.id);
     // 还缺的名字
     const miss = best.miss.slice(0, 5).map(ypKn).join('、') + (best.miss.length > 5 ? '…' : '');
+    // 是否收藏
+    const fav = !!best.s.keep;
+    // 标题：上次那只 / 收藏优先 / 普通半成品
+    const lead = isLast ? '这是上次那只' : (fav ? '已自动选中收藏里最接近完成的' : '已自动选中壶里最接近完成的');
+    // 收藏标注
+    const favTag = fav ? '（收藏）' : '';
     // 续跑文案：上次那只要明确说出来，并提示可以手动换
     const tx = isLast
-      ? `这是上次那只「${ypEsc(yaoName(best.s))}」：已带 <b>${best.hit}</b>/${best.total}${miss ? `，还缺 ${ypEsc(miss)}` : ''}；点「继续这只」接着写，不会把已写好的普通词条重来。想换一只用下方「底子」下拉手动换。`
-      : `已自动选中壶里最接近完成的「${ypEsc(yaoName(best.s))}」：已带 <b>${best.hit}</b>/${best.total}${miss ? `，还缺 ${ypEsc(miss)}` : ''}；点「继续这只」接着用这只，不会把已写好的普通词条重来。也可以用下方「底子」下拉手动换。`;
+      ? `这是上次那只「${ypEsc(yaoName(best.s))}」${favTag}：已带 <b>${best.hit}</b>/${best.total}${miss ? `，还缺 ${ypEsc(miss)}` : ''}；点「继续这只」接着写，不会把已写好的普通词条重来。想换一只用下方「底子」下拉（收藏分组置顶）手动换。`
+      : `${lead}「${ypEsc(yaoName(best.s))}」${favTag}：已带 <b>${best.hit}</b>/${best.total}${miss ? `，还缺 ${ypEsc(miss)}` : ''}；点「继续这只」接着用这只，不会把已写好的普通词条重来。也可以用下方「底子」下拉的「收藏（优先）」分组手动换。`;
     // 返回
     return `<div class="box warn" style="margin:6px 8px 0">
       <div class="row" style="align-items:center"><span style="flex:1">${tx}</span>
         <button class="btn pri" data-yp="resume">继续这只</button></div>
-      <div class="hint">选择口径：命中数最多（最接近完成）优先；同分优先上次那只；自带非目标秘技的底子按选材口径排除，不会因为续跑又选回来。</div>
+      <div class="hint">选择口径：收藏优先，其次普通；同档比已命中目标数（最接近完成）；同分优先上次那只；自带非目标秘技的底子按选材口径排除。收藏只保护不被当材料，仍可当主灵批命 / 入器。</div>
     </div>`;
   }
   // 续跑信息
@@ -1390,8 +1419,8 @@ function ypStepPlan(d0) {
   // 底子选项
   // 底子候选：已按目标种族 + 无杂技优先排序；多给一些选项，方便手动挑同族基材
   const baseList = ypBases();
-  // 选项（带杂技标注）
-  const baseOpt = baseList.slice(0, 60).map(s => {
+  // 单只选项（带杂技 / 收藏标注）
+  const baseOne = s => {
     // 杂技
     const j = ypBaseJunk(s);
     // 档位：带目标秘技 > 无秘技 > 带非目标秘技
@@ -1402,9 +1431,19 @@ function ypStepPlan(d0) {
     const tag = j.clean ? ' · 无杂技' : ` · 杂灵技${j.ling}/杂秘技${j.mi}`;
     // 魂不能当主灵
     const soulTag = ypIsSoul(s) ? ' · 魂（不能当主灵）' : '';
+    // 收藏标注：告诉玩家这只在收藏里，选中不会被炼妖吃掉
+    const favTag = s.keep ? ' · 收藏' : '';
+    // 放不下全部目标时明确标注，避免选了之后不知道为什么底部不可点
+    const fitTag = ypBaseFits(s, ypT()) ? '' : ' · 放不下全部目标';
     // 返回
-    return `<option value="${ypEsc(s.id)}"${base && base.id === s.id ? ' selected' : ''}>${ypEsc(yaoName(s))} · ${s.sk.length}条 · ${ypKind(s.kind)}${tierTag}${tag}${soulTag}</option>`;
-  }).join('');
+    return `<option value="${ypEsc(s.id)}"${base && base.id === s.id ? ' selected' : ''}>${ypEsc(yaoName(s))} · ${s.sk.length}条 · ${ypKind(s.kind)}${favTag}${fitTag}${tierTag}${tag}${soulTag}</option>`;
+  };
+  // 收藏的底子单独置顶：不做格位过滤，玩家可以直接指定收藏里的任意一只
+  const baseFav = ypFavBases();
+  // 其余底子
+  const baseRest = baseList.filter(s => !s.keep).slice(0, 60);
+  // 选项：收藏分组在前，普通分组在后
+  const baseOpt = (baseFav.length ? `<optgroup label="收藏（优先）">${baseFav.map(baseOne).join('')}</optgroup>` : '') + (baseRest.length ? `<optgroup label="其他底子">${baseRest.map(baseOne).join('')}</optgroup>` : '');
   // 合成说明
   const synDesc = d.syn.ok
     ? `必定命中（100%）：自动必带 ${d.syn.best.auto.length} 条 + 手选 ${d.syn.best.manual.length} 条；成品资质 攻${d.syn.best.exApt[0]} 御${d.syn.best.exApt[1]} 灵${d.syn.best.exApt[2]} · 成长 ${d.syn.best.exG.toFixed(3)}；${ypNum(d.scost.jade)} 魂玉 + ${ypNum(d.scost.gold)} 金币；画押会丢`
@@ -1474,7 +1513,10 @@ function ypStepPlan(d0) {
   </div>
   <div id="yp-base-block">
     <h3>底子与目标装备</h3>
-    <div class="row"><span class="nm">底子</span><select data-yp="base" style="flex:1">${baseOpt || '<option>没有可用主灵</option>'}</select></div>
+    <div class="row"><span class="nm">底子</span><select data-yp="base" style="flex:1">${baseOpt || '<option>没有可用主灵</option>'}</select>
+      <button class="btn" data-yp="favpick" title="从收藏里挑命中目标最多的一只当底子；收藏只保护不被当材料">从收藏中选择</button></div>
+    <div class="hint">收藏的底子已置顶（分组「收藏（优先）」），可直接在这里指定；收藏只保护不被当材料，仍可作为主灵批命 / 入器。</div>
+    ${base && base.keep && !ypBaseFits(base, ypT()) ? '<div class="hint" style="color:#f0d070">当前是收藏底子，但放不下全部目标：先减少秘技目标 / 换更干净的收藏底子，或接受少写 1 条。</div>' : ''}
     ${YP.replan ? `<div class="hint" style="color:#8fd6a4">已按新底子重算：推荐 ${ypEsc(((ypRecommend(d) || {}).pick || {}).name || '—')}</div>` : ''}
     ${base ? `<div class="hint">底子 ${ypAptSpans(ypAptExpParts(base.apt, mate ? mate.apt : null))}<span style="display:inline-block;white-space:nowrap">；成长 ${(+base.g || 0).toFixed(3)}</span>${base && mate ? `<span class="help" data-tip="这对父母：${ypEsc(ypScoreLine(base, mate))}">?</span>` : ''}</div>` : ''}
     ${base && YP.spGoal && base.sp !== YP.spGoal ? `<div class="hint" style="color:#f0d070">底子种族「${ypEsc(yaoSilentName(base.sp))}」≠ 目标成品种族「${ypEsc(yaoSilentName(YP.spGoal))}」：毕业流程不含炼妖，成品种族不会改变；炼妖时孩子种族为父母各 50%，双亲都为目标种族才是 100%。</div>` : ''}
@@ -1500,6 +1542,7 @@ function ypStepPlan(d0) {
     <h3 style="margin-top:8px">秘境 / 终焉</h3>
     ${ypRiftBox()}
     ${ypDropInfoBox()}
+    ${ypMiBox()}
     ${ypUltraBox()}
     <h3 style="margin-top:8px">资源安全阀</h3>
     <div class="row"><label class="sw"><input type="checkbox" data-yp="guardon"${gd.on ? ' checked' : ''}>低于下限自动停止</label></div>

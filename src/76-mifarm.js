@@ -477,10 +477,18 @@ function ypMiBox() {
     : '';
   // 缺口是否已经全齐（底子已有目标秘技）
   const done = !!(p.T.length && !p.lack.length);
+  // 秘境钥匙：只有缺神兽鸣时才需要，单独提示，避免玩家以为所有路线都被卡
+  const keys = (typeof S !== 'undefined' && S && S.rift) ? (S.rift.keys || 0) : 0;
+  // 钥匙行：没有神兽鸣缺口就不占地方
+  const keyLine = p.myth.length
+    ? `<div class="hint">${keys > 0 ? `秘境钥匙：${keys} 把` : '秘境钥匙：0 把（缺神兽鸣时至少要 1 把；秘技页 / 饕餮核心 / 终焉残魂不受影响）'}</div>`
+    : '';
+  // 上次是否撞到尝试上限：撞到后按钮改成「重新尝试」，并说明次数会重置
+  const capHit = !!(M.report && !M.report.met && M.cap && M.report.runs >= M.cap);
   // 上次失败报告：已齐时不再显示旧的未凑齐，避免误导
-  const rep = (M.report && !done) ? `<div class="hint">上次：${ypEsc(M.report.reason)} · ${M.report.runs} 次 · ${M.report.met ? '已凑齐' : '未凑齐'}</div>` : '';
-  // 按钮文案：运行中 / 已齐 / 再试一次 / 一键凑
-  const btnTx = M.on ? '自动凑秘技中' : (done ? '秘技已齐' : (p.farmN ? (M.report && !M.report.met ? '再试一次' : '一键凑秘技') : '无可自动补'));
+  const rep = (M.report && !done) ? `<div class="hint">上次：${ypEsc(M.report.reason)} · ${M.report.runs} 次 · ${M.report.met ? '已凑齐' : '未凑齐'}${capHit ? '（已到尝试上限；重试会从 0 次重新计数）' : ''}</div>` : '';
+  // 按钮文案：运行中 / 已齐 / 撞上限重试 / 再试一次 / 一键凑
+  const btnTx = M.on ? '自动凑秘技中' : (done ? '秘技已齐' : (p.farmN ? (capHit ? '重新尝试' : (M.report && !M.report.met ? '再试一次' : '一键凑秘技')) : '无可自动补'));
   // 返回
   return `<div class="box" id="yp-mi">
     <div class="t">自动凑齐秘技${M.on ? ' · 运行中' : ''}</div>
@@ -489,7 +497,7 @@ function ypMiBox() {
       <button class="btn pri" data-yp="mifarmstart"${M.on || !p.farmN ? ' disabled' : ''}>${btnTx}</button>
       <button class="btn danger" data-yp="mifarmstop"${M.on ? '' : ' disabled'}>停止</button></div>
     ${done ? '<div class="hint" style="color:#8fd6a4">当前目标秘技已齐：不用再刷，直接回底部点「下一步：执行」。</div>' : ''}
-    ${rows.join('')}${pageLine}
+    ${rows.join('')}${pageLine}${keyLine}
     <div class="hint">${M.on ? ypEsc(M.status || '运行中') : (!p.base ? '先选一只底子，再按目标补秘技' : (p.farmN ? `当前可自动补：${p.farmN} 项` : '当前没有可自动补的缺口'))}${M.on ? ` · 已尝试 ${M.runs}/${M.cap} 次` : ''}</div>
     ${p.manual.length ? `<div class="hint">只能手动：${p.manual.map(k => ypEsc(ypKn(k))).join('、')}</div>` : ''}
     ${rep}

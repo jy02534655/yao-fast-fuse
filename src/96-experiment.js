@@ -6,17 +6,17 @@ function ypExpSnap() {
     // 游戏随机数状态
     rng: A.yao.rng,
     // 壶：深拷贝，保证批命改过 sk 的个体也能还原
-    pot: JSON.parse(JSON.stringify(A.yao.pot || [])),
+    pot: ypClone(A.yao.pot || []),
     // 残页表
-    pages: JSON.parse(JSON.stringify(A.yao.pages || {})),
+    pages: ypClone(A.yao.pages || {}),
     // 魂玉
     jade: A.yao.jade,
     // 金币
     gold: S.gold,
     // 图鉴
-    seen: JSON.parse(JSON.stringify(A.yao.seen || {})),
+    seen: ypClone(A.yao.seen || {}),
     // 熔炼日志
-    log: JSON.parse(JSON.stringify(A.yao.log || {})),
+    log: ypClone(A.yao.log || {}),
   };
 }
 // 还原快照：壶、资源、RNG、图鉴、日志全部回到实验前
@@ -25,16 +25,16 @@ function ypExpRestore(s) {
   // 异常保护：还原失败不能静默，否则中间态可能被下一次存档写进正式档
   try {
     // 壶
-    A.yao.pot = JSON.parse(JSON.stringify(s.pot));
+    A.yao.pot = ypClone(s.pot);
     // 残页
-    A.yao.pages = JSON.parse(JSON.stringify(s.pages));
+    A.yao.pages = ypClone(s.pages);
     // 资源
     A.yao.jade = s.jade; S.gold = s.gold;
     // 随机数状态：不推进正式存档的随机序列
     A.yao.rng = s.rng;
     // 图鉴与日志
-    A.yao.seen = JSON.parse(JSON.stringify(s.seen));
-    A.yao.log = JSON.parse(JSON.stringify(s.log));
+    A.yao.seen = ypClone(s.seen);
+    A.yao.log = ypClone(s.log);
   } catch (e) {
     // 标记还原失败
     YP.expRestoreFail = true;
@@ -196,7 +196,7 @@ function ypExpBook() {
   // 底子原始词条
   const sk0 = base.sk.map(x => ({ ...x }));
   // 残页原始状态
-  const pages0 = JSON.parse(JSON.stringify(A.yao.pages || {}));
+  const pages0 = ypClone(A.yao.pages || {});
   // 档位映射
   const hiMap = new Map();
   // 逐条
@@ -261,7 +261,7 @@ function ypExpBook() {
     // 还原这一轮
     base.sk = sk0.map(x => ({ ...x }));
     // 残页
-    A.yao.pages = JSON.parse(JSON.stringify(pages0));
+    A.yao.pages = ypClone(pages0);
     // 轮数 +1
     cur++;
     // 进度

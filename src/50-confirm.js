@@ -1,4 +1,13 @@
 /* ---------- 不可逆操作的 3 秒倒计时确认 ---------- */
+// 记录一次批命写入前后被顶掉 / 新加的词条（结果页据此展示）
+function ypTrackWriteDiff(snap, base) {
+  // 写之后的词条 key
+  const now = base.sk.map(x => x.k);
+  // 被顶掉的
+  YP.lastEvict = snap.filter(k => now.indexOf(k) < 0);
+  // 新加的
+  YP.lastAdd = now.filter(k => snap.indexOf(k) < 0);
+}
 // 第二击必须等满 3 秒：防止误决策时手快连点
 const YP_CONFIRM_MS = 3000;
 // 确认令牌：作废过期状态
@@ -210,12 +219,8 @@ function ypBookStep(job) {
     if (!res) { job.stop = '诀所需的诀页 / 术页已用完'; return false; }
     // 游戏拒绝
     if (res.err) { job.stop = res.err; return false; }
-    // 写之后
-    const now = base.sk.map(x => x.k);
-    // 被顶掉的
-    YP.lastEvict = snap.filter(k => now.indexOf(k) < 0);
-    // 新加的
-    YP.lastAdd = now.filter(k => snap.indexOf(k) < 0);
+    // 记录被顶掉 / 新加的词条
+    ypTrackWriteDiff(snap, base);
     // 计数
     job.used++;
     // 改诀 / 加诀 / 顶诀 都算成功推进一步

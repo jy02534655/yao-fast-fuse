@@ -875,9 +875,9 @@ function ypOutBox(host, spirit) {
   if (host && typeof yaoItemFix === 'function') {
     try {
       // 深拷贝
-      peek = JSON.parse(JSON.stringify(host));
+      peek = ypClone(host);
       // 塞器灵
-      peek.ling = JSON.parse(JSON.stringify(spirit));
+      peek.ling = ypClone(spirit);
       // 武器带基伤
       if (peek.t === 'weapon') peek.ling.base = { min: host.min || 0, max: host.max || 0 };
       // 重算

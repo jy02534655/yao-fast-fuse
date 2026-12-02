@@ -4,6 +4,11 @@ function ypEsc(s) {
   // 统一转字符串
   return String(s == null ? '' : s).replace(/[&<>"]/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 }
+// 深拷贝纯数据：只接受 JSON 可序列化的对象 / 数组，语义与原先的 JSON 往返完全一致
+function ypClone(v) {
+  // JSON 往返：不支持函数与循环引用，这与原来的写法一致
+  return JSON.parse(JSON.stringify(v));
+}
 // 单次炼妖费用：优先读游戏函数，缺失时退回 2.8.x 的默认值
 function ypFuseCostSafe() {
   // 游戏函数存在就用游戏的

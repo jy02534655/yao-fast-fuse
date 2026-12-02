@@ -121,9 +121,9 @@ function ypTryRows(host, ling) {
   if (!host || !ling || typeof yaoTryRows !== 'function' || typeof yaoItemFix !== 'function') return [];
   try {
     // 深拷贝宿主
-    const c = JSON.parse(JSON.stringify(host));
+    const c = ypClone(host);
     // 放入器灵
-    c.ling = JSON.parse(JSON.stringify(ling));
+    c.ling = ypClone(ling);
     // 武器要带基伤
     if (c.t === 'weapon') c.ling.base = { min: host.min || 0, max: host.max || 0 };
     // 重算词条
@@ -178,15 +178,8 @@ function ypBookRatKey(base) {
   const sk = base.sk.map(x => x.k + (x.hi ? 1 : 0)).join('.');
   // 目标 + 全局档位 + 逐条档位
   const ts = ypTargetSig(YP.targets, YP.onlyHi, YP.loSet, YP.hiSet);
-  // 目标涉及的页 key（诀会展开成 jt / js）
-  const need = ypPageNeed([...YP.targets]);
-  // 逐页记两档张数
-  const pg = Object.keys(need).sort().map(pk => {
-    // 这一页的两档
-    const p = (A.yao.pages || {})[pk] || [];
-    // 页 key + 普通 / 高级张数
-    return pk + '=' + (p[0] || 0) + '/' + (p[1] || 0);
-  }).join(',');
+  // 目标涉及的页 key 与两档张数（与开跑前自检共用同一口径）
+  const pg = ypPagesSig();
   // 拼起来
   return `${base.id}|${sk}|${base.lock || ''}|${ts}|${pg}`;
 }

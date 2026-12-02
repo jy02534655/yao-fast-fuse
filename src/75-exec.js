@@ -151,6 +151,18 @@ function ypPageNeed(keys) {
   // 返回
   return need;
 }
+// 残页签名：目标涉及的每个页 key 的普通 / 高级张数，供各处缓存键共用（口径必须一致）
+function ypPagesSig() {
+  // 目标涉及的页 key（诀会展开成 jt / js）
+  const need = ypPageNeed([...YP.targets]);
+  // 逐页 key
+  return Object.keys(need).sort().map(pk => {
+    // 这一页的两档
+    const p = (A.yao.pages || {})[pk] || [];
+    // 页 key + 普通 / 高级张数
+    return pk + '=' + (p[0] || 0) + '/' + (p[1] || 0);
+  }).join(',');
+}
 // 按页 key 比较总需求与总库存：返回不足项 { pk, tier, need, have, lack }
 function ypPageShort(keys) {
   // 各页需求
@@ -332,14 +344,7 @@ function ypSelfKey() {
   // 底子（指定 id；自动挑的那种由壶指纹 + 目标覆盖）
   const bid = (YP.baseId || '') + ':' + (YP.result ? YP.result.child.id : '');
   // 残页数量：按页 key 记两档张数（诀要一起看 jt / js，总量变了自检结果就会变）
-  const need = ypPageNeed([...YP.targets]);
-  // 逐页 key
-  const pg = Object.keys(need).sort().map(pk => {
-    // 这一页的两档
-    const p = (A.yao.pages || {})[pk] || [];
-    // 页 key + 普通 / 高级张数
-    return pk + '=' + (p[0] || 0) + '/' + (p[1] || 0);
-  }).join(',');
+  const pg = ypPagesSig();
   // 拼起来
   return [ypPotSig(), ypTargetSig(YP.targets, YP.onlyHi, YP.loSet, YP.hiSet), bid, apt, race,
     YP.kindMin, YP.gMin, YP.gHard ? 1 : 0, YP.allowSoul ? 1 : 0, YP.scoreMode, YP.allowCoverLoss ? 1 : 0, YP.mateId || '', pg].join('|');

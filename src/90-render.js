@@ -16,14 +16,16 @@ function ypStyle() {
 #yfp .mask{position:absolute;inset:0;background:rgba(6,5,10,.66)}
 #yfp .win{position:relative;width:calc(1000px / var(--ypz));height:calc(88vh / var(--ypz));max-width:calc(96vw / var(--ypz));max-height:calc(92vh / var(--ypz));margin:calc(4vh / var(--ypz)) auto;zoom:var(--ypz);font-family:-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;font-size:var(--fs,12px);line-height:1.5;background:#15141c;border:1px solid #3b3849;border-radius:10px;display:flex;flex-direction:column;box-shadow:0 16px 48px rgba(0,0,0,.65);overflow:hidden}
 #yfp header{display:flex;align-items:center;gap:8px;padding:7px 10px;border-bottom:1px solid #2c2a38;background:#1b1a24;flex:none;flex-wrap:wrap}
-#yfp header b{font-size:1.12em}
+#yfp header b{font-size:1.12em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:32%}
 #yfp header .sub{color:#8b8799;font-size:.86em}
 #yfp header .res{margin-left:auto;display:flex;gap:8px;color:#b9b5c8;font-size:.86em}
 #yfp header .res em{color:#f0d070;font-style:normal}
-#yfp .steps{display:flex;gap:3px;margin-left:4px}
-#yfp .steps .btn{padding:2px 7px;font-size:.92em}
+#yfp header>button{flex:0 0 auto;min-height:24px}
+#yfp .steps{display:flex;gap:3px;margin-left:4px;flex:1 1 auto;min-width:0;overflow-x:auto;scrollbar-width:none}
+#yfp .steps::-webkit-scrollbar{display:none}
+#yfp .steps .btn{padding:2px 7px;font-size:.92em;flex:0 0 auto}
 #yfp .steps .btn.on{background:#8a6d1f;border-color:#c9a227;color:#fff6d8}
-#yfp .body{flex:1;overflow:auto;padding:8px 10px;min-height:0}
+#yfp .body{flex:1;overflow:auto;padding:8px 10px;min-height:0;overscroll-behavior:contain}
 #yfp .grid{display:flex;flex-direction:column;gap:10px}
 #yfp .grid>div{min-width:0}
 #yfp .grid>div+div{border-top:1px dashed #2c2a38;padding-top:9px}
@@ -58,7 +60,7 @@ function ypStyle() {
 #yfp .box.bad{border-color:rgba(220,110,130,.5);background:rgba(160,50,70,.10)}
 #yfp .box .t{font-weight:600;font-size:.92em;margin-bottom:2px;display:flex;align-items:center;gap:5px}
 #yfp .box .d{color:#9d98ad;font-size:.86em;line-height:1.5}
-#yfp .btn{background:#262435;border:1px solid #3d3a4f;color:#d9d5e6;border-radius:6px;padding:2px 8px;font-size:.92em;cursor:pointer}
+#yfp .btn{background:#262435;border:1px solid #3d3a4f;color:#d9d5e6;border-radius:6px;padding:2px 8px;font-size:.92em;cursor:pointer;min-height:22px}
 #yfp .btn:hover{background:#302d42}
 #yfp .btn.pri{background:#8a6d1f;border-color:#c9a227;color:#fff6d8}
 #yfp .btn.danger{background:#5a2330;border-color:#8d3a4c;color:#ffd9e1}

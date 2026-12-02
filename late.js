@@ -1589,6 +1589,15 @@ function ypBaseCleanAdvice() {
   // 返回（带上双方档位，界面文案才说得准）
   return { cur, best, curJunk: cj2, bestJunk: ypBaseJunk(best), curTier: ct, bestTier: ypBaseTier(best) };
 }
+// 底子是否带「非目标秘技」：续跑自动选底子时排除，和选材口径保持一致
+function ypBaseForeignMi(s, T0) {
+  // 目标
+  const T = T0 || ypT();
+  // 目标集合
+  const set = new Set(T);
+  // 有任意一条秘技不在目标里就算
+  return (s.sk || []).some(x => ypIsMi(x.k) && !set.has(x.k));
+}
 // 当前底子
 function ypBase() {
   // 目标
@@ -1601,6 +1610,10 @@ function ypBase() {
   const r = YP.result ? yaoFind(YP.result.child.id) : null;
   // 还在且放得下
   if (r && ypBaseFits(r, T)) return r;
+  // 没有手动选底子：先接上次那只 / 壶里最接近完成的半成品
+  const rb = ypResumeBest();
+  // 有就自动作为当前工作对象
+  if (rb && rb.s) { YP.baseId = rb.s.id; return rb.s; }
   // 自动挑一个：ypBases 已先筛掉放不下目标的底子，再按「带目标秘技 → 无秘技 → 带非目标秘技」排好
   const list = ypBases();
   // 魂不能当主灵
@@ -8626,6 +8639,43 @@ function ypRunClear() {
   // 落盘
   ypCfgSet(c);
 }
+// 壶里最接近完成的半成品：排除魂、排除自带非目标秘技、必须放得下当前目标
+function ypResumeBest() {
+  // 目标
+  const T = ypT();
+  // 没目标
+  if (!T.length) return null;
+  // 上次记录
+  const rec = ypCfg().lastRun;
+  // 上次 id
+  const recId = (rec && rec.baseId) || '';
+  // 候选
+  const list = [];
+  // 遍历已通过「放得下」筛选的底子
+  for (const s of ypBases()) {
+    // 魂不能当主灵
+    if (ypIsSoul(s)) continue;
+    // 自带非目标秘技：按选材口径直接排除
+    if (ypBaseForeignMi(s, T)) continue;
+    // 命中数
+    const hit = T.filter(k => ypHit(s, k, YP.onlyHi)).length;
+    // 一条没写 / 已经完成，都不需要续跑
+    if (hit <= 0 || hit >= T.length) continue;
+    // 还缺的
+    const miss = T.filter(k => !ypHit(s, k, YP.onlyHi));
+    // 加入候选
+    list.push({ s, hit, total: T.length, miss });
+  }
+  // 没候选
+  if (!list.length) return null;
+  // 最接近完成优先；同分优先上次那只，再优先格子少的
+  list.sort((a, b) => (b.hit - a.hit)
+    || ((a.s.id === recId) ? -1 : (b.s.id === recId ? 1 : 0))
+    || ((a.s.sk || []).length - (b.s.sk || []).length)
+    || (a.s.id < b.s.id ? -1 : 1));
+  // 返回最接近的
+  return list[0];
+}
 // 续跑信息：进度必须按读档后妖灵的实际状态算，不用面板旧快照
 function ypResumeInfo() {
   // 记录
@@ -8636,6 +8686,8 @@ function ypResumeInfo() {
   const s = typeof yaoFind === 'function' ? yaoFind(rec.baseId) : null;
   // 不在了就不提供续跑
   if (!s) return null;
+  // 自带非目标秘技的底子不自动续跑（和选材口径一致）
+  if (ypBaseForeignMi(s, YP.targets.size ? [...YP.targets] : rec.targets)) return null;
   // 当前目标（可能已被用户改过）
   const cur = [...YP.targets];
   // 上次的目标
@@ -10261,6 +10313,19 @@ function ypGapBtn(g) {
 }
 // 续跑条：进度按读档后妖灵的实际状态算
 function ypResumeBar() {
+  // 壶里最接近完成的半成品
+  const best = ypResumeBest();
+  // 没手动换过底子时，直接提示已自动接上
+  if (best && (!YP.baseId || YP.baseId === best.s.id)) {
+    // 还缺的名字
+    const miss = best.miss.slice(0, 5).map(ypKn).join('、') + (best.miss.length > 5 ? '…' : '');
+    // 返回
+    return `<div class="box warn" style="margin:6px 8px 0">
+      <div class="row" style="align-items:center"><span style="flex:1">已自动选中壶里最接近完成的「${ypEsc(yaoName(best.s))}」：已带 <b>${best.hit}</b>/${best.total}${miss ? `，还缺 ${ypEsc(miss)}` : ''}；点下一步接着用这只，不会把已写好的普通词条重来。要换一只用下方「底子」下拉。</span>
+        <button class="btn pri" data-yp="resume">继续这只</button></div>
+      <div class="hint">选择口径：命中数最多（最接近完成）优先；同分优先上次那只；自带非目标秘技的底子按选材口径排除，不会因为续跑又选回来。</div>
+    </div>`;
+  }
   // 续跑信息
   const r = ypResumeInfo();
   // 没有（妖灵不在 / 已补齐）：连同入口一起隐藏
@@ -12551,6 +12616,23 @@ function ypClickRun(act, v, el) {
     case 'bookwrite': ypBookWriteRun(); return true;
     // 续跑：按读档后的实际状态接上
     case 'resume': {
+      // 先看壶里最接近完成的半成品（不依赖上次记录）
+      const best = ypResumeBest();
+      // 有就直接接着用这只
+      if (best) {
+        // 设底子
+        YP.baseId = best.s.id;
+        // 回过程页
+        YP.step = 3; YP.why = false;
+        // 提示
+        YP.note = `续跑：接着用壶里最接近完成的「${yaoName(best.s)}」，已带 ${best.hit}/${best.total} 条`;
+        // 颜色
+        YP.noteKind = 'good';
+        // 开跑
+        ypStart();
+        // 结束
+        return true;
+      }
       // 重新取一次，防止面板停留期间妖灵被用掉
       const r = ypResumeInfo();
       // 实时校验失败的具体原因（底子没了 / 已补齐）

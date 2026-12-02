@@ -365,6 +365,17 @@ function ypMiStart() {
   if (!p.T.length) { YP.note = '没有选秘技目标：先去「1 目标」勾选要补的秘技（缺十三 / 何时等），再回来点「一键凑秘技」'; YP.noteKind = 'warn'; if (YP.open) ypRender(); return; }
   // 没底子：先选底子，否则凑到资源也没地方写
   if (!p.base) { YP.note = '还没选底子：先在「底子」下拉或「从收藏中选择」指定一只主灵，再点「一键凑秘技」'; YP.noteKind = 'warn'; if (YP.open) ypRender(); return; }
+  // 上次就是因为钥匙不足停的：钥匙还没补上就不要再空跑一轮
+  if (M.report && !M.report.met && /钥匙不够/.test(M.report.reason) && (!S || !S.rift || (S.rift.keys || 0) <= 0)) {
+    // 说明现状
+    YP.note = '上次停在「秘境钥匙不够」，现在钥匙仍是 0：先打首领 / 精英补钥匙，或用妖魄换 1 把，再点「一键凑秘技」';
+    // 颜色
+    YP.noteKind = 'warn';
+    // 重画
+    if (YP.open) ypRender();
+    // 不再启动
+    return;
+  }
   // 一键毕业正在跑：先别抢资源
   if (YP.grad.on) { YP.note = '一键毕业正在跑，等它结束或先暂停毕业，再点「一键凑秘技」'; YP.noteKind = 'warn'; if (YP.open) ypRender(); return; }
   // 终焉循环正在跑，但缺口里没有终焉鸣：先让终焉停，避免两条自动流程互相等
@@ -464,15 +475,20 @@ function ypMiBox() {
   const pageLine = p.pageShort.length
     ? `<div class="hint">页缺口：${p.pageShort.map(x => `${x.tier ? '高级' : '普通'}·${ypEsc(ypPageName(x.pk))} 缺 ${x.lack}`).join('、')}</div>`
     : '';
-  // 上次报告
-  const rep = M.report ? `<div class="hint">上次：${ypEsc(M.report.reason)} · ${M.report.runs} 次 · ${M.report.met ? '已凑齐' : '未凑齐'}</div>` : '';
+  // 缺口是否已经全齐（底子已有目标秘技）
+  const done = !!(p.T.length && !p.lack.length);
+  // 上次失败报告：已齐时不再显示旧的未凑齐，避免误导
+  const rep = (M.report && !done) ? `<div class="hint">上次：${ypEsc(M.report.reason)} · ${M.report.runs} 次 · ${M.report.met ? '已凑齐' : '未凑齐'}</div>` : '';
+  // 按钮文案：运行中 / 已齐 / 再试一次 / 一键凑
+  const btnTx = M.on ? '自动凑秘技中' : (done ? '秘技已齐' : (p.farmN ? (M.report && !M.report.met ? '再试一次' : '一键凑秘技') : '无可自动补'));
   // 返回
   return `<div class="box" id="yp-mi">
     <div class="t">自动凑齐秘技${M.on ? ' · 运行中' : ''}</div>
     <div class="hint">只补目标里缺的秘技（秘技页 / 带鸣的魂）；普通残页、高级残页、入器魂玉一律不碰。自动秘境 / 自动幽冥会临时关掉，结束恢复。</div>
     <div class="row"><span class="nm">缺口</span><span class="hint">${p.lack.length} 条</span>
-      <button class="btn pri" data-yp="mifarmstart"${M.on || !p.farmN ? ' disabled' : ''}>${M.on ? '自动凑秘技中' : '一键凑秘技'}</button>
+      <button class="btn pri" data-yp="mifarmstart"${M.on || !p.farmN ? ' disabled' : ''}>${btnTx}</button>
       <button class="btn danger" data-yp="mifarmstop"${M.on ? '' : ' disabled'}>停止</button></div>
+    ${done ? '<div class="hint" style="color:#8fd6a4">当前目标秘技已齐：不用再刷，直接回底部点「下一步：执行」。</div>' : ''}
     ${rows.join('')}${pageLine}
     <div class="hint">${M.on ? ypEsc(M.status || '运行中') : (!p.base ? '先选一只底子，再按目标补秘技' : (p.farmN ? `当前可自动补：${p.farmN} 项` : '当前没有可自动补的缺口'))}${M.on ? ` · 已尝试 ${M.runs}/${M.cap} 次` : ''}</div>
     ${p.manual.length ? `<div class="hint">只能手动：${p.manual.map(k => ypEsc(ypKn(k))).join('、')}</div>` : ''}

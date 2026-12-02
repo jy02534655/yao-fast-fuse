@@ -706,6 +706,11 @@ function ypUltraStart() {
   // 开跑
   ypUltraTick();
 }
+// 界面「打完退出」统一入口：面板与浮动条共用，停止原因保持一致
+function ypUltraStopByUi() {
+  // 打完当前局再停
+  ypUltraStop('手动停止');
+}
 // 完全退出本局并停止循环（官方 ultraLeave）：本周已击败首领保留，本局当前首领奖励放弃
 function ypUltraForceLeave() {
   // 状态
@@ -799,8 +804,8 @@ function ypUltraFloat() {
       const b = e.target && e.target.closest ? e.target.closest('button') : null;
       // 没点到按钮
       if (!b) return;
-      // 打完退出：本局结束后停
-      if (b.dataset.ultraStop) ypUltraStop('浮动按钮打完退出');
+      // 打完退出：本局结束后停（与面板按钮共用同一入口）
+      if (b.dataset.ultraStop) ypUltraStopByUi();
       // 马上退出：官方 ultraLeave 立即退出
       else if (b.dataset.ultraLeave) ypUltraForceLeave();
     });
@@ -1135,13 +1140,13 @@ function ypUltraBox() {
     <div class="row"><span class="nm">轮数</span><input data-yp="ultracount" type="number" min="0" max="999" style="width:5em" value="${U.count}"><span class="hint">0 = 持续到手动停</span></div>
     <div class="row"><label class="sw"><input type="checkbox" data-yp="ultracontfail"${U.contFail ? ' checked' : ''}>失败也继续（连续 3 轮失败自动停）</label></div>
     <div class="row"><label class="sw"><input type="checkbox" data-yp="ultraskip"${U.skipStory ? ' checked' : ''}>自动跳过剧情（首通结局保留）</label><span class="hint">关掉后循环遇剧情会等，30 秒不动自动停</span></div>
-    <div class="row">
-      ${U.on ? `<button class="btn danger" data-yp="ultrastop" title="当前这一局打完后停止循环；想立刻退出用浮动条「马上退出」">打完退出</button>` : `<button class="btn pri" data-yp="ultrastart"${pick.party.length < 4 ? ' disabled title="自己 + 3 位可用友军才能开"' : ''}>开始循环</button>`}
+    <div class="row" style="flex-wrap:wrap">
+      ${U.on ? `<button class="btn danger" data-yp="ultrastop" title="打完退出：当前这一局打完后停止循环；本周已击败的首领进度保留">打完退出</button><button class="btn danger" data-yp="ultraleave" title="马上退出：立即用官方 ultraLeave 退出本局；放弃本局当前首领奖励，本周已击败的首领进度保留">马上退出</button>` : `<button class="btn pri" data-yp="ultrastart"${pick.party.length < 4 ? ' disabled title="自己 + 3 位可用友军才能开"' : ''}>开始循环</button>`}
       <button class="btn" data-yp="ultrapen" title="不想自动选人时打开官方墓墙">手动选人</button>
       <span class="hint">${ypEsc(st)}${U.on ? ` · 已完成 ${U.done} 轮${U.last ? ` · 最近一局${U.last.win ? '胜' : '负'} ${U.last.kills} 首领` : ''}` : ''}</span>
     </div>
     ${U.skipped ? `<div class="hint">已自动跳过 ${U.skipped} 次剧情：${U.skipLog.slice(-3).map(ypEsc).join('、')}${U.skipLog.length > 3 ? ' …' : ''}</div>` : ''}
-    <div class="hint">运行中右下角有浮动条：面板关掉 / 战斗 / 剧情里都能点「马上退出」或「打完退出」。复用官方终焉引擎：首领之间官方自动继续；本模组补「一局打完后自动再开一局」并自动跳过剧情；首通结局与刻名会停下，保留给玩家看。</div>
+    <div class="hint">运行中右下角有浮动条；面板内和浮动条都提供「打完退出」「马上退出」，走同一套官方逻辑：打完退出保留本局奖励，马上退出立即用官方 ultraLeave 退出并放弃本局当前首领奖励；两种都保留本周已击败的首领进度。复用官方终焉引擎：首领之间官方自动继续；本模组补「一局打完后自动再开一局」并自动跳过剧情；首通结局与刻名会停下，保留给玩家看。</div>
   </div>`;
 }
 // 当前角色最高秘境层 / 可挑战上限（官方 riftBest / riftPickMax，角色级）

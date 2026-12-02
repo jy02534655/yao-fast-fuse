@@ -124,7 +124,46 @@ function ypMiPlan() {
   // 返回
   return { T: g.T, base: g.base, lack: g.lack, pageShort, mingNeed, pageFams, myth, ultra, core, manual, cap, farmN };
 }
-// 临时关掉自动幽冥 / 自动秘境：否则打完一层会自己续层，停不到首领
+// 官方钥匙单价：优先读游戏函数，其次读熔炉平衡表，兜底 3
+function ypMiKeyCost() {
+  // 游戏函数
+  if (typeof riftKeyCost === 'function') return Math.max(1, Math.floor(riftKeyCost() || 3));
+  // 熔炉平衡表
+  if (typeof FURNACE_BAL === 'object' && FURNACE_BAL && FURNACE_BAL.keySouls) return Math.max(1, Math.floor(FURNACE_BAL.keySouls));
+  // 兜底
+  return 3;
+}
+// 自动买钥匙：只走官方 riftBuyKey，补到 need 把；受本次流程上限约束
+function ypMiBuyKeys(need) {
+  // 状态
+  const M = YP.mi;
+  // 官方入口
+  if (typeof riftBuyKey !== 'function') return { ok: false, why: '当前游戏版本没有 riftBuyKey 入口' };
+  // 存档
+  if (typeof S === 'undefined' || !S || !S.rift) return { ok: false, why: '读不到秘境存档' };
+  // 单价
+  const cost = ypMiKeyCost();
+  // 本次新买数量
+  let bought = 0;
+  // 补到 need 把
+  while ((S.rift.keys || 0) < need) {
+    // 把数上限：防止单次流程无限买
+    if (M.buyKeys >= M.buyCap) return { ok: false, bought, why: `本次已自动买 ${M.buyKeys}/${M.buyCap} 把，达到单次上限` };
+    // 魂上限：即使单价变化也不超预算
+    if (M.buySouls + cost > M.buySoulCap) return { ok: false, bought, why: `本次已花 ${M.buySouls}/${M.buySoulCap} 余烬之魂，达到单次上限` };
+    // 余烬之魂不足
+    if ((S.souls || 0) < cost) return { ok: false, bought, why: `余烬之魂不够（每把 ${cost}，持有 ${S.souls || 0}）` };
+    // 官方手动买一把（不看自动购买开关）
+    if (!riftBuyKey()) return { ok: false, bought, why: '官方买钥匙失败（可能钥匙已满或资源不足）' };
+    // 计数
+    bought++; M.buyKeys++; M.buySouls += cost;
+  }
+  // 买过就落盘，避免意外退出丢钥匙
+  if (bought) ypSaveGame();
+  // 成功
+  return { ok: true, bought, cost };
+}
+// 临时关掉自动幽冥 / 自动秘境 / 官方自动买钥匙：否则打完一层会自己续层，停不到首领
 function ypMiLockAuto() {
   // 状态
   const M = YP.mi;
@@ -132,6 +171,8 @@ function ypMiLockAuto() {
   if (M.yinAuto === null && typeof S !== 'undefined' && S && S.yin) { M.yinAuto = S.yin.auto || 0; S.yin.auto = 0; }
   // 自动秘境
   if (M.riftAuto === null && typeof S !== 'undefined' && S && S.rift) { M.riftAuto = S.rift.auto || 0; S.rift.auto = 0; }
+  // 官方「钥匙用完自动买」交给本流程统一控额
+  if (M.riftBuy === null && typeof S !== 'undefined' && S && S.rift) { M.riftBuy = S.rift.buy ? 1 : 0; S.rift.buy = 0; }
 }
 // 恢复被临时关掉的自动设置
 function ypMiRestoreAuto() {
@@ -141,6 +182,8 @@ function ypMiRestoreAuto() {
   if (M.yinAuto !== null && typeof S !== 'undefined' && S && S.yin) { S.yin.auto = M.yinAuto; M.yinAuto = null; }
   // 自动秘境
   if (M.riftAuto !== null && typeof S !== 'undefined' && S && S.rift) { S.rift.auto = M.riftAuto; M.riftAuto = null; }
+  // 官方自动买钥匙
+  if (M.riftBuy !== null && typeof S !== 'undefined' && S && S.rift) { S.rift.buy = M.riftBuy; M.riftBuy = null; }
 }
 // 关掉上一局留下的结算弹窗（剧情 / 刻名不在这里关）
 function ypMiCloseModal() {
@@ -266,8 +309,17 @@ function ypMiRunMyth(p) {
   const gate = typeof ypMythFloorOf === 'function' ? ypMythFloorOf(it.key) : 0;
   // 上限不够
   if (!max || max < gate) { ypMiStop(`「${T.n}」需要秘境 ${gate} 层，你现在最高只能进 ${max} 层：先把秘境最高纪录打到 ${Math.max(gate - 1, 1)} 层，再回来一键凑`); return; }
-  // 钥匙
-  if (!S || !S.rift || (S.rift.keys || 0) <= 0) { ypMiStop('秘境钥匙不够（至少 1 把）：击败首领 / 精英掉钥匙，或去秘境面板用妖魄换，补到 1 把再点「一键凑秘技」'); return; }
+  // 存档缺失
+  if (!S || !S.rift) { ypMiStop('读不到秘境存档：先确认角色存档正常加载后再试'); return; }
+  // 钥匙为 0：先走本流程的限额自动购买
+  if ((S.rift.keys || 0) <= 0) {
+    // 买一把够进本次
+    const bk = ypMiBuyKeys(1);
+    // 没买到：停并说明原因与恢复方式
+    if (!bk.ok) { ypMiStop(`秘境钥匙不足，自动购买已停：${bk.why}；重新点「一键凑秘技」会重置本次购买额度`); return; }
+  }
+  // 本次已自动购买的说明
+  const keyBuyTx = M.buyKeys ? `｜本次已自动买 ${M.buyKeys} 把 / ${M.buySouls} 余烬之魂` : '';
   // 推荐层
   const rec = typeof ypOptimalRiftFloor === 'function' ? ypOptimalRiftFloor(it.key) : gate;
   // 最终层
@@ -281,13 +333,13 @@ function ypMiRunMyth(p) {
   // 记状态
   M.mode = 'rift'; M.runs++;
   M.status = wished
-    ? `进秘境第 ${lv} 层许愿刷「${T.n}」之魂：8%/次，12 次保底`
-    : `进秘境第 ${lv} 层随机遇「${T.n}」：还没击败过，不能许愿；击败一次后会自动补心愿`;
+    ? `进秘境第 ${lv} 层许愿刷「${T.n}」之魂：8%/次，12 次保底${keyBuyTx}`
+    : `进秘境第 ${lv} 层随机遇「${T.n}」：还没击败过，不能许愿；击败一次后会自动补心愿${keyBuyTx}`;
   YP.note = M.status; YP.noteKind = 'good';
   // 进本
   const ok = riftStart(lv, {});
   // 进不去
-  if (!ok) { M.runs--; ypMiStop(`进不去秘境第 ${lv} 层：钥匙不足 / 当前在战斗 / 团本占用。清掉当前战斗并确认钥匙 ≥ 1，再点「一键凑秘技」`); return; }
+  if (!ok) { M.runs--; ypMiStop(`进不去秘境第 ${lv} 层：可能正在战斗 / 团本占用 / 刚补的钥匙不够本次消耗。先清掉当前战斗，再点「一键凑秘技」`); return; }
   // 面板开着就刷一次状态
   if (YP.open) ypRender();
   // 下一拍探活
@@ -365,17 +417,6 @@ function ypMiStart() {
   if (!p.T.length) { YP.note = '没有选秘技目标：先去「1 目标」勾选要补的秘技（缺十三 / 何时等），再回来点「一键凑秘技」'; YP.noteKind = 'warn'; if (YP.open) ypRender(); return; }
   // 没底子：先选底子，否则凑到资源也没地方写
   if (!p.base) { YP.note = '还没选底子：先在「底子」下拉或「从收藏中选择」指定一只主灵，再点「一键凑秘技」'; YP.noteKind = 'warn'; if (YP.open) ypRender(); return; }
-  // 上次就是因为钥匙不足停的：钥匙还没补上就不要再空跑一轮
-  if (M.report && !M.report.met && /钥匙不够/.test(M.report.reason) && (!S || !S.rift || (S.rift.keys || 0) <= 0)) {
-    // 说明现状
-    YP.note = '上次停在「秘境钥匙不够」，现在钥匙仍是 0：先打首领 / 精英补钥匙，或用妖魄换 1 把，再点「一键凑秘技」';
-    // 颜色
-    YP.noteKind = 'warn';
-    // 重画
-    if (YP.open) ypRender();
-    // 不再启动
-    return;
-  }
   // 一键毕业正在跑：先别抢资源
   if (YP.grad.on) { YP.note = '一键毕业正在跑，等它结束或先暂停毕业，再点「一键凑秘技」'; YP.noteKind = 'warn'; if (YP.open) ypRender(); return; }
   // 终焉循环正在跑，但缺口里没有终焉鸣：先让终焉停，避免两条自动流程互相等
@@ -395,9 +436,11 @@ function ypMiStart() {
   if (M.timer) { clearTimeout(M.timer); M.timer = 0; }
   // 初始化
   M.on = true; M.startAt = Date.now(); M.runs = 0; M.cap = p.cap; M.mode = ''; M.status = '准备';
-  M.report = null; M.yinAuto = null; M.riftAuto = null; M.ultraCount = null; M.startedUltra = false;
+  M.report = null; M.yinAuto = null; M.riftAuto = null; M.riftBuy = null; M.ultraCount = null; M.startedUltra = false;
+  // 本次自动买钥匙额度重置：最多 10 把 / 30 余烬之魂
+  M.buyKeys = 0; M.buySouls = 0; M.buyCap = 10; M.buySoulCap = 30;
   // 提示
-  YP.note = `开始自动凑秘技：${p.farmN} 项缺口，预计上限 ${p.cap} 次；只补秘技，不动普通残页 / 魂玉`;
+  YP.note = `开始自动凑秘技：${p.farmN} 项缺口，预计上限 ${p.cap} 次；只补秘技，不动普通残页 / 魂玉${p.myth.length ? '；缺钥匙会按官方价自动购买（单次上限 10 把 / 30 余烬之魂）' : ''}；凑到带鸣的魂只提示，不自动夺魂`;
   // 颜色
   YP.noteKind = 'good';
   // 重画
@@ -424,13 +467,15 @@ function ypMiStop(reason, met, quiet) {
   // 关运行态
   M.on = false; M.busyClose = false; M.mode = ''; M.startedUltra = false;
   // 报告
-  M.report = { reason: reason || '', met: !!met, ms, runs: M.runs };
+  M.report = { reason: reason || '', met: !!met, ms, runs: M.runs, buyKeys: M.buyKeys, buySouls: M.buySouls };
+  // 自动买钥匙的汇总（买过才显示）
+  const buyTx = M.buyKeys ? `；自动买钥匙 ${M.buyKeys} 把 / ${M.buySouls} 余烬之魂` : '';
   // 状态
   M.status = reason || (met ? '秘技已凑齐' : '已停止');
   // 提示
   YP.note = met
-    ? `自动凑秘技完成：${M.status}；共 ${M.runs} 次、${Math.round(ms / 1000)} 秒。回方案页点「下一步：执行」`
-    : `自动凑秘技结束：${M.status}；共 ${M.runs} 次`;
+    ? `自动凑秘技完成：${M.status}；共 ${M.runs} 次、${Math.round(ms / 1000)} 秒${buyTx}。回方案页点「下一步：执行」`
+    : `自动凑秘技结束：${M.status}；共 ${M.runs} 次${buyTx}`;
   // 颜色
   YP.noteKind = met ? 'good' : 'warn';
   // 面板开着才重画（关面板触发的停止不要递归重画）
@@ -479,20 +524,24 @@ function ypMiBox() {
   const done = !!(p.T.length && !p.lack.length);
   // 秘境钥匙：只有缺神兽鸣时才需要，单独提示，避免玩家以为所有路线都被卡
   const keys = (typeof S !== 'undefined' && S && S.rift) ? (S.rift.keys || 0) : 0;
+  // 自动买钥匙说明：买过显示实际消耗，没买过说明单次上限
+  const keyBuyTx = M.buyKeys
+    ? `本次已自动买 ${M.buyKeys} 把（${M.buySouls} 余烬之魂，上限 ${M.buyCap} 把 / ${M.buySoulCap} 魂）`
+    : `缺钥匙会按官方价自动购买（单次上限 ${M.buyCap} 把 / ${M.buySoulCap} 余烬之魂）`;
   // 钥匙行：没有神兽鸣缺口就不占地方
   const keyLine = p.myth.length
-    ? `<div class="hint">${keys > 0 ? `秘境钥匙：${keys} 把` : '秘境钥匙：0 把（缺神兽鸣时至少要 1 把；秘技页 / 饕餮核心 / 终焉残魂不受影响）'}</div>`
+    ? `<div class="hint">秘境钥匙：${keys} 把；${keyBuyTx}</div>`
     : '';
   // 上次是否撞到尝试上限：撞到后按钮改成「重新尝试」，并说明次数会重置
   const capHit = !!(M.report && !M.report.met && M.cap && M.report.runs >= M.cap);
   // 上次失败报告：已齐时不再显示旧的未凑齐，避免误导
-  const rep = (M.report && !done) ? `<div class="hint">上次：${ypEsc(M.report.reason)} · ${M.report.runs} 次 · ${M.report.met ? '已凑齐' : '未凑齐'}${capHit ? '（已到尝试上限；重试会从 0 次重新计数）' : ''}</div>` : '';
+  const rep = (M.report && !done) ? `<div class="hint">上次：${ypEsc(M.report.reason)} · ${M.report.runs} 次 · ${M.report.met ? '已凑齐' : '未凑齐'}${M.report.buyKeys ? ` · 自动买钥匙 ${M.report.buyKeys} 把 / ${M.report.buySouls} 魂` : ''}${capHit ? '（已到尝试上限；重试会从 0 次重新计数）' : ''}</div>` : '';
   // 按钮文案：运行中 / 已齐 / 撞上限重试 / 再试一次 / 一键凑
   const btnTx = M.on ? '自动凑秘技中' : (done ? '秘技已齐' : (p.farmN ? (capHit ? '重新尝试' : (M.report && !M.report.met ? '再试一次' : '一键凑秘技')) : '无可自动补'));
   // 返回
   return `<div class="box" id="yp-mi">
     <div class="t">自动凑齐秘技${M.on ? ' · 运行中' : ''}</div>
-    <div class="hint">只补目标里缺的秘技（秘技页 / 带鸣的魂）；普通残页、高级残页、入器魂玉一律不碰。自动秘境 / 自动幽冥会临时关掉，结束恢复。</div>
+    <div class="hint">只补目标里缺的秘技（秘技页 / 带鸣的魂）；普通残页、高级残页、入器魂玉一律不碰。自动秘境 / 自动幽冥会临时关掉，结束恢复；凑到带鸣的魂只提示，不自动夺魂。</div>
     <div class="row"><span class="nm">缺口</span><span class="hint">${p.lack.length} 条</span>
       <button class="btn pri" data-yp="mifarmstart"${M.on || !p.farmN ? ' disabled' : ''}>${btnTx}</button>
       <button class="btn danger" data-yp="mifarmstop"${M.on ? '' : ' disabled'}>停止</button></div>

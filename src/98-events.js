@@ -953,8 +953,10 @@ function ypClickGrad(act, v, el) {
       // 结束
       return true;
     }
-    // 停止终焉自动循环（战斗中会在当前局打完后停）
-    case 'ultrastop': ypUltraStop('手动停止'); return true;
+    // 停止终焉自动循环（与浮动条共用 ypUltraStopByUi）
+    case 'ultrastop': ypUltraStopByUi(); return true;
+    // 马上退出本局：与浮动条同名按钮共用 ypUltraForceLeave
+    case 'ultraleave': ypUltraForceLeave(); return true;
     // 打开官方墓墙手动选人（不想自动选人时用）
     case 'ultrapen': {
       // 没有入口
@@ -1515,8 +1517,10 @@ function ypInit() {
       // 清定时器
       ypClearTimer();
       // 读档后停掉自动凑秘技：旧档的自动设置 / 轮数不要套到新档
-      YP.mi.yinAuto = null; YP.mi.riftAuto = null; YP.mi.ultraCount = null;
+      YP.mi.yinAuto = null; YP.mi.riftAuto = null; YP.mi.riftBuy = null; YP.mi.ultraCount = null;
       if (YP.mi.on) ypMiStop('读档', false, true);
+      // 买钥匙计数属于旧档的本次流程，读档后归零
+      YP.mi.buyKeys = 0; YP.mi.buySouls = 0;
       // 读档后停掉终焉循环，避免旧角色的循环在新档上继续开
       if (YP.ultra.on) ypUltraStop('读档', true);
       // 清结果

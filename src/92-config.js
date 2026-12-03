@@ -53,8 +53,8 @@ function ypCfg() {
       // 目标上限：普通词条 / 秘技（不写死，允许配置更小）
       tgtMaxBasic: Math.min(12, Math.max(1, Math.floor(+(o && o.tgtMaxBasic) || 12))),
       tgtMaxMi: Math.min(4, Math.max(1, Math.floor(+(o && o.tgtMaxMi) || 4))),
-      // 秘境默认层数：0 = 按目标神兽最佳层
-      riftFloor: Math.min(999, Math.max(0, Math.floor(+(o && o.riftFloor) || 0))),
+      // 秘境默认层数：0 = 按目标神兽最佳层；非逢十层原样保留，由界面提示
+      riftFloor: ypRiftFloorClamp(o && o.riftFloor),
       // 终焉自动循环轮数：0 = 持续到手动停；老配置缺字段按默认轮数，不漂成 0
       ultraCount: ypUltraCount(o && o.ultraCount),
       // 终焉自动循环：失败也继续

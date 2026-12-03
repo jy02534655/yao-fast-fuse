@@ -18,6 +18,16 @@ function ypUltraCount(v) {
   // 取整并限制在 0~999
   return Math.min(999, Math.max(0, Math.floor(n)));
 }
+// 手填秘境层数口径：0 = 自动推荐；其余按 1~999 的整数保存
+// 不强制 10 的倍数：游戏里普通层也能出神兽（8%），心愿满后任意够格层仍必出
+function ypRiftFloorClamp(v) {
+  // 转成数字并向下取整；空值按 0（自动）处理
+  const n = Math.floor(+(v == null ? 0 : v));
+  // 非数字回落到 0，避免 NaN 写进配置
+  if (!isFinite(n)) return 0;
+  // 夹在 0~999
+  return Math.min(999, Math.max(0, n));
+}
 // 单次炼妖费用：优先读游戏函数，缺失时退回 2.8.x 的默认值
 function ypFuseCostSafe() {
   // 游戏函数存在就用游戏的

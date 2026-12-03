@@ -523,9 +523,11 @@ function ypFarm(v) {
     ypClose();
     // 打开秘境
     if (typeof openRift === 'function') openRift();
+    // 非逢十层时补一句口径说明，避免误以为层数选错了
+    const gateNote = ypRiftGate(floor) ? '' : (wished ? `；${floor} 层是普通层（随机神兽 8%），但心愿满后这里仍必出目标神兽` : `；${floor} 层是普通层（随机神兽 8%，逢十 25%）`);
     // 说明（面板已关，这条提示下次打开还能看到）
-    YP.note = wished ? `已把心愿设为「${T ? T.n : k}」并把层数调到 ${floor} 层（${floorWhy}）：每通关一层传奇秘境心愿 +1，满 10 格后下一个守护者必是它`
-      : `已把秘境层数调到 ${floor} 层（${floorWhy}）；还没击败过「${T ? T.n : k}」，不能许愿，先刷到它一次再回来设心愿`;
+    YP.note = wished ? `已把心愿设为「${T ? T.n : k}」并把层数调到 ${floor} 层（${floorWhy}）：每通关一层传奇秘境心愿 +1，满 10 格后下一个守护者必是它${gateNote}`
+      : `已把秘境层数调到 ${floor} 层（${floorWhy}）；还没击败过「${T ? T.n : k}」，不能许愿，先刷到它一次再回来设心愿${gateNote}`;
     // 颜色
     YP.noteKind = wished ? 'good' : 'warn';
     // 结束
@@ -1149,6 +1151,13 @@ function ypUltraBox() {
     <div class="hint">运行中右下角有浮动条；面板内和浮动条都提供「打完退出」「马上退出」，走同一套官方逻辑：打完退出保留本局奖励，马上退出立即用官方 ultraLeave 退出并放弃本局当前首领奖励；两种都保留本周已击败的首领进度。复用官方终焉引擎：首领之间官方自动继续；本模组补「一局打完后自动再开一局」并自动跳过剧情；首通结局与刻名会停下，保留给玩家看。</div>
   </div>`;
 }
+// 是否逢十层（统一口径）：层数从 1 开始，10 / 20 / ... 为逢十；0 = 自动推荐，不算具体层
+function ypRiftGate(lv) {
+  // 转成数字，空值按 0 处理
+  const n = +lv || 0;
+  // 只有正整数且能被 10 整除才算逢十（小数不算）
+  return Number.isInteger(n) && n > 0 && n % 10 === 0;
+}
 // 当前角色最高秘境层 / 可挑战上限（官方 riftBest / riftPickMax，角色级）
 function ypRiftBestNow() {
   // 有官方函数就用官方口径
@@ -1230,8 +1239,8 @@ function ypMythSharePct(k, lv) {
   else if (realm < cur) share = (.4 / cur) / per[realm];
   // 高于当前界：不会出现
   else return 0;
-  // 逢十 25%，普通 8%
-  const p = (lv % 10 === 0) ? .25 : .08;
+  // 逢十 25%，普通 8%（口径统一走 ypRiftGate）
+  const p = ypRiftGate(lv) ? .25 : .08;
   // 返回百分比
   return share * p * 100;
 }
@@ -1307,10 +1316,20 @@ function ypRiftBox() {
   const cur = YP.riftFloor || 0;
   // 进度与推荐
   const info = ypRiftInfo();
+  // 当前层是否逢十（统一走 ypRiftGate）
+  const gate = ypRiftGate(cur);
   // 当前层说明
   const curTx = cur
-    ? (cur % 10 === 0 ? `${cur} 层是逢十层：神兽刷新率 25%（普通层 8%）` : `${cur} 层是普通层：神兽刷新率 8%；逢十层才是 25%`) + (cur >= 150 ? '；150 层起 30% 真身（收魂 16%、双倍神话掉落）' : '；150 层起才有 30% 真身')
+    ? (gate ? `${cur} 层是逢十层：神兽刷新率 25%（普通层 8%）` : `${cur} 层是普通层：神兽刷新率 8%；逢十层才是 25%`) + (cur >= 150 ? '；150 层起 30% 真身（收魂 16%、双倍神话掉落）' : '；150 层起才有 30% 真身')
     : `自动推荐 ${info.rec} 层：${info.why}`;
+  // 最近的下方逢十层
+  const gateLo = Math.floor(cur / 10) * 10;
+  // 最近的上方逢十层；当前层本身逢十时就取它自己
+  const gateHi = gate ? cur : gateLo + 10;
+  // 提示用的最近逢十层（10 层以下没有下方逢十层）
+  const gateNear = gateLo > 0 ? `${gateLo} / ${gateHi}` : `${gateHi}`;
+  // 手填了非逢十层：明确提示，不静默取整
+  const offGate = cur > 0 && !gate;
   // 进度不足
   const low = info.gate && info.max < info.gate;
   // 返回
@@ -1320,9 +1339,10 @@ function ypRiftBox() {
     <div class="hint">推荐层 <b>${info.rec}</b>：${info.why}</div>
     <div class="hint">普通掉落（装备 ilvl / 宝石 / 魂玉 / 稀有率）在 <b>${info.cap}</b> 层封顶；再高只增加深渊结晶 / 巅峰经验（王庭碎片到 85 层封顶）。想刷这些再手填更高层（当前可填 ${info.max}）。</div>
     ${low ? `<div class="hint" style="color:#ff8a8a">目标界要 ${info.gate} 层，当前最高只能进 ${info.max} 层；先把秘境纪录推上去</div>` : ''}
-    <div class="row"><span class="nm">默认层数</span><input data-yp="riftfloor" type="number" min="0" max="999" style="width:5em" value="${YP.riftFloor}"><span class="hint">0 = 自动推荐</span></div>
+    <div class="row"><span class="nm">默认层数</span><input data-yp="riftfloor" type="number" min="0" max="999" step="10" style="width:5em" value="${YP.riftFloor}" title="逢十层神兽刷新率 25%、普通层 8%；可手填任意层，不会自动改成别的值"><span class="hint">0 = 自动推荐</span></div>
     <div class="hint">${curTx}</div>
-    <div class="hint">手填 = 手动覆盖：高于推荐层就按手填；低于目标界起始层会被抬到起始层，避免神兽根本不出现；超过可挑战上限按上限算。</div>
+    ${offGate ? `<div class="hint" style="color:#ffcf6a">${cur} 层不是逢十层：随机神兽刷新率 8%（逢十 25%）。但心愿满后，任意 ≥ 目标界起始层的守护者仍必出心愿神兽，不影响定向许愿；最近的逢十层 ${gateNear}${gateHi > info.max ? `（${gateHi} 层还进不去，当前可挑战 ${info.max} 层）` : ''}。</div>` : ''}
+    <div class="hint">手填 = 手动覆盖：高于推荐层就按手填；低于目标界起始层会被抬到起始层，避免神兽根本不出现；超过可挑战上限按上限算；非逢十层保留原值，不会自动取整。</div>
     ${rows ? `<details><summary class="hint">每个神兽的起始层 / 许愿生效层（固定数据）</summary>${rows}
       <div class="hint">这些层都是该界最低的逢十层：神兽刷新率 25%（普通层 8%）；许愿也只在 ≥ 该层生效。起点之后每 10 层同样是 25%，但目标界权重不会更高，且怪物更强。</div>
     </details>` : ''}

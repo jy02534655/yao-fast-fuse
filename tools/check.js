@@ -25,6 +25,8 @@ const DIST_MOD_JSON = path.join(DIST_DIR, 'mod.json');
 const FUSE_TEST = path.join(ROOT, 'tools', 'test-fuse-loop.js');
 // 底子入口回归用例
 const BASE_TEST = path.join(ROOT, 'tools', 'test-base-entry.js');
+// 秘境层数口径回归用例
+const RIFT_TEST = path.join(ROOT, 'tools', 'test-rift-floor.js');
 
 // 运行环境 / 游戏侧提供的全局名：源码里不声明，但运行时一定存在
 const RUNTIME_GLOBALS = new Set([
@@ -276,10 +278,10 @@ function checkUndefined(src) {
   console.log('  未声明标识符 0 个');
 }
 
-// 跑回归用例：炼妖批量循环 + 底子入口
+// 跑回归用例：炼妖批量循环 + 底子入口 + 秘境层数
 function checkRegressionTests() {
   // 逐个用例执行
-  [FUSE_TEST, BASE_TEST].forEach(test => {
+  [FUSE_TEST, BASE_TEST, RIFT_TEST].forEach(test => {
     // 用例缺失说明门禁不完整
     if (!fs.existsSync(test)) return fail(`缺少回归用例 ${path.relative(ROOT, test)}`);
     // 用子进程跑，失败时把输出带出来

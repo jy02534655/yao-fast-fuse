@@ -1170,8 +1170,8 @@ function ypChange(e) {
   const act = el.getAttribute('data-yp');
   // 秘境默认层数：0 = 按目标神兽最佳层
   if (act === 'riftfloor') {
-    // 0~999
-    YP.riftFloor = Math.min(999, Math.max(0, Math.floor(+el.value || 0)));
+    // 0~999；非 10 的倍数也保留（普通层也会出神兽，界面给提示）
+    YP.riftFloor = ypRiftFloorClamp(el.value);
     // 落盘
     ypExecSave();
     // 重画
@@ -1446,8 +1446,8 @@ function ypInit() {
   // 目标条数上限：老配置没有就用 12 / 4
   YP.tgtMaxBasic = Math.min(12, Math.max(1, Math.floor(+cfg.tgtMaxBasic || 12)));
   YP.tgtMaxMi = Math.min(4, Math.max(1, Math.floor(+cfg.tgtMaxMi || 4)));
-  // 秘境默认层数：0 = 按目标神兽最佳层
-  YP.riftFloor = Math.min(999, Math.max(0, Math.floor(+cfg.riftFloor || 0)));
+  // 秘境默认层数：0 = 按目标神兽最佳层；旧配置里的非逢十层原样保留
+  YP.riftFloor = ypRiftFloorClamp(cfg.riftFloor);
   // 终焉循环轮数：老配置没存过就用默认轮数（与配置层同一来源）
   YP.ultra.count = ypUltraCount(cfg.ultraCount);
   // 终焉循环：失败也继续

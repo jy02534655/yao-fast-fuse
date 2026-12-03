@@ -1339,6 +1339,14 @@ function ypGapBtn(g) {
 }
 // 续跑条：进度按读档后妖灵的实际状态算
 function ypResumeBar() {
+  // 换底子指引：底子下拉只在「方案」页，停在目标页时不能再说「下方」
+  const swapHint = YP.step === 1
+    ? '想换一只：点上方「2 方案」，在「底子与目标装备」下拉里换，或点「从收藏中选择」。'
+    : '想换一只：用下方「底子」下拉的「收藏（优先）」分组，或点「从收藏中选择」。';
+  // 续跑文案里的短句：目标页指向方案页，方案页才指向下方
+  const swapShort = YP.step === 1
+    ? '点上方「2 方案」在「底子与目标装备」里换'
+    : '用下方「底子」下拉（收藏分组置顶）手动换';
   // 壶里最接近完成的半成品
   const best = ypResumeBest();
   // 玩家手动指定的收藏底子：直接按这只显示，不再被「最接近完成」盖掉
@@ -1361,7 +1369,7 @@ function ypResumeBar() {
     return `<div class="box warn" style="margin:6px 8px 0">
       <div class="row" style="align-items:center"><span style="flex:1">${isLast ? '这是上次那只（收藏）' : '当前是收藏底子'}「${ypEsc(yaoName(curFav))}」：已带 <b>${hit}</b>/${T.length}${miss ? `，还缺 ${ypEsc(miss)}` : ''}；点「继续这只」接着写，不会把已写好的词条重来。${fit ? '' : '（这只放不下全部目标，可能需要少写 1 条）'}</span>
         <button class="btn pri" data-yp="resume">继续这只</button></div>
-      <div class="hint">想换一只：用下方「底子」下拉的「收藏（优先）」分组，或点「从收藏中选择」。</div>
+      <div class="hint">${swapHint}</div>
     </div>`;
   }
   // 没手动换过底子时，直接提示已自动接上
@@ -1380,8 +1388,8 @@ function ypResumeBar() {
     const favTag = fav ? '（收藏）' : '';
     // 续跑文案：上次那只要明确说出来，并提示可以手动换
     const tx = isLast
-      ? `这是上次那只「${ypEsc(yaoName(best.s))}」${favTag}：已带 <b>${best.hit}</b>/${best.total}${miss ? `，还缺 ${ypEsc(miss)}` : ''}；点「继续这只」接着写，不会把已写好的普通词条重来。想换一只用下方「底子」下拉（收藏分组置顶）手动换。`
-      : `${lead}「${ypEsc(yaoName(best.s))}」${favTag}：已带 <b>${best.hit}</b>/${best.total}${miss ? `，还缺 ${ypEsc(miss)}` : ''}；点「继续这只」接着用这只，不会把已写好的普通词条重来。也可以用下方「底子」下拉的「收藏（优先）」分组手动换。`;
+      ? `这是上次那只「${ypEsc(yaoName(best.s))}」${favTag}：已带 <b>${best.hit}</b>/${best.total}${miss ? `，还缺 ${ypEsc(miss)}` : ''}；点「继续这只」接着写，不会把已写好的普通词条重来。想换一只：${swapShort}。`
+      : `${lead}「${ypEsc(yaoName(best.s))}」${favTag}：已带 <b>${best.hit}</b>/${best.total}${miss ? `，还缺 ${ypEsc(miss)}` : ''}；点「继续这只」接着用这只，不会把已写好的普通词条重来。想换一只：${swapShort}。`;
     // 返回
     return `<div class="box warn" style="margin:6px 8px 0">
       <div class="row" style="align-items:center"><span style="flex:1">${tx}</span>

@@ -23,6 +23,8 @@ const DIST_LATE = path.join(DIST_DIR, 'late.js');
 const DIST_MOD_JSON = path.join(DIST_DIR, 'mod.json');
 // 炼妖循环回归用例
 const FUSE_TEST = path.join(ROOT, 'tools', 'test-fuse-loop.js');
+// 底子入口回归用例
+const BASE_TEST = path.join(ROOT, 'tools', 'test-base-entry.js');
 
 // 运行环境 / 游戏侧提供的全局名：源码里不声明，但运行时一定存在
 const RUNTIME_GLOBALS = new Set([
@@ -274,22 +276,25 @@ function checkUndefined(src) {
   console.log('  未声明标识符 0 个');
 }
 
-// 跑炼妖循环回归用例：覆盖批量炼妖第二只命中的收尾路径
-function checkFuseTest() {
-  // 用例缺失说明门禁不完整
-  if (!fs.existsSync(FUSE_TEST)) return fail('缺少回归用例 tools/test-fuse-loop.js');
-  // 用子进程跑，失败时把输出带出来
-  try {
-    // 捕获输出
-    const out = execFileSync(process.execPath, [FUSE_TEST], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
-    // 通过时只打印最后一行
-    console.log(`  回归用例通过：${out.trim().split(/\r?\n/).pop()}`);
-  } catch (e) {
-    // 失败时把用例输出原样带出来
-    const out = `${(e.stdout || '').trim()}\n${(e.stderr || '').trim()}`.trim();
-    // 记录失败
-    fail(`回归用例失败：${out || (e && e.message) || '未知原因'}`);
-  }
+// 跑回归用例：炼妖批量循环 + 底子入口
+function checkRegressionTests() {
+  // 逐个用例执行
+  [FUSE_TEST, BASE_TEST].forEach(test => {
+    // 用例缺失说明门禁不完整
+    if (!fs.existsSync(test)) return fail(`缺少回归用例 ${path.relative(ROOT, test)}`);
+    // 用子进程跑，失败时把输出带出来
+    try {
+      // 捕获输出
+      const out = execFileSync(process.execPath, [test], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+      // 通过时只打印最后一行
+      console.log(`  回归用例通过：${out.trim().split(/\r?\n/).pop()}`);
+    } catch (e) {
+      // 失败时把用例输出原样带出来
+      const out = `${(e.stdout || '').trim()}\n${(e.stderr || '').trim()}`.trim();
+      // 记录失败
+      fail(`回归用例失败（${path.relative(ROOT, test)}）：${out || (e && e.message) || '未知原因'}`);
+    }
+  });
 }
 
 // dist 存在时核对产物：语法、版本、data-yp 数量
@@ -342,7 +347,7 @@ function main() {
   // 关键自检
   checkSelf(src);
   // 回归用例
-  checkFuseTest();
+  checkRegressionTests();
   // 产物核对
   checkDist(countOf(src, 'data-yp='));
   // 有失败就非零退出

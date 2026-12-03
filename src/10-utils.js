@@ -329,6 +329,13 @@ function ypKind(kind) {
   // 野生
   return '野生';
 }
+// 文本输入统一截断：所有 input / textarea / 粘贴解析都走这一处
+function ypLimitText(v) {
+  // 转字符串兜底
+  const s = String(v == null ? '' : v);
+  // 超限只保留前 YP_INPUT_MAX 字
+  return s.length > YP_INPUT_MAX ? s.slice(0, YP_INPUT_MAX) : s;
+}
 // 当前勾的种族要求（传配置时读配置，否则读全局）
 function ypSpReq(c) {
   // 目标成品种族优先：种族在入器后不可逆，必须以它为准

@@ -93,21 +93,14 @@ function ypAffByName() {
   // 返回
   return m;
 }
-// 粘贴解析上限：超长文本先截断，避免一次贴进几万行把面板解析 / 预览卡死
-const YP_PASTE_MAX_CHARS = 20000;
-const YP_PASTE_MAX_LINES = 200;
-// 解析粘贴的装备描述
+// 解析粘贴的装备描述：超过统一输入上限先截断，避免一次性贴入把解析 / 预览卡死
 function ypPasteParse(text) {
   // 原始文本
-  let s = String(text || '');
+  const raw = String(text || '');
   // 是否截断过
-  let clipped = false;
-  // 字符上限
-  if (s.length > YP_PASTE_MAX_CHARS) { s = s.slice(0, YP_PASTE_MAX_CHARS); clipped = true; }
-  // 行
-  let lines = s.split(/\r?\n/).map(x => x.trim()).filter(Boolean);
-  // 行数上限
-  if (lines.length > YP_PASTE_MAX_LINES) { lines = lines.slice(0, YP_PASTE_MAX_LINES); clipped = true; }
+  const clipped = raw.length > YP_INPUT_MAX;
+  // 行（只按字数截断，不再限制行数）
+  const lines = ypLimitText(raw).split(/\r?\n/).map(x => x.trim()).filter(Boolean);
   // 结果
   const out = { name: '', slot: '', affixes: [], gems: [], unknown: [], keys: [], dup: [], clipped };
   // 反查表
@@ -379,10 +372,14 @@ function ypSpFromText(text) {
 function ypPasteImport() {
   // 解析
   const p = ypPasteParse(YP.paste);
+  // 原生粘贴被 maxlength 截断时解析侧看不到原始长度，这里补上标记
+  if (YP.pasteOver) p.clipped = true;
+  // 标记只服务这次导入
+  YP.pasteOver = false;
   // 一条都没认出来
   if (!p.keys.length) {
     // 说明
-    YP.pasteMsg = (p.clipped ? '文本过长，已截断为前 200 行 / 20000 字；' : '') + '没识别出词条：请把「+90% 伤害」这类行整段贴进来';
+    YP.pasteMsg = (p.clipped ? `文本过长，只解析前 ${YP_INPUT_MAX} 字；` : '') + '没识别出词条：请把「+90% 伤害」这类行整段贴进来';
     // 颜色
     YP.noteKind = 'bad';
     // 重画
@@ -451,7 +448,7 @@ function ypPasteImport() {
   YP.presetSel = String(i >= 0 ? i : c.presets.length - 1);
   YP.presetName = nm;
   // 摘要
-  YP.pasteMsg = (p.clipped ? '文本过长，只解析前 200 行 / 20000 字；' : '')
+  YP.pasteMsg = (p.clipped ? `文本过长，只解析前 ${YP_INPUT_MAX} 字；` : '')
     + `识别 ${p.affixes.length} 行 → ${keepOk.length} 条目标`
     + (clip.skip.length ? `；⚠ 超出上限（普通 ${clip.limits.basic} / 秘技 ${clip.limits.mi}）未导入 ${clip.skip.length} 条：${clip.skip.slice(0, 3).map(k => ypKn(k)).join('、')}${clip.skip.length > 3 ? ' 等' : ''}` : '')
     + (cut.length ? `；已剔除 ${cut.length} 条宿主固有：${cut.map(x => `${x.text}（${x.why}）`).join('、')}` : '')
@@ -966,12 +963,13 @@ function ypStepTarget() {
   return `<div class="grid">
   <div>
     <h3>粘贴装备文本（最快）</h3>
-    <textarea data-yp="paste" rows="6" placeholder="把装备描述整段粘进来，例如：
+    <textarea data-yp="paste" rows="6" maxlength="${YP_INPUT_MAX}" placeholder="把装备描述整段粘进来，例如：
 骸骨君王 · 炼妖古壶 +15
 终焉 · 副手 · 炼妖古壶 · iLv 100
 +104% 伤害
 +288% 冰霜伤害
 鸣十三，熄灯，何时，方舟" style="width:100%;box-sizing:border-box;font:inherit;background:#101418;color:#dfe6ee;border:1px solid #2c3540;border-radius:4px;padding:6px">${ypEsc(YP.paste)}</textarea>
+    <div class="hint" data-yp="pastecount">最多 ${YP_INPUT_MAX} 字；超出会截断</div>
     <div class="row">
       <button class="btn pri" data-yp="pastego">解析并导入</button>
       <span class="hint">基础属性行按名称反查；特殊词条名可整行逗号分隔（鸣十三 / 十三 都认）</span>
@@ -981,7 +979,7 @@ function ypStepTarget() {
     <h3 style="margin-top:9px">目标预设</h3>
     <div class="row"><select data-yp="preset" style="flex:1"><option value="">选择预设…</option>${preOpt}</select>
       <button class="btn" data-yp="presetload">载入</button></div>
-    <div class="row"><input data-yp="presetname" placeholder="新预设名" value="${ypEsc(YP.presetName)}" style="flex:1">
+    <div class="row"><input data-yp="presetname" maxlength="${YP_INPUT_MAX}" placeholder="新预设名" value="${ypEsc(YP.presetName)}" style="flex:1">
       <button class="btn" data-yp="presetsave">保存当前</button>
       <button class="btn danger" data-yp="presetdel">删除</button></div>
     <div class="hint">预设含词条集合 + 附加条件 + 方案勾选，保存在本地配置；载入不会改底子与宿主。</div>
@@ -1168,7 +1166,7 @@ function ypPickerHtml() {
         <button class="btn icon" data-yp="pickclose" title="关闭">×</button>
       </div>
       ${basic ? ypPickBasicHtml() : ypPickSpecialHtml()}
-      <footer><span class="hint">保存后写回第 1 步目标</span><span class="sp" style="margin-left:auto"></span><button class="btn" data-yp="pickcancel">放弃</button><button class="btn pri" data-yp="pickconfirm" data-yp-pickbtn>${n ? `保存目标（${n} 条）` : '清空目标'}</button></footer>
+      <footer><span class="hint">${p.limit ? `已达 ${YP_INPUT_MAX} 字上限，超出部分已截断` : '保存后写回第 1 步目标'}</span><span class="sp" style="margin-left:auto"></span><button class="btn" data-yp="pickcancel">放弃</button><button class="btn pri" data-yp="pickconfirm" data-yp-pickbtn>${n ? `保存目标（${n} 条）` : '清空目标'}</button></footer>
     </div>
   </div>`;
 }
@@ -1233,7 +1231,7 @@ function ypPickBasicHtml() {
   // 返回
   return `<div class="pickbar">
     <div class="sbox"><span class="sico">⌕</span>
-      <input class="search" data-yp="pickq" placeholder="搜索词条名 / 类型…" value="${ypEsc(p.q)}">
+      <input class="search" data-yp="pickq" maxlength="${YP_INPUT_MAX}" placeholder="搜索词条名 / 类型…" value="${ypEsc(p.q)}">
       ${p.q ? '<button class="sclr" data-yp="pickclear" title="清空搜索">×</button>' : ''}
     </div>
     <div class="filters"><span class="flabel">类型</span>
@@ -1317,7 +1315,7 @@ function ypPickSpecialHtml() {
   // 返回
   return `<div class="pickbar">
     <div class="sbox"><span class="sico">⌕</span>
-      <input class="search" data-yp="pickq" placeholder="搜索词条名 / 类型（如 鸣、诀）…" value="${ypEsc(p.q)}">
+      <input class="search" data-yp="pickq" maxlength="${YP_INPUT_MAX}" placeholder="搜索词条名 / 类型（如 鸣、诀）…" value="${ypEsc(p.q)}">
       ${p.q ? '<button class="sclr" data-yp="pickclear" title="清空搜索">×</button>' : ''}
     </div>
     <div class="filters"><span class="flabel">类型</span>${tabs}${ypPinPill()}<span class="flabel" style="margin-left:8px">共 ${list.length} 条</span></div>

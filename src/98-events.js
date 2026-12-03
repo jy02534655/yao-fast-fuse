@@ -259,7 +259,7 @@ function ypClickTarget(act, v, el) {
       // 入口决定 Tab
       YP.picker.tab = v === 'special' ? 'special' : 'basic';
       // 清搜索与筛选：子类回到「全部」，进来先看整个大分类
-      YP.picker.q = ''; YP.picker.cat = 'all'; YP.picker.sub = 'all'; YP.picker.help = false;
+      YP.picker.q = ''; YP.picker.cat = 'all'; YP.picker.sub = 'all'; YP.picker.help = false; YP.picker.limit = false;
       // 草稿 = 当前目标
       YP.picker.draft = new Set(YP.targets);
       // 重画
@@ -318,6 +318,8 @@ function ypClickTarget(act, v, el) {
       YP.picker.q = '';
       // 取消待执行的重画
       if (ypQTimer) { clearTimeout(ypQTimer); ypQTimer = 0; }
+      // 清掉搜索框的超限提示
+      YP.picker.limit = false;
       // 重画
       ypRender();
       // 焦点回到搜索框
@@ -1086,10 +1088,34 @@ function ypInput(e) {
   const act = el.getAttribute('data-yp');
   // 根节点
   const root = document.getElementById('yfp');
+  // 文本类输入统一兜底截断：maxlength 只能挡住正常输入，挡不住代码赋值 / 老浏览器
+  let val = el.value || '';
+  // 本次是否真的截断了
+  let cut = false;
+  // 需要限制的动作
+  if (act === 'pickq' || act === 'presetname' || act === 'paste') {
+    // 截断后的值
+    const lim = ypLimitText(val);
+    // 超限：写回输入框并给出提示
+    if (lim !== val) {
+      el.value = lim;
+      YP.note = `输入上限 ${YP_INPUT_MAX} 字，已截断`;
+      YP.noteKind = 'warn';
+      cut = true;
+      // 粘贴框被程序截断：导入时也要按「文本过长」提示
+      if (act === 'paste') YP.pasteOver = true;
+    }
+    // 用截断后的值
+    val = lim;
+  }
   // 选择器搜索：合并连续输入，重画后把焦点放回末尾
   if (act === 'pickq') {
+    // 超限标记：搜索框底部常驻提示
+    if (cut) YP.picker.limit = true;
+    // 删回上限以内就清掉提示
+    if (val.length < YP_INPUT_MAX) YP.picker.limit = false;
     // 记内容
-    YP.picker.q = el.value || '';
+    YP.picker.q = val;
     // 中文合成中：只记值不重画，等 compositionend 再落列表
     if (ypImeOn) { if (ypQTimer) { clearTimeout(ypQTimer); ypQTimer = 0; } return; }
     // 清旧防抖
@@ -1100,9 +1126,22 @@ function ypInput(e) {
     return;
   }
   // 预设名字：只记下来，不重画（保住焦点）
-  if (act === 'presetname') { YP.presetName = el.value || ''; return; }
+  if (act === 'presetname') { YP.presetName = val; return; }
   // 粘贴文本：只记下来，不重画（否则光标会跳）
-  if (act === 'paste') { YP.paste = el.value || ''; return; }
+  if (act === 'paste') {
+    // 记值
+    YP.paste = val;
+    // 删回上限以内：清掉上次的粘贴超限标记
+    if (val.length < YP_INPUT_MAX) YP.pasteOver = false;
+    // 就地更新字数提示（不重画，避免丢焦点 / 光标）
+    const c = document.querySelector('[data-yp="pastecount"]');
+    // 有提示就更新
+    if (c) c.textContent = (cut || YP.pasteOver)
+      ? `超出 ${YP_INPUT_MAX} 字，已截断为前 ${YP_INPUT_MAX} 字`
+      : (val.length >= YP_INPUT_MAX ? `已输入 ${val.length} / ${YP_INPUT_MAX} 字（已达上限）` : `已输入 ${val.length} / ${YP_INPUT_MAX} 字`);
+    // 结束
+    return;
+  }
   // 资质下限
   if (act === 'apt') {
     // 第几项
@@ -1484,6 +1523,50 @@ function ypInit() {
   document.addEventListener('click', e => { const r = document.getElementById('yfp'); if (r && r.contains(e.target)) ypClick(e); });
   // 输入
   document.addEventListener('input', e => { const r = document.getElementById('yfp'); if (r && r.contains(e.target)) ypInput(e); });
+  // 粘贴：maxlength 会在插入前截断，拿不到原始长度，所以这里先判断一次
+  document.addEventListener('paste', e => {
+    // 目标
+    const el = e.target;
+    // 只看带 data-yp 的元素
+    if (!el || !el.getAttribute) return;
+    // 动作
+    const act = el.getAttribute('data-yp');
+    // 只处理文本入口
+    if (act !== 'paste' && act !== 'pickq' && act !== 'presetname') return;
+    // 剪贴板
+    const cd = e.clipboardData || (typeof window !== 'undefined' && window.clipboardData);
+    // 文本
+    const txt = cd ? cd.getData('text') : '';
+    // 空粘贴不处理
+    if (!txt) return;
+    // 当前内容与选区
+    const cur = el.value || '';
+    // 起点
+    const a = typeof el.selectionStart === 'number' ? el.selectionStart : cur.length;
+    // 终点
+    const b = typeof el.selectionEnd === 'number' ? el.selectionEnd : cur.length;
+    // 插入后的长度
+    const next = cur.length - Math.max(0, b - a) + txt.length;
+    // 不超限
+    if (next <= YP_INPUT_MAX) return;
+    // 粘贴框：记下超限，导入时提示「只解析前 N 字」
+    if (act === 'paste') {
+      // 标记
+      YP.pasteOver = true;
+      // 就地更新字数提示
+      const c = document.querySelector('[data-yp="pastecount"]');
+      // 有提示就更新
+      if (c) c.textContent = `超出 ${YP_INPUT_MAX} 字，将截断为前 ${YP_INPUT_MAX} 字`;
+    }
+    // 搜索框：底部常驻提示
+    if (act === 'pickq') YP.picker.limit = true;
+    // 预设名：重画一次让底部提示可见（超限极少见，允许丢焦点）
+    if (act === 'presetname') setTimeout(ypRenderSoon, 0);
+    // 底部提示（搜索框会随防抖重画显示）
+    YP.note = `输入上限 ${YP_INPUT_MAX} 字，超出部分已截断`;
+    // 警告色
+    YP.noteKind = 'warn';
+  }, true);
   // 中文输入法开始合成：标记合成中并取消待执行的搜索重画
   document.addEventListener('compositionstart', e => {
     // 目标
@@ -1503,8 +1586,16 @@ function ypInit() {
     if (!el || !el.getAttribute || el.getAttribute('data-yp') !== 'pickq') return;
     // 结束合成
     ypImeOn = false;
+    // 最终内容（走统一上限，防止合成出超长文本）
+    const raw = el.value || '';
+    // 截断
+    const lim = ypLimitText(raw);
+    // 超限写回并提示
+    if (lim !== raw) { el.value = lim; YP.note = `输入上限 ${YP_INPUT_MAX} 字，已截断`; YP.noteKind = 'warn'; YP.picker.limit = true; }
+    // 删回上限以内
+    if (lim.length < YP_INPUT_MAX) YP.picker.limit = false;
     // 记最终内容
-    YP.picker.q = el.value || '';
+    YP.picker.q = lim;
     // 清旧防抖
     if (ypQTimer) clearTimeout(ypQTimer);
     // 合成本身也会触发 input，这里留一拍再重画，保证拿到最终文本
@@ -1544,7 +1635,7 @@ function ypInit() {
       // 一键毕业会话态全部作废：底子 id、阶段与汇总都可能指向旧存档
       ypGradReset();
       // 选择器显式整体重置：旧存档的搜索 / Tab / 草稿 / 已选置顶都不复用
-      YP.picker = { open: false, tab: 'basic', sub: 'all', q: '', cat: 'all', help: false, pinSel: false, draft: new Set() };
+      YP.picker = { open: false, tab: 'basic', sub: 'all', q: '', cat: 'all', help: false, pinSel: false, limit: false, draft: new Set() };
       // 取消旧档排队中的搜索重画，避免读档后又按旧输入重画
       if (ypQTimer) { clearTimeout(ypQTimer); ypQTimer = 0; }
       // 读档时若还在拼音合成，标记一并清掉，避免新档搜索框被卡住

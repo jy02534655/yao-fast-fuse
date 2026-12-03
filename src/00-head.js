@@ -16,7 +16,9 @@
    ============================================================ */
 
 // 界面版本，方便在游戏日志里确认加载的是哪一版
-const YP_VER = '2.8.90';
+const YP_VER = '2.8.91';
+// 面板所有文本输入 / 粘贴的统一上限（字符数）
+const YP_INPUT_MAX = 1000;
 // 每次让出事件循环炼几次，保证「停止」能点到
 const YP_STEP = 5;
 // 每段炼多少次，跑满一段就停下展示结果
@@ -59,7 +61,7 @@ const YP = {
   tgtMaxBasic: 12,
   tgtMaxMi: 4,
   // 目标选择器：打开状态 / 当前 Tab / 特殊子类 / 搜索 / 分类 / 帮助 / 已选置顶 / 草稿
-  picker: { open: false, tab: 'basic', sub: 'all', q: '', cat: 'all', help: false, pinSel: false, draft: new Set() },
+  picker: { open: false, tab: 'basic', sub: 'all', q: '', cat: 'all', help: false, pinSel: false, limit: false, draft: new Set() },
   // 当前底子 id
   baseId: null,
   // 用户手动指定的材料 id
@@ -151,6 +153,8 @@ const YP = {
   lastAdd: [],
   // 粘贴解析结果说明
   pasteMsg: '',
+  // 最近一次粘贴是否因超出输入上限被截断
+  pasteOver: false,
   // 目标来源：manual 手勾 / paste 粘贴 / preset 预设
   src: 'manual',
   // 最近一次粘贴解析明细

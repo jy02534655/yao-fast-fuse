@@ -28,6 +28,22 @@ function ypRiftFloorClamp(v) {
   // 夹在 0~999
   return Math.min(999, Math.max(0, n));
 }
+// 建议层向下取整到 10 的倍数：不足 10 取 10，且不低于安全下限（目标界起始层）
+// 只用于自动推荐值；手填层数仍走 ypRiftFloorClamp，原样生效
+function ypRiftSnapFloor(v, low) {
+  // 转成数字并向下取整；空值按 0 处理
+  const n = Math.floor(+(v == null ? 0 : v));
+  // 非数字按 0 处理
+  const x = isFinite(n) ? n : 0;
+  // 向下取到最近的 10 的倍数（646 → 640、650 → 650）
+  const snap = Math.floor(x / 10) * 10;
+  // 不足 10 层按 10 层算
+  const base = Math.max(10, snap);
+  // 安全下限也不能低于 10
+  const safe = Math.max(10, Math.floor(+(low == null ? 0 : low)) || 0);
+  // 返回不低于安全下限的建议层
+  return Math.max(base, safe);
+}
 // 单次炼妖费用：优先读游戏函数，缺失时退回 2.8.x 的默认值
 function ypFuseCostSafe() {
   // 游戏函数存在就用游戏的

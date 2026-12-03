@@ -507,8 +507,8 @@ function ypFarm(v) {
     if (floor < bestFloor) floor = bestFloor;
     // 超过上限就按上限算
     if (floor > max) floor = max;
-    // 上限不够
-    if (max < bestFloor && !wishReady) { YP.note = `「${T ? T.n : k}」只在传奇秘境 ${bestFloor} 层以上出现，你现在最高只能进 ${max} 层；先把秘境纪录推上去`; YP.noteKind = 'bad'; ypRender(); return; }
+    // 上限不够：低于目标界起始层时目标根本不会出现（心愿满也一样）
+    if (max < bestFloor) { YP.note = `「${T ? T.n : k}」只在传奇秘境 ${bestFloor} 层以上出现，你现在最高只能进 ${max} 层；先把秘境纪录推上去`; YP.noteKind = 'bad'; ypRender(); return; }
     // 层数来源
     const bestNow = ypRiftBestNow();
     // 四象深层
@@ -1204,11 +1204,13 @@ function ypOptimalRiftFloor(k) {
   const gate = (typeof MYTH !== 'undefined' && MYTH && MYTH[k]) ? ypMythFloorOf(k) : 0;
   // 没目标
   if (!gate) return Math.max(1, Math.min(best || 1, ypRiftCapFloor()));
-  // 心愿已就绪：目标必出，越高越赚（真身、结晶、巅峰经验）
-  if (ypMythReadyFor(k)) return Math.max(gate, Math.min(best || gate, max));
-  // 四象：140 起权重固定，150 起 30% 真身（收魂 16%、双倍神话掉落），取最高稳定层
-  if (MYTH[k].realm >= 4 && best >= 150) return Math.min(best, max);
-  // 其他界：起始层权重最高
+  // 建议层统一向下取整到 10 的倍数，且不低于目标界起始层
+  const snap = v => ypRiftSnapFloor(v, gate);
+  // 心愿已就绪：目标必出，取最高稳定层（向下取整到逢十层）
+  if (ypMythReadyFor(k)) return snap(Math.max(gate, Math.min(best || gate, max)));
+  // 四象：140 起权重固定，150 起 30% 真身（收魂 16%、双倍神话掉落），取最高稳定层（向下取整）
+  if (MYTH[k].realm >= 4 && best >= 150) return snap(Math.min(best, max));
+  // 其他界：起始层本来就是逢十层
   return gate;
 }
 // 某只神兽在指定层的「每只守护者出现率」百分比（含 25% / 8% 换算）
@@ -1332,11 +1334,16 @@ function ypRiftBox() {
   const offGate = cur > 0 && !gate;
   // 进度不足
   const low = info.gate && info.max < info.gate;
+  // 建议层取整说明：有目标神兽时自动推荐已向下取整到逢十层
+  const recRuleTx = info.gate
+    ? '自动推荐向下取到 10 的倍数（646 → 640，不足 10 取 10，且不低于目标界起始层）'
+    : '当前没有目标神兽：推荐层按普通掉落封顶层取，不强制逢十';
   // 返回
   return `<div class="box" id="yp-rift">
     <div class="t">秘境层数</div>
     <div class="hint">当前角色最高通过 <b>${info.best}</b> 层（可挑战 <b>${info.max}</b> 层）</div>
     <div class="hint">推荐层 <b>${info.rec}</b>：${info.why}</div>
+    <div class="hint">建议层取整规则：${recRuleTx}；手填其他层按普通层 8% 生效，不会被自动改写。</div>
     <div class="hint">普通掉落（装备 ilvl / 宝石 / 魂玉 / 稀有率）在 <b>${info.cap}</b> 层封顶；再高只增加深渊结晶 / 巅峰经验（王庭碎片到 85 层封顶）。想刷这些再手填更高层（当前可填 ${info.max}）。</div>
     ${low ? `<div class="hint" style="color:#ff8a8a">目标界要 ${info.gate} 层，当前最高只能进 ${info.max} 层；先把秘境纪录推上去</div>` : ''}
     <div class="row"><span class="nm">默认层数</span><input data-yp="riftfloor" type="number" min="0" max="999" step="10" style="width:5em" value="${YP.riftFloor}" title="逢十层神兽刷新率 25%、普通层 8%；可手填任意层，不会自动改成别的值"><span class="hint">0 = 自动推荐</span></div>

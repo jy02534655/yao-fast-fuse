@@ -1,4 +1,4 @@
-// 秘境层数回归：逢十判断、输入夹取、旧配置非逢十值保留、界面提示
+// 秘境层数回归：逢十判断、输入夹取、建议取整、旧配置保留、界面提示
 // 用法：node tools/test-rift-floor.js
 const fs = require('fs');
 const path = require('path');
@@ -48,7 +48,25 @@ const ev = expr => vm.runInContext(expr, ctx);
   check(got === want, `ypRiftFloorClamp(${JSON.stringify(v)}) = ${got}（期望 ${want}）`);
 });
 
-// 3) 旧配置：非逢十层原样保留，不取整；越界仍夹取
+// 3) 建议层向下取整：646→640、650→650、9→10，以及安全下限
+[
+  [646, undefined, 640],
+  [650, undefined, 650],
+  [9, undefined, 10],
+  [0, undefined, 10],
+  [105, 110, 110],
+  [100, 110, 110],
+  [640, 100, 640],
+  [999, 0, 990],
+  [10.9, undefined, 10],
+].forEach(([v, low, want]) => {
+  // 实际结果
+  const got = ev(`ypRiftSnapFloor(${JSON.stringify(v)}, ${JSON.stringify(low)})`);
+  // 比对
+  check(got === want, `ypRiftSnapFloor(${v}, ${low}) = ${got}（期望 ${want}）`);
+});
+
+// 4) 旧配置：非逢十层原样保留，不取整；越界仍夹取
 [
   [{ riftFloor: 646 }, 646],
   [{ riftFloor: '137' }, 137],
@@ -65,7 +83,7 @@ const ev = expr => vm.runInContext(expr, ctx);
   check(got === want, `旧配置 riftFloor=${cfg.riftFloor} 读成 ${got}（期望 ${want}）`);
 });
 
-// 4) 界面：非逢十层必须给可见提示，并且保留输入值
+// 5) 界面：非逢十层必须给可见提示，并且保留输入值
 vm.runInContext('YP.riftFloor = 646', ctx);
 // 646 层面板
 const box646 = ev('ypRiftBox()');
@@ -75,6 +93,9 @@ check(box646.includes('不是逢十层'), '646 层显示「不是逢十层」提
 check(box646.includes('value="646"'), '646 层输入框保留原值');
 // 输入框用 step=10 引导
 check(box646.includes('step="10"'), '层数输入框带 step="10"');
+// 面板必须讲清建议取整与手填差异
+check(box646.includes('建议层取整规则'), '面板显示建议层取整规则');
+check(box646.includes('手填其他层按普通层 8% 生效'), '面板说明手填非逢十层按 8% 生效');
 
 vm.runInContext('YP.riftFloor = 640', ctx);
 // 640 层面板
@@ -84,6 +105,67 @@ check(!box640.includes('不是逢十层'), '640 层不显示非逢十提示');
 // 逢十层显示对应说明
 check(box640.includes('是逢十层'), '640 层显示逢十说明');
 
+// 6) 自动推荐：心愿就绪取最高稳定层后向下取整（646 → 640）
+vm.runInContext(`
+  MYTH = { k1: { n: '测试兽', realm: 0 } };
+  ypMythReadyFor = () => true;
+  riftBest = () => 646;
+  riftPickMax = () => 647;
+`, ctx);
+// 实际推荐层
+const rec646 = ev("ypOptimalRiftFloor('k1')");
+// 比对
+check(rec646 === 640, `自动推荐 646 层取整为 ${rec646}（期望 640）`);
+
+// 7) 安全下限：102 层向下取整到 100，不低于目标界起始层 100
+vm.runInContext('riftBest = () => 102; riftPickMax = () => 103;', ctx);
+// 实际推荐层
+const rec102 = ev("ypOptimalRiftFloor('k1')");
+// 比对
+check(rec102 === 100, `自动推荐 102 层取整为 ${rec102}（期望 100）`);
+
+// 8) 一键流程：自动值进取整层；手填非倍数仍原样生效
+vm.runInContext(`
+  YP.riftFloor = 0;
+  S.rift = {};
+  ypClose = () => {};
+  openRift = () => {};
+  mythSetWish = () => true;
+  riftBest = () => 646;
+  riftPickMax = () => 647;
+`, ctx);
+// 走「设心愿并开秘境」自动分支
+ev("ypFarm('myth:k1')");
+// 实际进入层
+check(ctx.S.rift.pick === 640, `自动分支进入 ${ctx.S.rift.pick} 层（期望 640）`);
+
+vm.runInContext(`
+  YP.riftFloor = 646;
+  S.rift = {};
+  riftBest = () => 699;
+  riftPickMax = () => 700;
+`, ctx);
+// 走「设心愿并开秘境」手填分支
+ev("ypFarm('myth:k1')");
+// 手填值必须原样生效
+check(ctx.S.rift.pick === 646, `手填分支进入 ${ctx.S.rift.pick} 层（期望 646）`);
+// 提示必须说明手填的是普通层
+check(ev('YP.note').includes('646 层是普通层'), '手填 646 层提示普通层 8%');
+
+// 9) 有目标神兽时，面板推荐层显示取整后的值
+vm.runInContext(`
+  YP.riftFloor = 0;
+  mythWish = () => ({ k: 'k1', n: 10 });
+  riftBest = () => 646;
+  riftPickMax = () => 647;
+`, ctx);
+// 带心愿目标的面板
+const boxRec = ev('ypRiftBox()');
+// 推荐层应为 640
+check(boxRec.includes('推荐层 <b>640</b>'), '面板推荐层显示取整后的 640');
+// 取整规则仍要可见
+check(boxRec.includes('建议层取整规则'), '目标面板仍显示取整规则');
+
 // 汇总
-if (process.exitCode) console.log('失败：秘境层数口径或提示不符合预期');
-else console.log('通过：逢十判断、输入夹取、旧配置保留与提示均符合预期');
+if (process.exitCode) console.log('失败：秘境层数口径、取整或提示不符合预期');
+else console.log('通过：逢十判断、输入夹取、建议取整、旧配置保留与提示均符合预期');

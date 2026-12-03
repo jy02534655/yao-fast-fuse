@@ -18,8 +18,8 @@ const OUT_DIR = path.join(ROOT, 'dist');
 const OUT = path.join(OUT_DIR, 'late.js');
 // 游戏模组清单，用来核对版本号（源文件）
 const MOD_JSON = path.join(ROOT, 'mod.json');
-// 随构建一起复制的静态文件
-const STATIC_FILES = ['mod.json', 'README.md', 'preview.png', 'LICENSE'];
+// 随构建一起复制的静态文件（使用者文档一并进发布包）
+const STATIC_FILES = ['mod.json', 'README.md', '使用说明.md', '功能差异说明_2.8.60至今.md', 'preview.png', 'LICENSE'];
 // 随构建一起复制的目录
 const STATIC_DIRS = ['docs'];
 // 文档目录：构建时核对技术档案里引用的相对链接是否都存在

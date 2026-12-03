@@ -1,6 +1,8 @@
 /* ---------- 事件 ---------- */
 // 目标 / 底子 / 只认高级任一变化：后续步骤的 done 作废，方案需要重算
 function ypTargetChanged() {
+  // 自动凑秘技正在跑：旧计划与尝试上限已失效，直接停，避免按旧额度继续消耗
+  if (YP.mi && YP.mi.on) ypMiStop('目标或底子已修改', false, true);
   // 第 2/3/4 步的绿色 done 标记清掉
   YP.reached = 1;
   // 方案页顶部提示「目标已改，方案已重算」
@@ -409,6 +411,8 @@ function ypClickTarget(act, v, el) {
     case 'go': {
       // 目标步骤
       const n = Math.max(1, Math.min(4, +v || 1));
+      // 空目标不进方案页：否则只会看到空计划，还白算一遍全壶
+      if (n >= 2 && !YP.targets.size) { YP.step = 1; YP.note = '还没有选目标：先在「1 目标」里勾选词条，或粘贴装备文本导入'; YP.noteKind = 'warn'; ypRender(); return true; }
       // 离开过程页不再暂停：执行在后台继续，过程页只是不再刷新
       // 清确认
       YP.arm = '';

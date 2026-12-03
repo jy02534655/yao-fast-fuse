@@ -93,12 +93,23 @@ function ypAffByName() {
   // 返回
   return m;
 }
+// 粘贴解析上限：超长文本先截断，避免一次贴进几万行把面板解析 / 预览卡死
+const YP_PASTE_MAX_CHARS = 20000;
+const YP_PASTE_MAX_LINES = 200;
 // 解析粘贴的装备描述
 function ypPasteParse(text) {
+  // 原始文本
+  let s = String(text || '');
+  // 是否截断过
+  let clipped = false;
+  // 字符上限
+  if (s.length > YP_PASTE_MAX_CHARS) { s = s.slice(0, YP_PASTE_MAX_CHARS); clipped = true; }
   // 行
-  const lines = String(text || '').split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+  let lines = s.split(/\r?\n/).map(x => x.trim()).filter(Boolean);
+  // 行数上限
+  if (lines.length > YP_PASTE_MAX_LINES) { lines = lines.slice(0, YP_PASTE_MAX_LINES); clipped = true; }
   // 结果
-  const out = { name: '', slot: '', affixes: [], gems: [], unknown: [], keys: [], dup: [] };
+  const out = { name: '', slot: '', affixes: [], gems: [], unknown: [], keys: [], dup: [], clipped };
   // 反查表
   const names = ypAffByName();
   // 已出现过的 key
@@ -371,7 +382,7 @@ function ypPasteImport() {
   // 一条都没认出来
   if (!p.keys.length) {
     // 说明
-    YP.pasteMsg = '没识别出词条：请把「+90% 伤害」这类行整段贴进来';
+    YP.pasteMsg = (p.clipped ? '文本过长，已截断为前 200 行 / 20000 字；' : '') + '没识别出词条：请把「+90% 伤害」这类行整段贴进来';
     // 颜色
     YP.noteKind = 'bad';
     // 重画
@@ -440,7 +451,8 @@ function ypPasteImport() {
   YP.presetSel = String(i >= 0 ? i : c.presets.length - 1);
   YP.presetName = nm;
   // 摘要
-  YP.pasteMsg = `识别 ${p.affixes.length} 行 → ${keepOk.length} 条目标`
+  YP.pasteMsg = (p.clipped ? '文本过长，只解析前 200 行 / 20000 字；' : '')
+    + `识别 ${p.affixes.length} 行 → ${keepOk.length} 条目标`
     + (clip.skip.length ? `；⚠ 超出上限（普通 ${clip.limits.basic} / 秘技 ${clip.limits.mi}）未导入 ${clip.skip.length} 条：${clip.skip.slice(0, 3).map(k => ypKn(k)).join('、')}${clip.skip.length > 3 ? ' 等' : ''}` : '')
     + (cut.length ? `；已剔除 ${cut.length} 条宿主固有：${cut.map(x => `${x.text}（${x.why}）`).join('、')}` : '')
     + (sus.length ? `；待确认 ${sus.length} 条：${sus.map(x => x.text).join('、')}` : '')
@@ -1420,6 +1432,8 @@ function ypStepPlan(d0) {
   // 底子选项
   // 底子候选：已按目标种族 + 无杂技优先排序；多给一些选项，方便手动挑同族基材
   const baseList = ypBases();
+  // 已通过「放得下全部目标」的 id 集合：选项文案直接查表，不再逐只重算 ypBaseFits
+  const fitIds = new Set(baseList.map(s => s.id));
   // 单只选项（带杂技 / 收藏标注）
   const baseOne = s => {
     // 杂技
@@ -1435,7 +1449,7 @@ function ypStepPlan(d0) {
     // 收藏标注：告诉玩家这只在收藏里，选中不会被炼妖吃掉
     const favTag = s.keep ? ' · 收藏' : '';
     // 放不下全部目标时明确标注，避免选了之后不知道为什么底部不可点
-    const fitTag = ypBaseFits(s, ypT()) ? '' : ' · 放不下全部目标';
+    const fitTag = fitIds.has(s.id) ? '' : ' · 放不下全部目标';
     // 返回
     return `<option value="${ypEsc(s.id)}"${base && base.id === s.id ? ' selected' : ''}>${ypEsc(yaoName(s))} · ${s.sk.length}条 · ${ypKind(s.kind)}${favTag}${fitTag}${tierTag}${tag}${soulTag}</option>`;
   };

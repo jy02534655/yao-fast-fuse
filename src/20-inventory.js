@@ -218,11 +218,15 @@ function ypBaseFits(s, T0) {
 }
 // 底子候选缓存键 / 结果：同一壶状态与目标下只排一次
 let ypBasesCk = '', ypBasesOut = null;
+// 候选 / 收藏 / 切换建议共用的失效键：壶指纹 + 目标 + 档位 + 选材口径
+function ypBasesKey() {
+  return ypPotSig() + '|' + ypTargetSig(YP.targets, YP.onlyHi, YP.loSet, YP.hiSet) + '|' + (YP.allowCoverLoss ? 1 : 0) + (YP.allowSoul ? 1 : 0) + '|' + YP.scoreMode + '|wx' + YP.wx + '|' + ypSpReq();
+}
 // 底子候选：带目标秘技（且无非目标秘技）→ 无秘技 → 带非目标秘技，再比杂技 / 命中 / 数值
 // 放不下全部目标（含底子自带非目标秘技）的底子直接不进候选
 function ypBases() {
   // 壶状态 + 目标（含逐条档位）+ 选材口径（允许少命中 / 旧口径 / 魂可当材料都会改变排序）
-  const ck = ypPotSig() + '|' + ypTargetSig(YP.targets, YP.onlyHi, YP.loSet, YP.hiSet) + '|' + (YP.allowCoverLoss ? 1 : 0) + (YP.allowSoul ? 1 : 0) + '|' + YP.scoreMode + '|wx' + YP.wx + '|' + ypSpReq();
+  const ck = ypBasesKey();
   // 命中缓存
   if (ck === ypBasesCk && ypBasesOut) return ypBasesOut;
   // 目标数组
@@ -294,9 +298,21 @@ function ypBaseValAdvice() {
   return { cur, best, diff: Math.round((vb / vc - 1) * 100) };
 }
 // 当前底子不是最优档 / 同档有更干净候选时，给出切换建议
+let ypCleanCk = '', ypCleanOut = null;
 function ypBaseCleanAdvice() {
   // 当前底子
   const cur = ypBase();
+  // 同一壶状态 / 目标 / 当前底子下只算一次（重画会反复问）
+  const ck = ypBasesKey() + '|' + (cur ? cur.id : '');
+  // 命中缓存
+  if (ck === ypCleanCk) return ypCleanOut;
+  // 算并写缓存（null 也是有效结果）
+  ypCleanOut = ypBaseCleanAdviceCalc(cur); ypCleanCk = ck;
+  // 返回
+  return ypCleanOut;
+}
+// 切换建议的实际计算
+function ypBaseCleanAdviceCalc(cur) {
   // 候选
   const list = ypBases();
   // 没底子 / 没候选
@@ -333,19 +349,33 @@ function ypBaseForeignMi(s, T0) {
   return (s.sk || []).some(x => ypIsMi(x.k) && !set.has(x.k));
 }
 // 收藏底子：只排除绑定，不做格位过滤；玩家可以强制指定，面板再提示放不放得下
+let ypFavCk = '', ypFavOut = null;
 function ypFavBases() {
   // 没有壶就不做
   if (typeof A === 'undefined' || !A || !A.yao || !Array.isArray(A.yao.pot)) return [];
+  // 同一壶状态与目标下只排一次（面板一次重画会多次取收藏候选）
+  const ck = ypBasesKey();
+  // 命中缓存
+  if (ck === ypFavCk && ypFavOut) return ypFavOut;
   // 当前目标
   const T = ypT();
   // 收藏里的非绑定底子
   const list = A.yao.pot.filter(s => s && s.keep && !s.bind).filter(s => ypRaceOk(s));
-  // 命中数
-  const hitOf = s => T.filter(k => ypHit(s, k, YP.onlyHi)).length;
-  // 命中多的在前
-  list.sort((a, b) => hitOf(b) - hitOf(a));
+  // 命中数只算一次，避免排序比较时反复全量扫
+  const dec = list.map(s => {
+    // 命中数
+    let hit = 0;
+    // 统计
+    for (const k of T) if (ypHit(s, k, YP.onlyHi)) hit++;
+    // 返回
+    return { s, hit };
+  });
+  // 命中多的在前（同分保持壶内原顺序）
+  dec.sort((a, b) => b.hit - a.hit);
+  // 写缓存
+  ypFavOut = dec.map(x => x.s); ypFavCk = ck;
   // 返回
-  return list;
+  return ypFavOut;
 }
 // 当前底子
 function ypBase() {

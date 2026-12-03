@@ -226,6 +226,13 @@ function ypMiTick() {
   if (M.timer) { clearTimeout(M.timer); M.timer = 0; }
   // 没在跑
   if (!M.on) return;
+  // 底子被销毁 / 被当材料吃掉 / 被别的流程换掉：不能继续拿旧计划刷
+  if (M.baseId) {
+    // 当前实际底子
+    const bNow = ypBase();
+    // 不见了或换了
+    if (!bNow || bNow.id !== M.baseId) { ypMiStop('底子已不在壶里或已被更换', false, true); return; }
+  }
   // 一键毕业在消耗资源：等它结束
   if (YP.grad.on) { ypMiStatus('一键毕业进行中，等它结束再补'); ypMiSchedule(30000); return; }
   // 终焉循环（可能是本流程启动的）
@@ -436,6 +443,8 @@ function ypMiStart() {
   if (M.timer) { clearTimeout(M.timer); M.timer = 0; }
   // 初始化
   M.on = true; M.startAt = Date.now(); M.runs = 0; M.cap = p.cap; M.mode = ''; M.status = '准备';
+  // 记下本次工作的底子：中途被销毁 / 被吃掉 / 被换掉时立即停
+  M.baseId = (p.base && p.base.id) || '';
   M.report = null; M.yinAuto = null; M.riftAuto = null; M.riftBuy = null; M.ultraCount = null; M.startedUltra = false;
   // 本次自动买钥匙额度重置：最多 10 把 / 30 余烬之魂
   M.buyKeys = 0; M.buySouls = 0; M.buyCap = 10; M.buySoulCap = 30;

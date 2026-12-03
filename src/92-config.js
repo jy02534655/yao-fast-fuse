@@ -120,6 +120,7 @@ function ypRunClear() {
   ypCfgSet(c);
 }
 // 壶里最接近完成的半成品：排除魂、排除自带非目标秘技、必须放得下当前目标
+let ypResumeCk = '', ypResumeOut = null;
 function ypResumeBest() {
   // 目标
   const T = ypT();
@@ -129,6 +130,12 @@ function ypResumeBest() {
   const rec = ypCfg().lastRun;
   // 上次 id
   const recId = (rec && rec.baseId) || '';
+  // 同一壶状态 / 目标 / 上次记录下只扫一次（重画会反复问）
+  const ck = ypBasesKey() + '|' + recId;
+  // 命中缓存
+  if (ck === ypResumeCk) return ypResumeOut;
+  // 目标集合：一次建好，避免每个候选都重造
+  const set = new Set(T);
   // 候选
   const list = [];
   // 遍历已通过「放得下」筛选的底子
@@ -136,26 +143,39 @@ function ypResumeBest() {
     // 魂不能当主灵
     if (ypIsSoul(s)) continue;
     // 自带非目标秘技：按选材口径直接排除
-    if (ypBaseForeignMi(s, T)) continue;
-    // 命中数
-    const hit = T.filter(k => ypHit(s, k, YP.onlyHi)).length;
+    let foreign = false;
+    // 扫一遍底子词条
+    for (const x of (s.sk || [])) if (ypIsMi(x.k) && !set.has(x.k)) { foreign = true; break; }
+    // 排除
+    if (foreign) continue;
+    // 命中数与缺口只扫一遍
+    let hit = 0;
+    // 缺口
+    const miss = [];
+    // 逐条目标
+    for (const k of T) {
+      // 命中
+      if (ypHit(s, k, YP.onlyHi)) hit++;
+      // 还缺
+      else miss.push(k);
+    }
     // 一条没写 / 已经完成，都不需要续跑
     if (hit <= 0 || hit >= T.length) continue;
-    // 还缺的
-    const miss = T.filter(k => !ypHit(s, k, YP.onlyHi));
     // 加入候选
     list.push({ s, hit, total: T.length, miss });
   }
   // 没候选
-  if (!list.length) return null;
+  if (!list.length) { ypResumeOut = null; ypResumeCk = ck; return null; }
   // 收藏优先；同档再比命中数，再优先上次那只，再优先格子少的
   list.sort((a, b) => ((b.s.keep ? 1 : 0) - (a.s.keep ? 1 : 0))
     || (b.hit - a.hit)
     || ((a.s.id === recId) ? -1 : (b.s.id === recId ? 1 : 0))
     || ((a.s.sk || []).length - (b.s.sk || []).length)
     || (a.s.id < b.s.id ? -1 : 1));
-  // 返回最接近的
-  return list[0];
+  // 写缓存并返回最接近的
+  ypResumeOut = list[0]; ypResumeCk = ck;
+  // 返回
+  return ypResumeOut;
 }
 // 续跑信息：进度必须按读档后妖灵的实际状态算，不用面板旧快照
 function ypResumeInfo() {

@@ -222,10 +222,34 @@ function ypClick(e) {
 // 勾选类配置：动作名 → 运行时字段，统一走「写回 + 存档 + 重画」
 const YP_CLICK_BOOL = new Map([['autobookup', 'autoBookUp'], ['autosoul', 'autoSoul'], ['autopagebuy', 'autoPageBuy'], ['estplus', 'estPlus'], ['estabyss', 'estAbyss'], ['autobookwrite', 'autoBookWrite']]);
 
+// 按当前「只认高级」开关重刷全部已勾词条档位
+function ypRetier() {
+  // 清空逐条例外
+  YP.loSet.clear(); YP.hiSet.clear();
+  // 逐条按开关写死
+  for (const k of YP.targets) {
+    // 秘技没有高级
+    if (ypIsMi(k)) continue;
+    // 开关开 = 需高级；关 = 普通即可
+    if (YP.onlyHi) YP.hiSet.add(k); else YP.loSet.add(k);
+  }
+  // 清缓存
+  YP.mc = null; YP.mcKey = '';
+  // 说明
+  YP.note = `已按当前开关重刷档位：全部${YP.onlyHi ? '需高级' : '普通即可'}`;
+  // 好
+  YP.noteKind = 'good';
+  // 目标变了：清 done、提示重算
+  ypTargetChanged();
+  // 重画
+  ypRender();
+}
 // 目标组：选择器 / 目标 / 自检 / 预设 / 底子
 function ypClickTarget(act, v, el) {
   // 分发
   switch (act) {
+    // 按当前开关重刷档位（按钮，必须走 click；change 不会从 button 触发）
+    case 'retier': ypRetier(); return true;
     // 打开词条选择器
     case 'pickopen': {
       // 打开
@@ -1190,31 +1214,7 @@ function ypChange(e) {
     // 结束
     return;
   }
-  // 只认高级：全局开关只作为「之后新勾选词条」的默认档位
-  // 按当前开关重刷全部已勾词条的档位
-  if (act === 'retier') {
-    // 清空逐条例外
-    YP.loSet.clear(); YP.hiSet.clear();
-    // 逐条按开关写死
-    for (const k of YP.targets) {
-      // 秘技没有高级
-      if (ypIsMi(k)) continue;
-      // 开关开 = 需高级；关 = 普通即可
-      if (YP.onlyHi) YP.hiSet.add(k); else YP.loSet.add(k);
-    }
-    // 清缓存
-    YP.mc = null; YP.mcKey = '';
-    // 说明
-    YP.note = `已按当前开关重刷档位：全部${YP.onlyHi ? '需高级' : '普通即可'}`;
-    // 好
-    YP.noteKind = 'good';
-    // 目标变了：清 done、提示重算
-    ypTargetChanged();
-    // 重画
-    ypRender();
-    // 结束
-    return;
-  }
+  // 只认高级开关：把未单独标档位的已勾词条固定为当前实际档位
   if (act === 'hi') {
     // 把未单独标档位的已勾词条固定为当前实际档位
     ypPinTiers();
@@ -1519,6 +1519,8 @@ function ypInit() {
       // 读档后停掉自动凑秘技：旧档的自动设置 / 轮数不要套到新档
       YP.mi.yinAuto = null; YP.mi.riftAuto = null; YP.mi.riftBuy = null; YP.mi.ultraCount = null;
       if (YP.mi.on) ypMiStop('读档', false, true);
+      // 旧角色的凑秘技报告 / 状态 / 次数不能带到新档
+      YP.mi.report = null; YP.mi.status = ''; YP.mi.runs = 0; YP.mi.cap = 0;
       // 买钥匙计数属于旧档的本次流程，读档后归零
       YP.mi.buyKeys = 0; YP.mi.buySouls = 0;
       // 读档后停掉终焉循环，避免旧角色的循环在新档上继续开
@@ -1539,8 +1541,16 @@ function ypInit() {
       ypGradReset();
       // 选择器显式整体重置：旧存档的搜索 / Tab / 草稿 / 已选置顶都不复用
       YP.picker = { open: false, tab: 'basic', sub: 'all', q: '', cat: 'all', help: false, pinSel: false, draft: new Set() };
+      // 取消旧档排队中的搜索重画，避免读档后又按旧输入重画
+      if (ypQTimer) { clearTimeout(ypQTimer); ypQTimer = 0; }
+      // 读档时若还在拼音合成，标记一并清掉，避免新档搜索框被卡住
+      ypImeOn = false;
       // 读档后作废排队中的档位合并重画
       ypRenderSoonClear();
+      // 新档从目标页开始：不继承旧档的流程页 / 悬浮条 / 拓印页
+      YP.step = 1; YP.reached = 1; YP.mini = false; YP.tuoMode = false;
+      // 旧档的自检降档记录不能套到新角色上
+      YP.selfCheck = { downgrades: [], live: false }; YP.selfIssues = []; YP.selfOpen = false;
       // 批命直写作业显式作废：令牌 +1 让已排队的 tick 直接 return
       ypBookTok++;
       // 清进度与询问态
@@ -1551,6 +1561,8 @@ function ypInit() {
       ypPotTouchFull = '';
       // 让壶指纹也失效
       ypPotDirty();
+      // 读档后旧角色的提示（如「自动凑秘技结束：读档」）不再显示
+      YP.note = ''; YP.noteKind = '';
       // 有面板就重画
       if (YP.open) ypRender();
     });

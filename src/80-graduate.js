@@ -2120,6 +2120,8 @@ let ypImeOn = false;
 let ypProgCk = '', ypProgVal = null, ypProgAt = 0;
 // 只更新进度条文字
 function ypProgress() {
+  // 读档 / 切角色瞬间账号或角色存档可能暂时不可用：宁可不刷进度，也不要抛错断掉炼妖定时器
+  if (typeof A === 'undefined' || !A || !A.yao || typeof S === 'undefined' || !S) return;
   // 消耗
   const j = Math.max(0, YP.jade0 - A.yao.jade);
   // 金币

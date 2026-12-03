@@ -585,6 +585,8 @@ function ypSelfRun(base) {
   return false;
 }
 function ypStart() {
+  // 已经在跑：连点 / 多入口重复触发时不重置进度，也不叠加第二条定时器链
+  if (YP.running) return;
   // 开跑前自检：开始 / 继续 / 再来一轮三个入口共用；被拦住就不进执行态
   const scBase = ypBase();
   // 有底子且有目标才检（否则走下面的常规报错）
@@ -768,6 +770,8 @@ function ypStart() {
 }
 // 跑一批
 function ypTick() {
+  // 防重复链：清掉可能还在排队的上一拍，确保同一时间只有一条循环
+  if (YP.timer) { clearTimeout(YP.timer); YP.timer = 0; }
   // 不在跑
   if (!YP.running) return;
   // 面板关了：只暂停，不算停止（停止必须由用户点「停止」）
@@ -947,6 +951,8 @@ function ypPause() {
 }
 // 用结果继续
 function ypContinue() {
+  // 已经在跑：连点时不再排第二条链
+  if (YP.running) return;
   // 不能继续
   if (!ypCanContinue()) return;
   // 孩子

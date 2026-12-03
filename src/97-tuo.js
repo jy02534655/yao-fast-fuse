@@ -458,6 +458,8 @@ function ypRender() {
       <button class="btn" data-yp="mini">展开</button>
       <button class="btn" data-yp="pause">暂停</button>
       <button class="btn danger" data-yp="stop">停止</button></div>`;
+    // 换成悬浮条后旧的 ? 固定浮层已脱离 DOM，收起，避免悬在游戏画面上
+    if (YP.tipPin && !document.contains(YP.tipPin)) { YP.tipPin = null; ypTipHide(); }
     // 刷一次进度
     ypProgress();
     // 结束
@@ -491,6 +493,8 @@ function ypRender() {
     ${YP.tuoMode ? '' : ypFoot(pd)}
     ${YP.picker.open && !YP.tuoMode ? ypPickerHtml() : ''}
   </div>`;
+  // 整页重画会换掉旧节点：固定住的 ? 浮层若指向已脱离的节点就收起，避免悬在新界面上
+  if (YP.tipPin && !document.contains(YP.tipPin)) { YP.tipPin = null; ypTipHide(); }
   // 恢复正文滚动
   const b2 = root.querySelector('.body');
   // 有就还原

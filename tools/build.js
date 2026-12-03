@@ -22,6 +22,8 @@ const MOD_JSON = path.join(ROOT, 'mod.json');
 const STATIC_FILES = ['mod.json', 'README.md', 'preview.png', 'LICENSE'];
 // 随构建一起复制的目录
 const STATIC_DIRS = ['docs'];
+// 发布说明：构建时核对里面引用的文档是否都存在
+const RELEASE_NOTES = path.join(ROOT, 'docs', '发布说明_未发版.md');
 // 是否压缩：默认压缩，带 --no-minify 时输出可读代码
 const MINIFY = !process.argv.includes('--no-minify');
 
@@ -87,6 +89,33 @@ function copyStatic() {
   });
 }
 
+// 自检：发布说明里用 markdown 链接引用的文档必须真实存在，避免 dist/docs 断链
+function checkDocRefs() {
+  // 没有发布说明就跳过
+  if (!fs.existsSync(RELEASE_NOTES)) return 0;
+  // 发布说明全文
+  const text = fs.readFileSync(RELEASE_NOTES, 'utf8');
+  // 去重后的引用路径
+  const refs = new Set();
+  // 匹配 markdown 链接里的 .md 目标
+  const re = /\]\(([^)\s]+\.md)\)/g;
+  // 逐条收集
+  let m;
+  // 循环取匹配
+  while ((m = re.exec(text))) refs.add(m[1]);
+  // 逐个核对
+  refs.forEach(ref => {
+    // 外链不查
+    if (/^[a-z][a-z0-9+.-]*:/i.test(ref)) return;
+    // 相对发布说明所在目录（docs/）解析
+    const file = path.resolve(path.dirname(RELEASE_NOTES), ref);
+    // 缺文件直接失败
+    if (!fs.existsSync(file)) throw new Error(`发布说明引用的文档不存在：${ref}`);
+  });
+  // 返回核对篇数
+  return refs.size;
+}
+
 // 写文件、自检并打印体积对照
 function emit(output, srcLen, srcLines, srcVer, srcMarks) {
   // 压缩版补一个末尾换行，方便命令行查看与 git diff
@@ -116,6 +145,8 @@ function emit(output, srcLen, srcLines, srcVer, srcMarks) {
   if (!finalText.includes(`'${modVer}'`) && !finalText.includes(`"${modVer}"`)) {
     throw new Error(`输出里找不到版本字符串 ${modVer}`);
   }
+  // 发布说明引用自检：文档断链不该等到部署后才发现
+  const docRefs = checkDocRefs();
   // 摘要哈希，用于比对两次构建是否一致
   const hash = crypto.createHash('sha256').update(finalText).digest('hex');
   // 复制静态文件，凑成完整可部署目录
@@ -128,7 +159,7 @@ function emit(output, srcLen, srcLines, srcVer, srcMarks) {
   console.log(`  输出 ${outBytes.toLocaleString()} B / ${outLines.toLocaleString()} 行（较源码 ${delta}%）`);
   console.log(`  SHA256 ${hash}`);
   console.log(`  静态文件 ${['mod.json', ...STATIC_FILES.slice(1), ...STATIC_DIRS.map(d => d + '/')].join('、')}`);
-  console.log(`  自检通过：node --check、版本 ${modVer}、data-yp= ${outMarks} 处`);
+  console.log(`  自检通过：node --check、版本 ${modVer}、data-yp= ${outMarks} 处、发布说明引用 ${docRefs} 篇均存在`);
 }
 
 // 主流程：读清单 → 拼接 →（可选压缩）→ 落盘自检

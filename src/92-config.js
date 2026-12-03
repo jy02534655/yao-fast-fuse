@@ -4,7 +4,7 @@ const YP_CFG = 'yfp_cfg_v1';
 // 读配置
 function ypCfg() {
   // 默认（cfgVer 2：魂默认保护）
-  const def = { presets: [], guard: null, lastRun: null, scoreMode: 'growth', allowCoverLoss: true, onlyHi: true, allowSoul: false, cfgVer: 2, autoBookUp: true, autoBookWrite: true, autoSoul: true, autoPageBuy: false, estPlus: true, estAbyss: true, autoDown: true, loSet: [], hiSet: [], tgtMaxBasic: 12, tgtMaxMi: 4, riftFloor: 0, ultraCount: 1, ultraContFail: true, ultraSkipStory: true };
+  const def = { presets: [], guard: null, lastRun: null, scoreMode: 'growth', allowCoverLoss: true, onlyHi: true, allowSoul: false, cfgVer: 2, autoBookUp: true, autoBookWrite: true, autoSoul: true, autoPageBuy: false, estPlus: true, estAbyss: true, autoDown: true, loSet: [], hiSet: [], tgtMaxBasic: 12, tgtMaxMi: 4, riftFloor: 0, ultraCount: YP_ULTRA_DEF, ultraContFail: true, ultraSkipStory: true };
   try {
     // 没有 storage
     if (typeof localStorage === 'undefined') return def;
@@ -55,8 +55,8 @@ function ypCfg() {
       tgtMaxMi: Math.min(4, Math.max(1, Math.floor(+(o && o.tgtMaxMi) || 4))),
       // 秘境默认层数：0 = 按目标神兽最佳层
       riftFloor: Math.min(999, Math.max(0, Math.floor(+(o && o.riftFloor) || 0))),
-      // 终焉自动循环轮数：0 = 持续到手动停
-      ultraCount: Math.min(999, Math.max(0, Math.floor(+(o && o.ultraCount) || 0))),
+      // 终焉自动循环轮数：0 = 持续到手动停；老配置缺字段按默认轮数，不漂成 0
+      ultraCount: ypUltraCount(o && o.ultraCount),
       // 终焉自动循环：失败也继续
       ultraContFail: typeof (o && o.ultraContFail) === 'boolean' ? o.ultraContFail : true,
       // 终焉自动循环：自动跳过剧情（首通结局保留）

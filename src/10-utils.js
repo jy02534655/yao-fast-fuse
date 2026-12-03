@@ -9,6 +9,15 @@ function ypClone(v) {
   // JSON 往返：不支持函数与循环引用，这与原来的写法一致
   return JSON.parse(JSON.stringify(v));
 }
+// 解析终焉自动循环轮数：缺字段 / 非数字回退默认轮数，0 是合法值（持续到手动停）
+function ypUltraCount(v) {
+  // 转成数字
+  const n = +v;
+  // 没存过（undefined / null / 空串）或不是数字，统一按默认轮数
+  if (v === undefined || v === null || v === '' || !isFinite(n)) return YP_ULTRA_DEF;
+  // 取整并限制在 0~999
+  return Math.min(999, Math.max(0, Math.floor(n)));
+}
 // 单次炼妖费用：优先读游戏函数，缺失时退回 2.8.x 的默认值
 function ypFuseCostSafe() {
   // 游戏函数存在就用游戏的

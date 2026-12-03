@@ -725,7 +725,7 @@ function ypClickPlan(act, v, el) {
       // 选材
       YP.scoreMode = 'growth'; YP.gMin = 1.1; YP.gHard = false;
       // 秘境层数与终焉循环
-      YP.riftFloor = 0; YP.ultra.count = 1; YP.ultra.contFail = true; YP.ultra.skipStory = true;
+      YP.riftFloor = 0; YP.ultra.count = YP_ULTRA_DEF; YP.ultra.contFail = true; YP.ultra.skipStory = true;
       // 持久化
       ypExecSave(); ypScoreSave();
       // 清缓存
@@ -1448,8 +1448,8 @@ function ypInit() {
   YP.tgtMaxMi = Math.min(4, Math.max(1, Math.floor(+cfg.tgtMaxMi || 4)));
   // 秘境默认层数：0 = 按目标神兽最佳层
   YP.riftFloor = Math.min(999, Math.max(0, Math.floor(+cfg.riftFloor || 0)));
-  // 终焉循环轮数：老配置没存过就用 1
-  YP.ultra.count = (cfg.ultraCount === undefined) ? 1 : Math.min(999, Math.max(0, Math.floor(+cfg.ultraCount || 0)));
+  // 终焉循环轮数：老配置没存过就用默认轮数（与配置层同一来源）
+  YP.ultra.count = ypUltraCount(cfg.ultraCount);
   // 终焉循环：失败也继续
   YP.ultra.contFail = cfg.ultraContFail !== false;
   // 终焉循环：自动跳过剧情（老配置默认开）

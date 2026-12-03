@@ -1,0 +1,368 @@
+// 源码门禁：从 src/ 拼装后检查语法、版本、未声明标识符与回归用例；dist 存在时额外核对产物
+// 用法：npm run check（干净 clone 没有 dist 也能跑）
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+// acorn 由 terser 的依赖带进来（package.json 已显式声明），这里直接复用，避免再引一套解析器
+const acorn = require('acorn');
+const { execFileSync } = require('child_process');
+
+// 仓库根目录
+const ROOT = path.resolve(__dirname, '..');
+// 源码目录
+const SRC_DIR = path.join(ROOT, 'src');
+// 片段清单
+const MANIFEST = path.join(SRC_DIR, 'manifest.json');
+// 游戏模组清单
+const MOD_JSON = path.join(ROOT, 'mod.json');
+// 构建产物目录
+const DIST_DIR = path.join(ROOT, 'dist');
+// 构建产物文件
+const DIST_LATE = path.join(DIST_DIR, 'late.js');
+// 产物里的模组清单
+const DIST_MOD_JSON = path.join(DIST_DIR, 'mod.json');
+// 炼妖循环回归用例
+const FUSE_TEST = path.join(ROOT, 'tools', 'test-fuse-loop.js');
+
+// 运行环境 / 游戏侧提供的全局名：源码里不声明，但运行时一定存在
+const RUNTIME_GLOBALS = new Set([
+  // 游戏数据与接口
+  'A', 'S', 'YAO_BAL', 'ULTRA', 'yaoFuse', 'yaoFuseCost', 'yaoKeep', 'yaoFind',
+  'yaoBook', 'yaoLock', 'yaoSynth', 'yaoRender', 'yaoNoSave', 'yaoEssenceBuy',
+  'yaoBuyPage', 'yaoSpecies', 'yaoCap', 'yaoJuePage', 'yaoName', 'save',
+  // 浏览器 / JS 内置
+  'document', 'window', 'localStorage', 'console', 'setTimeout', 'clearTimeout',
+  'setInterval', 'clearInterval', 'requestAnimationFrame', 'navigator', 'location',
+  'Date', 'Math', 'JSON', 'Object', 'Array', 'String', 'Number', 'Boolean',
+  'RegExp', 'Error', 'Map', 'Set', 'Promise', 'parseInt', 'parseFloat', 'isNaN',
+  'isFinite', 'encodeURIComponent', 'decodeURIComponent', 'globalThis', 'undefined', 'Infinity',
+  'Blob', 'URL',
+]);
+
+// 失败项：全部检查完再统一退出，方便一次看到所有问题
+const fails = [];
+// 记录一项失败
+function fail(msg) {
+  // 收进失败列表
+  fails.push(msg);
+  // 立即打印，避免后续输出把问题淹没
+  console.error(`  × ${msg}`);
+}
+
+// 统计字符串出现次数：空串直接返回 0
+function countOf(text, needle) {
+  // 空串会被 split 成每个字符
+  if (!needle) return 0;
+  // 用 split 计数，避免正则转义
+  return text.split(needle).length - 1;
+}
+
+// 读 manifest 并核对 src 里的分片与清单严格一致
+function readParts() {
+  // 读清单
+  const parts = JSON.parse(fs.readFileSync(MANIFEST, 'utf8'));
+  // 必须是数组且非空
+  if (!Array.isArray(parts) || !parts.length) throw new Error('src/manifest.json 是空清单');
+  // 清单里每个分片必须存在
+  parts.forEach(name => {
+    // 不在 src 目录下的名字直接拒绝
+    if (path.basename(name) !== name) throw new Error(`manifest 里出现非法分片名：${name}`);
+    // 缺文件直接失败
+    if (!fs.existsSync(path.join(SRC_DIR, name))) throw new Error(`缺少源码片段：src/${name}`);
+  });
+  // 目录里实际存在的分片
+  const actual = fs.readdirSync(SRC_DIR).filter(n => n.endsWith('.js'));
+  // 漏登记的分片会让源码静默不参与构建
+  const missing = actual.filter(n => !parts.includes(n));
+  // 有漏登记就失败
+  if (missing.length) throw new Error(`src 里未登记到 manifest 的分片：${missing.join('、')}`);
+  // 清单里重复的分片会导致重复拼接
+  const dup = parts.filter((n, i) => parts.indexOf(n) !== i);
+  // 有重复就失败
+  if (dup.length) throw new Error(`manifest 里有重复分片：${[...new Set(dup)].join('、')}`);
+  // 返回清单
+  return parts;
+}
+
+// 拼装源码：顺序与 tools/build.js 完全一致
+function bundle(parts) {
+  // 逐片读取
+  const texts = parts.map(name => fs.readFileSync(path.join(SRC_DIR, name), 'utf8'));
+  // 用换行拼接，保留分片边界
+  return texts.join('\n');
+}
+
+// 语法检查：把拼装结果写到临时文件后交给 node --check
+function checkSyntax(src) {
+  // 建临时目录
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'yp-check-'));
+  // 临时文件路径
+  const file = path.join(dir, 'bundle.js');
+  // 写源码
+  fs.writeFileSync(file, src, 'utf8');
+  // 交给 Node 原生语法检查
+  try {
+    // stdio 只取错误输出，成功时不刷屏
+    execFileSync(process.execPath, ['--check', file], { stdio: 'pipe' });
+  } finally {
+    // 无论成败都清掉临时目录
+    fs.rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+// 关键自检：版本号、data-yp 标记、未声明标识符
+function checkSelf(src) {
+  // 源码里的版本号
+  const m = src.match(/const YP_VER = '([^']+)'/);
+  // 没找到版本号直接失败
+  if (!m) return fail('源码里找不到 YP_VER');
+  // 源码版本
+  const ver = m[1];
+  // mod.json 版本
+  const modVer = JSON.parse(fs.readFileSync(MOD_JSON, 'utf8')).version;
+  // 版本必须一致，否则发布日志会对不上
+  if (ver !== modVer) return fail(`版本不一致：YP_VER=${ver}，mod.json=${modVer}`);
+  // data-yp= 是 CSS / 选择器的依赖，数量不能为 0
+  const marks = countOf(src, 'data-yp=');
+  // 为 0 说明模板被破坏
+  if (!marks) return fail('源码里没有 data-yp= 标记');
+  // 输出通过项
+  console.log(`  版本 ${ver} 与 mod.json 一致`);
+  // 输出标记数
+  console.log(`  data-yp= ${marks} 处`);
+  // 跑未声明标识符扫描
+  checkUndefined(src);
+}
+
+// 收集解构 / 参数模式里的绑定名
+function addPattern(node, declared) {
+  // 空节点直接返回
+  if (!node) return;
+  // 按节点类型处理
+  switch (node.type) {
+    // 普通标识符
+    case 'Identifier':
+      // 记成已声明
+      declared.add(node.name);
+      // 结束
+      break;
+    // 对象解构
+    case 'ObjectPattern':
+      // 逐个属性取 value；RestElement 本身带 argument
+      node.properties.forEach(p => addPattern(p.type === 'RestElement' ? p : p.value, declared));
+      // 结束
+      break;
+    // 数组解构
+    case 'ArrayPattern':
+      // 逐项处理（允许空位）
+      node.elements.forEach(el => addPattern(el, declared));
+      // 结束
+      break;
+    // 默认值
+    case 'AssignmentPattern':
+      // 只绑定左边
+      addPattern(node.left, declared);
+      // 结束
+      break;
+    // 剩余项
+    case 'RestElement':
+      // 绑定 argument
+      addPattern(node.argument, declared);
+      // 结束
+      break;
+    // 其余不是绑定
+    default:
+      // 忽略
+      break;
+  }
+}
+
+// 判断 Identifier 是否处于「引用」位置（不是声明、属性名、标签）
+function isRef(parent, key) {
+  // 顶层没有父节点，按引用处理
+  if (!parent) return true;
+  // 变量声明的绑定名
+  if (parent.type === 'VariableDeclarator' && key === 'id') return false;
+  // 函数 / 类的名字
+  if ((parent.type === 'FunctionDeclaration' || parent.type === 'FunctionExpression' || parent.type === 'ArrowFunctionExpression' || parent.type === 'ClassDeclaration' || parent.type === 'ClassExpression') && key === 'id') return false;
+  // 函数参数由 addPattern 负责收集，不从引用路径走
+  if ((parent.type === 'FunctionDeclaration' || parent.type === 'FunctionExpression' || parent.type === 'ArrowFunctionExpression') && key === 'params') return false;
+  // 成员访问 .name 里的 name
+  if (parent.type === 'MemberExpression' && key === 'property' && !parent.computed) return false;
+  // 对象 / 类成员的非计算键（简写时 value 仍会走引用）
+  if ((parent.type === 'Property' || parent.type === 'PropertyDefinition' || parent.type === 'MethodDefinition') && key === 'key' && !parent.computed) return false;
+  // 标签
+  if ((parent.type === 'LabeledStatement' || parent.type === 'BreakStatement' || parent.type === 'ContinueStatement') && key === 'label') return false;
+  // 解构模式内部
+  if (parent.type === 'ObjectPattern' || parent.type === 'ArrayPattern' || parent.type === 'RestElement' || parent.type === 'AssignmentPattern') return false;
+  // catch 参数
+  if (parent.type === 'CatchClause' && key === 'param') return false;
+  // 其余都是引用
+  return true;
+}
+
+// 扫描「读了但没声明、也不是运行时全局」的标识符，兜住 win 这类自由变量
+function checkUndefined(src) {
+  // 解析成 AST
+  const ast = acorn.parse(src, { ecmaVersion: 'latest', sourceType: 'script' });
+  // 已声明的名字（全文件收集，函数声明提升口径一致）
+  const declared = new Set();
+  // 引用计数：name -> 次数
+  const used = new Map();
+  // 被 typeof 守卫过的名字：这类全局本来就可能是可选的，不按未声明处理
+  const guarded = new Set();
+  // 递归访问
+  const walk = node => {
+    // 空节点 / 非节点直接跳过
+    if (!node || typeof node.type !== 'string') return;
+    // 变量绑定
+    if (node.type === 'VariableDeclarator') addPattern(node.id, declared);
+    // 函数名与参数
+    if (node.type === 'FunctionDeclaration' || node.type === 'FunctionExpression' || node.type === 'ArrowFunctionExpression') {
+      // 具名函数把自己也当绑定
+      if (node.id) declared.add(node.id.name);
+      // 参数逐个绑定
+      node.params.forEach(p => addPattern(p, declared));
+    }
+    // 类名
+    if ((node.type === 'ClassDeclaration' || node.type === 'ClassExpression') && node.id) declared.add(node.id.name);
+    // catch 参数
+    if (node.type === 'CatchClause' && node.param) addPattern(node.param, declared);
+    // typeof 守卫：记下名字，任何位置出现过守卫都放行
+    if (node.type === 'UnaryExpression' && node.operator === 'typeof' && node.argument && node.argument.type === 'Identifier') guarded.add(node.argument.name);
+    // 遍历子节点
+    Object.keys(node).forEach(key => {
+      // 跳过位置信息
+      if (key === 'type' || key === 'start' || key === 'end') return;
+      // 子值
+      const v = node[key];
+      // 数组逐个
+      if (Array.isArray(v)) v.forEach(ch => child(ch, node, key));
+      // 单个节点
+      else if (v && typeof v.type === 'string') child(v, node, key);
+    });
+  };
+  // 处理子节点：引用计数或继续递归
+  const child = (node, parent, key) => {
+    // 非 Identifier 继续递归
+    if (node.type !== 'Identifier') return walk(node);
+    // 不是引用位置就跳过
+    if (!isRef(parent, key)) return;
+    // typeof 守卫说明这个全局本来就可能是可选的，不算未声明错误
+    if (parent.type === 'UnaryExpression' && parent.operator === 'typeof') return;
+    // 计数
+    used.set(node.name, (used.get(node.name) || 0) + 1);
+  };
+  // 开始遍历
+  walk(ast);
+  // 未声明且不在白名单
+  const unknown = [];
+  // 逐个引用检查
+  used.forEach((n, name) => {
+    // 已声明
+    if (declared.has(name)) return;
+    // 运行时全局
+    if (RUNTIME_GLOBALS.has(name)) return;
+    // 出现过 typeof 守卫的可选全局
+    if (guarded.has(name)) return;
+    // 收进结果
+    unknown.push(`${name}×${n}`);
+  });
+  // 有未声明标识符就失败，并给出名字与次数
+  if (unknown.length) return fail(`源码里有未声明标识符：${unknown.join('、')}`);
+  // 输出通过项
+  console.log('  未声明标识符 0 个');
+}
+
+// 跑炼妖循环回归用例：覆盖批量炼妖第二只命中的收尾路径
+function checkFuseTest() {
+  // 用例缺失说明门禁不完整
+  if (!fs.existsSync(FUSE_TEST)) return fail('缺少回归用例 tools/test-fuse-loop.js');
+  // 用子进程跑，失败时把输出带出来
+  try {
+    // 捕获输出
+    const out = execFileSync(process.execPath, [FUSE_TEST], { cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] });
+    // 通过时只打印最后一行
+    console.log(`  回归用例通过：${out.trim().split(/\r?\n/).pop()}`);
+  } catch (e) {
+    // 失败时把用例输出原样带出来
+    const out = `${(e.stdout || '').trim()}\n${(e.stderr || '').trim()}`.trim();
+    // 记录失败
+    fail(`回归用例失败：${out || (e && e.message) || '未知原因'}`);
+  }
+}
+
+// dist 存在时核对产物：语法、版本、data-yp 数量
+function checkDist(srcMarks) {
+  // 干净 clone 没有 dist 属于正常情况
+  if (!fs.existsSync(DIST_LATE)) {
+    // 明确提示已跳过
+    console.log('  dist/late.js 不存在，跳过产物核对（干净 clone 正常）');
+    // 结束
+    return;
+  }
+  // 产物语法
+  try {
+    // 语法检查
+    execFileSync(process.execPath, ['--check', DIST_LATE], { stdio: 'pipe' });
+  } catch (e) {
+    // 失败
+    fail(`dist/late.js 语法检查失败：${(e.stderr || '').toString().trim() || (e && e.message)}`);
+    // 语法都错了，后面的核对没有意义
+    return;
+  }
+  // 产物文本
+  const out = fs.readFileSync(DIST_LATE, 'utf8');
+  // 产物版本：优先读 dist/mod.json，缺了就退回根目录的 mod.json
+  const distVer = fs.existsSync(DIST_MOD_JSON) ? JSON.parse(fs.readFileSync(DIST_MOD_JSON, 'utf8')).version : JSON.parse(fs.readFileSync(MOD_JSON, 'utf8')).version;
+  // 产物里必须能找到版本字符串
+  if (!out.includes(distVer) && !out.includes(`'${distVer}'`) && !out.includes(`"${distVer}"`)) fail(`dist/late.js 里找不到版本字符串 ${distVer}`);
+  // data-yp= 数量必须与源码一致（压缩不能改字符串）
+  const outMarks = countOf(out, 'data-yp=');
+  // 不一致说明产物不是由当前源码构建
+  if (outMarks !== srcMarks) fail(`dist/late.js 的 data-yp= 数量 ${outMarks} 与源码 ${srcMarks} 不一致，产物过期`);
+  // 全部通过
+  console.log(`  dist/late.js 核对通过：语法、版本 ${distVer}、data-yp= ${outMarks} 处`);
+}
+
+// 主流程：拼装 → 语法 → 自检 → 回归 →（有 dist 时）产物核对
+function main() {
+  // 读清单
+  const parts = readParts();
+  // 拼装
+  const src = bundle(parts);
+  // 行数
+  const lines = countOf(src, '\n') + 1;
+  // 打印范围
+  console.log(`源码门禁：${parts.length} 个分片 / ${lines.toLocaleString()} 行`);
+  // 语法
+  checkSyntax(src);
+  // 语法通过才继续
+  console.log('  语法 node --check 通过');
+  // 关键自检
+  checkSelf(src);
+  // 回归用例
+  checkFuseTest();
+  // 产物核对
+  checkDist(countOf(src, 'data-yp='));
+  // 有失败就非零退出
+  if (fails.length) {
+    // 汇总失败数
+    console.error(`门禁失败：${fails.length} 项`);
+    // 非零退出码让 npm run check 变红
+    process.exit(1);
+  }
+  // 全部通过
+  console.log('门禁通过');
+}
+
+// 顶层错误（清单损坏、AST 解析失败等）也要让门禁变红
+try {
+  // 执行主流程
+  main();
+} catch (e) {
+  // 打印错误
+  console.error(`门禁失败：${(e && e.message) || e}`);
+  // 非零退出
+  process.exit(1);
+}

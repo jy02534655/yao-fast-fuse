@@ -6,10 +6,11 @@
   "scripts": {
     "build": "node tools/build.js",
     "build:dev": "node tools/build.js --no-minify",
-    "check": "node --check dist/late.js",
+    "check": "node tools/check.js",
     "deploy": "node tools/deploy.js"
   },
   "devDependencies": {
+    "acorn": "^8.19.0",
     "terser": "^5.36.0"
   }
 }

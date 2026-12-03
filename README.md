@@ -2,9 +2,10 @@
 
 给《深渊放置姬》炼妖壶 DLC 用的**目标驱动方案面板**。它不替代游戏玩法，只做三件事：**算清代价**、**排除废材料**、**把能自动的部分批量跑掉**。
 
-- Mod 版本：**2.8.91**（`api: 3`）
+- Mod 版本：**2.8.92**（`api: 3`）
 - 未发版（`feature/target-picker`）：目标改标签式选择器、拓印清单重做、新增魂管理与一键毕业；本轮评审修复（H1-H4、M1-M7）见 [`docs/发布说明_未发版.md`](docs/发布说明_未发版.md)
-- 2.8.91（最新）：所有文本输入 / 粘贴统一 1000 字上限（装备粘贴、预设名、词条搜索），超出自动截断并提示
+- 2.8.92（最新）：构建产物改到 `dist/`，仓库根不再放 `late.js`；新增 `npm run deploy` 一键部署到游戏 mod 目录
+- 2.8.91：所有文本输入 / 粘贴统一 1000 字上限（装备粘贴、预设名、词条搜索），超出自动截断并提示
 - 2.8.90：大壶（数百只）下续跑选底 / 收藏排序 / 换底建议改为按状态缓存，面板重画从约 24ms 降到 1ms 内；凑秘技中改目标或底子消失会立即停；空目标不再进方案页
 - 2.8.89：修复「按当前开关重刷档位」按钮点了没反应；读档换角色后不再残留上个角色的凑秘技报告 / 流程页 / 自检记录；开始 / 继续连点不再叠加执行链
 - 2.8.84–2.8.88：窄屏可达性、悬浮条点击穿透与浮动条遮挡、日志降噪、秘境钥匙自动购买（单次上限）与面板「马上退出」
@@ -51,7 +52,19 @@ Steam 右键游戏 → 管理 → 浏览本地文件，确认存在：
 
 ### 2.2 放到 mods 目录
 
-mod 的加载目录是 **`%APPDATA%`**，不是游戏安装目录：
+游戏加载 mod 时从 **mod 目录根**读 `late.js`，所以部署目录根必须有 `late.js`。仓库里的 `dist/` 就是构建好的完整部署目录：
+
+```
+dist\
+    late.js        ← 压缩版，游戏实际加载
+    mod.json
+    README.md
+    preview.png
+    LICENSE
+    docs\...
+```
+
+安装时复制的是 `dist\` 里的内容，不是仓库源码目录：
 
 ```
 %APPDATA%\IdleAbyssPrincesses\mods\yao_fast_fuse\
@@ -61,27 +74,35 @@ mod 的加载目录是 **`%APPDATA%`**，不是游戏安装目录：
     README.md
 ```
 
-PowerShell（整段可直接粘）：
+从发布包安装（把 `<解压目录>` 换成实际路径）：
 
 ```powershell
 # 1) 建目录
 $dst = Join-Path $env:APPDATA 'IdleAbyssPrincesses\mods\yao_fast_fuse'
 New-Item -ItemType Directory -Force -Path $dst | Out-Null
 
-# 2) 从解压出来的包里复制（把 <解压目录> 换成实际路径）
-Copy-Item -Path '<解压目录>\yao_fast_fuse\*' -Destination $dst -Recurse -Force
+# 2) 复制 dist 里的完整部署目录
+Copy-Item -Path '<解压目录>\yao_fast_fuse\dist\*' -Destination $dst -Recurse -Force
 
-# 3) 检查两个关键文件都在
+# 3) 检查关键文件都在
 Get-ChildItem $dst | Select-Object Name, Length
 ```
 
-也可以直接双击 `yao_fast_fuse` 文件夹拖进去。
+从源码构建并部署：
+
+```powershell
+npm install
+npm run build   # 产出 dist/，并自检语法、版本、data-yp 数量
+npm run deploy  # 把 dist/ 整体覆盖到 %APPDATA%\...\yao_fast_fuse，并核对哈希
+```
+
+也可以直接双击 `dist` 文件夹拖进去。
 
 ### 2.3 确认加载成功
 
 1. 启动游戏，进入存档（或读档完成）。
 2. 按 **`Ctrl + Y`**。
-3. 看到「自动炼妖」面板、标题栏右下角显示 **`v2.8.60`** → 加载成功。
+3. 看到「自动炼妖」面板、标题栏右下角显示 **`v2.8.92`** → 加载成功。
 
 看不到就走第 6 节排查。
 
@@ -200,12 +221,12 @@ Copy-Item "$src\*.json" -Destination $bak -Force
 面板标题右下角显示的是**运行中的 `YP_VER`**。如果还是旧号：
 
 1. 游戏**完全退出**再启动（不是回主菜单）；
-2. 确认覆盖的是 `%APPDATA%` 下那份，不是项目目录里那份；
+2. 确认覆盖的是 `%APPDATA%` 下那份，不是项目里的 `dist/`；
 3. 比对哈希：
    ```powershell
    Get-FileHash "$env:APPDATA\IdleAbyssPrincesses\mods\yao_fast_fuse\late.js" -Algorithm SHA256
    ```
-   2.8.65 应为 `14F8B4257081E9F7769A8245CD5D26613A0C382AFF34CD9FE4D023B467A685DA`。
+   2.8.92 应为 `B7BBE6A6EB0D44916EDCC047CE988554460F9DA8A07E949FD5A9CABB204EEF0C`（以 `npm run build` 打印的 SHA256 为准）。
 
 ### 方案显示「不可行」
 
@@ -235,20 +256,28 @@ Copy-Item "$src\*.json" -Destination $bak -Force
 
 ## 7. 目录结构
 
+仓库（开发视图）：
+
 ```
 yao_fast_fuse/
-├─ mod.json                    仅声明 lateScripts: ["late.js"]
-├─ late.js                     全部逻辑（单文件，可审计）
-├─ README.md                   本文件
-├─ LICENSE                     MIT 许可证
-├─ preview.png                 创意工坊封面（游戏内不加载）
-└─ docs/
-   ├─ 使用说明.md               5 分钟上手版
-   ├─ 设计文档_v2.8.60.md       架构、算法、项目结构、部署、测试
-   ├─ P0验证记录_2026-12-01.md  2.8.65 P0 落地与对照实验记录
-   ├─ 概率模型修正_2026-12-01.md 2.8.65 秘技截断与杂交模型修正
-   └─ 炼妖方案说明_v2.8.55.md   历史归档：2.8.55 的机制、概率推导与版本历史
+├─ src/                        源码片段（按 src/manifest.json 顺序拼接）
+├─ tools/
+│  ├─ build.js                 构建 + 自检，产出 dist/
+│  └─ deploy.js                把 dist/ 覆盖到游戏 mod 目录并核对哈希
+├─ dist/                       构建产物（不入库，npm run build 生成）
+│  ├─ late.js                  压缩版，游戏实际加载
+│  ├─ mod.json
+│  ├─ README.md
+│  ├─ preview.png
+│  ├─ LICENSE
+│  └─ docs/                    使用说明、发布说明等
+├─ mod.json                    模组清单源文件，构建时复制到 dist/
+├─ README.md                   本文件，构建时复制到 dist/
+├─ preview.png                 创意工坊封面，构建时复制到 dist/
+└─ docs/                       文档源文件，构建时整体复制到 dist/
 ```
+
+仓库根**不再存放** `late.js`：它由 `npm run build` 从 `src/` 生成到 `dist/`，再通过 `npm run deploy`（或手动复制）放到 `%APPDATA%\IdleAbyssPrincesses\mods\yao_fast_fuse\late.js`。游戏只认部署目录根这一份，改代码请改 `src/`，不要直接改 `dist/late.js`。
 
 `mod.json` 只声明 `lateScripts`，`docs/` 与 `README.md` 不会被加载，纯文档。日常使用看 [docs/使用说明.md](docs/使用说明.md)；改代码或排查问题看 [docs/设计文档_v2.8.60.md](docs/设计文档_v2.8.60.md)。
 

@@ -6,6 +6,9 @@ Desktop.ini
 # 打包产物
 *.zip
 
+# 构建输出（由 npm run build 生成，不入库）
+dist/
+
 # 本地备份与截图缓存
 backup/
 .screenshots/

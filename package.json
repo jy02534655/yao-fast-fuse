@@ -6,7 +6,8 @@
   "scripts": {
     "build": "node tools/build.js",
     "build:dev": "node tools/build.js --no-minify",
-    "check": "node --check late.js"
+    "check": "node --check dist/late.js",
+    "deploy": "node tools/deploy.js"
   },
   "devDependencies": {
     "terser": "^5.36.0"

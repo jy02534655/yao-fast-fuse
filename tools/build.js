@@ -1,4 +1,4 @@
-// 构建脚本：按 src/manifest.json 的顺序拼接源码片段，生成根目录的 late.js
+// 构建脚本：按 src/manifest.json 的顺序拼接源码片段，产出可直接部署的 dist/ 目录
 // 用法一：node tools/build.js             压缩版（发布用，体积约缩减一半）
 // 用法二：node tools/build.js --no-minify 未压缩版（调试用，行号可直接对应源码）
 const fs = require('fs');
@@ -12,10 +12,16 @@ const ROOT = path.resolve(__dirname, '..');
 const SRC_DIR = path.join(ROOT, 'src');
 // 片段清单（数组顺序就是拼接顺序）
 const MANIFEST = path.join(SRC_DIR, 'manifest.json');
-// 构建输出：游戏实际加载的文件，路径不能改
-const OUT = path.join(ROOT, 'late.js');
-// 游戏模组清单，用来核对版本号
+// 构建输出目录：完整可部署的 mod 目录
+const OUT_DIR = path.join(ROOT, 'dist');
+// 构建产物：游戏从部署目录根加载 late.js，这里产出的是待部署副本
+const OUT = path.join(OUT_DIR, 'late.js');
+// 游戏模组清单，用来核对版本号（源文件）
 const MOD_JSON = path.join(ROOT, 'mod.json');
+// 随构建一起复制的静态文件
+const STATIC_FILES = ['mod.json', 'README.md', 'preview.png', 'LICENSE'];
+// 随构建一起复制的目录
+const STATIC_DIRS = ['docs'];
 // 是否压缩：默认压缩，带 --no-minify 时输出可读代码
 const MINIFY = !process.argv.includes('--no-minify');
 
@@ -27,11 +33,67 @@ function countOf(text, needle) {
   return text.split(needle).length - 1;
 }
 
+// 递归复制目录（不用 fs.cpSync：当前 Node / Windows 环境下会原生崩溃）
+function copyDir(from, to) {
+  // 目标目录
+  fs.mkdirSync(to, { recursive: true });
+  // 逐项处理
+  fs.readdirSync(from, { withFileTypes: true }).forEach(ent => {
+    // 源 / 目标路径
+    const a = path.join(from, ent.name);
+    // 目标路径
+    const b = path.join(to, ent.name);
+    // 子目录递归
+    if (ent.isDirectory()) return copyDir(a, b);
+    // 普通文件直接复制
+    fs.copyFileSync(a, b);
+  });
+}
+
+// 重建 dist/：每次构建都从空目录开始，避免残留旧文件
+function prepareOutDir() {
+  // 清空旧产物
+  fs.rmSync(OUT_DIR, { recursive: true, force: true });
+  // 建新目录
+  fs.mkdirSync(OUT_DIR, { recursive: true });
+}
+
+// 复制静态文件到 dist/，并确认部署所需文件齐全
+function copyStatic() {
+  // 静态文件
+  STATIC_FILES.forEach(name => {
+    // 源路径
+    const from = path.join(ROOT, name);
+    // 必须存在
+    if (!fs.existsSync(from)) throw new Error(`缺少静态文件：${name}`);
+    // 复制到 dist 根
+    fs.copyFileSync(from, path.join(OUT_DIR, name));
+  });
+  // 静态目录
+  STATIC_DIRS.forEach(name => {
+    // 源路径
+    const from = path.join(ROOT, name);
+    // 必须存在
+    if (!fs.existsSync(from)) throw new Error(`缺少静态目录：${name}/`);
+    // 递归复制
+    copyDir(from, path.join(OUT_DIR, name));
+  });
+  // 部署必需项
+  const required = ['late.js', ...STATIC_FILES];
+  // 逐一核对
+  required.forEach(name => {
+    // 缺一个都不算完整
+    if (!fs.existsSync(path.join(OUT_DIR, name))) throw new Error(`dist/ 缺少 ${name}`);
+  });
+}
+
 // 写文件、自检并打印体积对照
 function emit(output, srcLen, srcLines, srcVer, srcMarks) {
   // 压缩版补一个末尾换行，方便命令行查看与 git diff
   const finalText = output.endsWith('\n') ? output : output + '\n';
-  // 覆盖根目录的 late.js
+  // 重建输出目录
+  prepareOutDir();
+  // 写入 dist/late.js
   fs.writeFileSync(OUT, finalText, 'utf8');
   // 计算输出字节数与行数
   const outBytes = Buffer.byteLength(finalText, 'utf8');
@@ -56,13 +118,16 @@ function emit(output, srcLen, srcLines, srcVer, srcMarks) {
   }
   // 摘要哈希，用于比对两次构建是否一致
   const hash = crypto.createHash('sha256').update(finalText).digest('hex');
+  // 复制静态文件，凑成完整可部署目录
+  copyStatic();
   // 体积变化百分比
   const delta = ((1 - outBytes / srcLen) * 100).toFixed(1);
   // 汇报结果
-  console.log(`构建完成：late.js ${MINIFY ? '压缩' : '未压缩'}`);
+  console.log(`构建完成：dist/late.js ${MINIFY ? '压缩' : '未压缩'}`);
   console.log(`  源码 ${srcLen.toLocaleString()} B / ${srcLines.toLocaleString()} 行`);
   console.log(`  输出 ${outBytes.toLocaleString()} B / ${outLines.toLocaleString()} 行（较源码 ${delta}%）`);
   console.log(`  SHA256 ${hash}`);
+  console.log(`  静态文件 ${['mod.json', ...STATIC_FILES.slice(1), ...STATIC_DIRS.map(d => d + '/')].join('、')}`);
   console.log(`  自检通过：node --check、版本 ${modVer}、data-yp= ${outMarks} 处`);
 }
 

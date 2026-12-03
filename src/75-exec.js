@@ -840,6 +840,8 @@ function ypTick() {
         // 刚存过，段末不必重复
         YP.dirty = false;
       }
+      // 命中判定：种族 / 五行 + 目标词条（档位按「只认高级」）
+      const win = ypMatch(r.child, YP.onlyHi, ypSpReq());
       // 记产出摘要
       ypTrace(r.child, win);
       // 命中就收尾

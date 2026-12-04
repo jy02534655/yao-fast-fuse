@@ -8,257 +8,9 @@ function ypStyle() {
   // id
   st.id = 'yfp-style';
   // 规则
-  st.textContent = `
-/* 字号等级：全部用 em 相对 .win 的 12px 基准，随 zoom 一起缩放，不再混用 px
-   标题 1.12em / 正文 1em / 次要 .92em / 辅助 .86em / 极小 .8em */
-#yfp{position:fixed;inset:0;z-index:2147483000;display:none;--ypz:clamp(1,var(--z,1),2.2);color:#e6e3ee}
-#yfp.on{display:block}
-/* 悬浮条模式：根节点只铺一层透明层，不能拦截游戏点击，只有悬浮条本身可点 */
-#yfp.mini{pointer-events:none;background:none}
-#yfp .mask{position:absolute;inset:0;background:rgba(6,5,10,.66)}
-#yfp .win{position:relative;width:calc(1000px / var(--ypz));height:calc(88vh / var(--ypz));max-width:calc(96vw / var(--ypz));max-height:calc(92vh / var(--ypz));margin:calc(4vh / var(--ypz)) auto;zoom:var(--ypz);font-family:-apple-system,"Segoe UI","Microsoft YaHei",sans-serif;font-size:var(--fs,12px);line-height:1.5;background:#15141c;border:1px solid #3b3849;border-radius:10px;display:flex;flex-direction:column;box-shadow:0 16px 48px rgba(0,0,0,.65);overflow:hidden}
-#yfp header{display:flex;align-items:center;gap:8px;padding:7px 10px;border-bottom:1px solid #2c2a38;background:#1b1a24;flex:none;flex-wrap:wrap}
-#yfp header b{font-size:1.12em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:32%}
-#yfp header .sub{color:#8b8799;font-size:.86em}
-#yfp header .res{margin-left:auto;display:flex;gap:8px;color:#b9b5c8;font-size:.86em}
-#yfp header .res em{color:#f0d070;font-style:normal}
-#yfp header>button{flex:0 0 auto;min-height:24px}
-#yfp .steps{display:flex;gap:3px;margin-left:4px;flex:1 1 auto;min-width:0;overflow-x:auto;scrollbar-width:none}
-#yfp .steps::-webkit-scrollbar{display:none}
-#yfp .steps .btn{padding:2px 7px;font-size:.92em;flex:0 0 auto}
-#yfp .steps .btn.on{background:#8a6d1f;border-color:#c9a227;color:#fff6d8}
-#yfp .body{flex:1;overflow:auto;padding:8px 10px;min-height:0;overscroll-behavior:contain}
-#yfp .grid{display:flex;flex-direction:column;gap:10px}
-#yfp .grid>div{min-width:0}
-#yfp .grid>div+div{border-top:1px dashed #2c2a38;padding-top:9px}
-#yfp h3{margin:0 0 5px;font-size:.92em;color:#a9a4bb;font-weight:600;letter-spacing:.04em}
-#yfp .hint{color:#7f7a90;font-size:.86em;margin:3px 0}
-/* 次要说明的 ? 徽标 */
-#yfp .help{display:inline-flex;align-items:center;justify-content:center;width:14px;height:14px;margin-left:4px;border:1px solid #4a455e;border-radius:50%;color:#a9a4bb;font-size:10px;line-height:1;cursor:pointer;vertical-align:middle}
-/* 计算进度条 */
-#yfp .pbar{height:6px;margin:6px 0;border-radius:3px;background:#242232;overflow:hidden}
-#yfp .pbar>i{display:block;height:100%;background:linear-gradient(90deg,#5a8f6a,#8fd6a4);transition:width .2s}
-/* 可折叠标题 */
-#yfp .foldh{display:flex;align-items:center;gap:6px;cursor:pointer;user-select:none}
-#yfp .chips{border:1px solid #262433;border-radius:6px;padding:2px}
-#yfp .prog{height:8px;border-radius:4px;background:#262433;overflow:hidden}
-#yfp .prog>i{display:block;height:100%;background:linear-gradient(90deg,#c9a227,#e7c964)}
-#yfp .chip{display:inline-flex;align-items:center;gap:4px;padding:2px 7px;margin:2px;border:1px solid #3a3650;border-radius:999px;background:#211f2b;color:#cfcbdd;font-size:.86em;cursor:pointer;user-select:none}
-#yfp .chip.on{border-color:#c9a227;background:rgba(201,162,39,.18);color:#f4dd8a}
-#yfp .btn.done{border-color:#3f7a55;color:#bfe3c9}
-#yfp .chips .chip{font-size:.8em;padding:1px 6px;margin:1px}
-#yfp .chip small{color:#8d88a0;font-size:.8em}
-#yfp .chip.on small{color:#d8c37a}
-#yfp .row{display:flex;align-items:center;gap:6px;padding:3px 5px;border-radius:6px;cursor:pointer;font-size:.92em}
-#yfp .row:hover{background:#211f2b}
-#yfp .row.on{background:rgba(201,162,39,.14);outline:1px solid rgba(201,162,39,.5)}
-#yfp .row .nm{flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#yfp .row .p{color:#8fd6a4;font-size:.86em;font-variant-numeric:tabular-nums}
-#yfp .kv{display:flex;justify-content:space-between;font-size:.92em;padding:1px 0;color:#b7b2c6}
-#yfp .kv b{color:#ece9f4;font-weight:600;font-variant-numeric:tabular-nums}
-#yfp .box{border:1px solid #2f2c3d;border-radius:7px;padding:5px 8px;margin:5px 0;background:#1d1c26}
-#yfp .box.good{border-color:rgba(120,220,150,.55);background:rgba(60,160,90,.10)}
-#yfp .box.warn{border-color:rgba(240,200,90,.5);background:rgba(180,150,40,.10)}
-#yfp .box.bad{border-color:rgba(220,110,130,.5);background:rgba(160,50,70,.10)}
-#yfp .box .t{font-weight:600;font-size:.92em;margin-bottom:2px;display:flex;align-items:center;gap:5px}
-#yfp .box .d{color:#9d98ad;font-size:.86em;line-height:1.5}
-#yfp .btn{background:#262435;border:1px solid #3d3a4f;color:#d9d5e6;border-radius:6px;padding:2px 8px;font-size:.92em;cursor:pointer;min-height:22px}
-#yfp .btn:hover{background:#302d42}
-#yfp .btn.pri{background:#8a6d1f;border-color:#c9a227;color:#fff6d8}
-#yfp .btn.danger{background:#5a2330;border-color:#8d3a4c;color:#ffd9e1}
-#yfp .btn:disabled{opacity:.4;cursor:not-allowed}
-#yfp .tag{display:inline-block;padding:0 5px;margin:1px;border-radius:4px;font-size:.8em;background:#252333;border:1px solid #3a3750;color:#c8c4d6}
-#yfp .tag.hi{border-color:#3f6fa8;color:#9ecbff}
-#yfp .tag.tgt{border-color:#c9a227;background:rgba(201,162,39,.16);color:#f6e08f}
-#yfp .tag.tgt.hi{border-color:#c9a227;color:#ffe9a3}
-#yfp .tag.miss{border-color:#8d3a4c;color:#ff9fb2}
-#yfp .tag.ign{border-color:#5a5566;color:#8d88a0;text-decoration:line-through}
-#yfp footer{flex:none;display:flex;flex-direction:column;align-items:stretch;gap:6px;padding:7px 10px;border-top:1px solid #2c2a38;background:#1b1a24}
-/* 底栏按钮行：按钮多时换行，不挤压提示 */
-#yfp .fbtns{display:flex;flex-wrap:wrap;align-items:center;gap:6px;min-width:0}
-#yfp .note{display:block;font-size:.92em;color:#a9a4bb;min-width:0;line-height:1.45}
-#yfp .note.good{color:#8fd6a4}
-#yfp .note.bad{color:#ff9fb2}
-#yfp .sp{display:flex;gap:4px;align-items:center;font-size:.92em;color:#b7b2c6}
-#yfp select,#yfp input{background:#211f2b;border:1px solid #3a3750;color:#ddd9e8;border-radius:5px;padding:1px 5px;font-size:.92em;outline:none}
-#yfp .hist{width:100%;border-collapse:collapse;font-size:.8em}
-#yfp .hist td,#yfp .hist th{border-bottom:1px solid #2a2837;padding:2px 4px;text-align:left;color:#b0abbd}
-#yfp .hist th{color:#7f7a90;font-weight:500}
-#yfp .sw{display:flex;align-items:center;gap:5px;font-size:.92em;color:#b7b2c6;cursor:pointer}
-#yfp .plan{border:1px solid #2f2c3d;border-radius:7px;padding:4px 7px;margin:4px 0;background:#1d1c26}
-#yfp .plan.off{opacity:.62}
-#yfp .plan .t{font-size:.92em;display:flex;align-items:center;gap:6px}
-#yfp .plan .d{color:#8d88a0;font-size:.8em;margin-left:1.4em}
-#yfp .minibar{position:fixed;right:10px;bottom:10px;zoom:var(--ypz);display:flex;align-items:center;gap:8px;padding:5px 10px;background:#1b1a24;border:1px solid #c9a227;border-radius:8px;box-shadow:0 8px 24px rgba(0,0,0,.6);font:var(--fs,12px)/1.4 -apple-system,"Segoe UI","Microsoft YaHei",sans-serif;color:#e6e3ee;pointer-events:auto}
-#yfp .minibar .p{color:#f0d070;font-variant-numeric:tabular-nums}
-/* 已选目标：分组标签 */
-#yfp h3 .cnt{display:inline-block;min-width:18px;padding:0 6px;margin-left:2px;border-radius:999px;background:#262435;color:#f0d070;font-size:.86em;text-align:center;vertical-align:1px}
-#yfp .addrow{display:flex;flex-wrap:wrap;gap:6px;margin:4px 0 2px}
-#yfp .addbtn{display:inline-flex;align-items:center;gap:6px;padding:3px 10px}
-#yfp .addbtn small{color:#8d88a0;font-size:.8em;font-weight:400}
-#yfp .addbtn.pri small{color:#e8d49a}
-#yfp .tgtgroups{display:flex;flex-direction:column;gap:6px;margin-top:4px}
-#yfp .tgtgroup{border:1px solid #2b2839;border-radius:9px;background:#191823;padding:6px 8px 5px}
-#yfp .tgthead{display:flex;align-items:center;gap:6px;font-size:.82em;color:#a9a4bb;letter-spacing:.04em}
-#yfp .tgthead .n{min-width:18px;padding:0 6px;border-radius:999px;background:#262435;color:#d9d5e6;font-weight:500;text-align:center;font-variant-numeric:tabular-nums}
-#yfp .chipwrap{display:flex;flex-wrap:wrap;gap:5px;padding:4px 0 0}
-#yfp .chip .nm{max-width:11em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#yfp .chip.tgt{margin:0;padding:2px 4px 2px 9px;gap:6px;border-radius:8px;background:#211f2b}
-#yfp .chip.tgt:hover{border-color:#5a556e}
-#yfp .chip.tgt .tier{background:#262435;border:1px solid #3d3a4f;border-radius:5px;color:#cfcbdd;font:inherit;font-size:.78em;line-height:1.3;padding:0 5px;cursor:pointer}
-#yfp .chip.tgt .tier:hover{border-color:#c9a227;color:#f4dd8a}
-#yfp .chip.tgt .kind{color:#8d88a0;font-size:.78em;padding:0 2px;white-space:nowrap}
-#yfp .chip.tgt .del{background:none;border:0;color:#7f7a90;font:inherit;font-size:1.05em;line-height:1;padding:0 3px;cursor:pointer}
-#yfp .chip.tgt .del:hover{color:#ff9fb2}
-#yfp .chip.tgt.miss{border-color:#8d3a4c;background:rgba(141,58,76,.12)}
-#yfp .chip.tgt.miss small{color:#ff9fb2}
-#yfp .tag.ok{border-color:#3f7a55;color:#bfe3c9}
-#yfp .tag.warn{border-color:#8a6d1f;color:#f0d070}
-/* 词条选择器弹窗 */
-#yfp .ypmask{position:absolute;inset:0;z-index:30;background:radial-gradient(circle at 50% 28%,rgba(34,29,50,.88),rgba(4,3,8,.93));display:flex;align-items:center;justify-content:center;padding:14px}
-#yfp .ypmodal{width:820px;max-width:96%;height:min(80vh,680px);max-height:90%;display:flex;flex-direction:column;background:linear-gradient(180deg,#1e1c28,#16151d);border:1px solid #474360;border-radius:14px;box-shadow:0 26px 80px rgba(0,0,0,.8);overflow:hidden}
-/* 头部：标题 + 基础/特殊切换 + 已选摘要 + 关闭（省掉独立 Tab 行） */
-#yfp .pickhead{display:flex;align-items:center;gap:10px;padding:10px 14px;border-bottom:1px solid #2b2939;background:linear-gradient(180deg,#272435,#1b1a24);flex:none}
-#yfp .pickhead .ico{width:24px;height:24px;flex:none;display:flex;align-items:center;justify-content:center;border-radius:8px;font-size:.8em;color:#f4dd8a;background:rgba(201,162,39,.14);border:1px solid rgba(201,162,39,.4)}
-#yfp .pickhead .ttl{flex:none}
-#yfp .pickhead .ttl b{font-size:1em;color:#efeCF7;letter-spacing:.02em;white-space:nowrap}
-#yfp .pickhead .seg{display:flex;gap:4px;flex:none}
-#yfp .pickhead .tab{background:#1d1c26;border:1px solid #322f44;border-radius:7px;color:#a9a4bb;padding:3px 11px;font:inherit;font-size:.84em;cursor:pointer;white-space:nowrap}
-#yfp .pickhead .tab:hover{color:#e6e3ee;background:#242231}
-#yfp .pickhead .tab.on{background:rgba(201,162,39,.17);border-color:#c9a227;color:#f4dd8a}
-#yfp .pickhead .sel{flex:1 1 auto;min-width:0;font-size:.8em;color:#a9a4bb;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;text-align:right}
-#yfp .pickhead .sel b{color:#f0d070}
-#yfp .pickhead .btn.icon{width:24px;height:24px;flex:none;padding:0;border-radius:7px;font-size:1.05em;line-height:1;color:#b7b2c6;background:#262435}
-#yfp .pickhead .btn.icon:hover{color:#fff;border-color:#c9a227;background:#2e2b3d}
-#yfp .btn.on{background:#8a6d1f;border-color:#c9a227;color:#fff6d8}
-/* 搜索（固定宽度，不随窗口缩小）+ 筛选 */
-#yfp .ypmodal .pickbar{padding:9px 14px;border-bottom:1px solid #262435;display:flex;flex-direction:column;gap:7px;flex:none;background:#191823}
-#yfp .ypmodal .sbox{position:relative;display:flex;align-items:center;width:300px;max-width:100%;flex:none}
-#yfp .ypmodal .sbox .sico{position:absolute;left:9px;font-size:.9em;color:#7f7a90;pointer-events:none;line-height:1}
-#yfp .ypmodal .pickbar .search{width:300px;max-width:100%;box-sizing:border-box;height:28px;border-radius:8px;background:#211f2b;border:1px solid #3a3750;padding:0 28px 0 26px;font-size:.9em;color:#ddd9e8}
-#yfp .ypmodal .pickbar .search::placeholder{color:#7d7890}
-#yfp .ypmodal .pickbar .search:focus{border-color:#c9a227;outline:none;background:#252332;box-shadow:0 0 0 2px rgba(201,162,39,.16)}
-#yfp .ypmodal .sbox .sclr{position:absolute;right:5px;width:18px;height:18px;padding:0;border:0;border-radius:50%;background:#332f43;color:#c9c4d8;font:inherit;font-size:.85em;line-height:1;cursor:pointer}
-#yfp .ypmodal .sbox .sclr:hover{background:#453f58;color:#fff}
-#yfp .filters{display:flex;flex-wrap:wrap;align-items:center;gap:5px}
-#yfp .flabel{font-size:.78em;color:#7f7a90;margin-right:3px;letter-spacing:.05em}
-#yfp .pill{display:inline-flex;align-items:center;gap:4px;background:#211f2b;border:1px solid #353247;border-radius:999px;color:#b7b2c6;font:inherit;font-size:.82em;padding:1px 10px;cursor:pointer}
-#yfp .pill:hover{border-color:#5a556e;color:#e6e3ee}
-#yfp .pill.on{background:rgba(201,162,39,.16);border-color:#c9a227;color:#f4dd8a}
-#yfp .pill small{color:#8d88a0;font-size:.86em}
-#yfp .pill.on small{color:#d8c37a}
-#yfp .inlinehint{font-size:.8em;color:#8d88a0;background:#1d1c26;border-left:2px solid #4a455e;padding:4px 9px;border-radius:0 5px 5px 0;line-height:1.45}
-/* 来源说明（可折叠） */
-#yfp .srcline{background:none;border:0;padding:0;font:inherit;font-size:.8em;color:#c9a227;cursor:pointer;text-align:left}
-#yfp .srcline:hover{color:#f4dd8a}
-#yfp .srcbox{display:flex;flex-direction:column;gap:3px;font-size:.8em;color:#9d98ad;background:#1b1a24;border:1px solid #2f2c3d;border-radius:7px;padding:7px 9px;max-height:9em;overflow:auto}
-#yfp .srcbox b{color:#d9d5e6}
-#yfp .srcbox .hint{margin:0;color:#7f7a90}
-/* 词条列表：多行多列卡片（名称 + 类型 + 数量 / 来源），缺来源整张标红 */
-#yfp .ypmodal .picklist{flex:1;overflow:auto;padding:9px 12px;min-height:0;display:flex;flex-wrap:wrap;gap:5px;align-content:flex-start}
-#yfp .ypmodal .pk{display:inline-flex;align-items:center;gap:4px;padding:2px 7px;border-radius:5px;border:1px solid #2f2c3d;background:#1d1c26;cursor:pointer;color:#e6e3ee;font-size:.88em;line-height:1.6;max-width:100%}
-#yfp .ypmodal .pk:hover{background:#252233;border-color:#4a455e}
-#yfp .ypmodal .pk.on{border-color:#c9a227;background:rgba(201,162,39,.15)}
-#yfp .ypmodal .pk.on::before{content:'✓';color:#f0d070;font-size:.92em;line-height:1}
-#yfp .ypmodal .pk .nm{min-width:0;color:#e6e3ee;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-#yfp .ypmodal .pk.on .nm{color:#f7e9b8}
-#yfp .ypmodal .pk .kd{flex:none;font-size:.84em;color:#9d98ad;border:1px solid #3a3650;border-radius:4px;padding:0 4px;line-height:1.4}
-#yfp .ypmodal .pk .qt{flex:none;font-size:.84em;color:#8d88a0;font-variant-numeric:tabular-nums;white-space:nowrap}
-#yfp .ypmodal .pk .qt.ok{color:#78dc96}
-#yfp .ypmodal .pk .qt.bad{color:#ff8fa3}
-#yfp .ypmodal .pk.bad{border-color:#8d3a4c;background:#221a20}
-#yfp .ypmodal .pk.dis{opacity:.35;cursor:not-allowed;filter:grayscale(.7)}
-#yfp .ypmodal .pk.dis:hover{border-color:#2f2c3d;background:#1d1c26}
-#yfp .ypmodal .pk.bad:hover{border-color:#b04a60;background:#2a1e26}
-#yfp .ypmodal .pk.bad .nm{color:#f3c2cc}
-#yfp .ypmodal .pk.bad.on{border-color:#c9a227;background:rgba(201,162,39,.12)}
-#yfp .ypmodal .empty{width:100%;padding:22px 0;text-align:center;color:#7f7a90;font-size:.86em}
-#yfp .ypmodal .picklist::-webkit-scrollbar{width:8px}
-#yfp .ypmodal .picklist::-webkit-scrollbar-thumb{background:#3a3650;border-radius:4px}
-#yfp .ypmodal .picklist::-webkit-scrollbar-thumb:hover{background:#4a455e}
-#yfp .ypmodal .picklist::-webkit-scrollbar-track{background:transparent}
-#yfp .ypmodal footer{flex-direction:row;align-items:center;gap:8px;padding:9px 14px;background:#1a1923;border-top:1px solid #2b2939}
-#yfp .ypmodal footer .hint{margin:0}
-#yfp .ypmodal footer .btn{padding:4px 14px}
-/* 拓印页：筛选条 + 卡片网格 + 底部详情（紧凑） */
-#yfp .tuohead .row{padding:1px 2px;gap:5px}
-#yfp .tuohead select{flex:1;min-width:0;max-width:62%}
-#yfp .tuohead .tuoopt{display:inline-flex;align-items:center;gap:3px;margin:0;font-size:.8em;white-space:nowrap;cursor:pointer}
-#yfp .tuohead .tuo-rule{font-size:.78em;line-height:1.3;margin:1px 0}
-#yfp .tuobar{display:flex;flex-wrap:wrap;align-items:center;gap:3px;padding:2px 0;border-bottom:1px dashed #2c2a38;margin-bottom:3px}
-#yfp .tuobar .nm{color:#8d88a0;font-size:.82em}
-#yfp .tuobar .btn{padding:2px 8px}
-#yfp .tuogrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(190px,1fr));gap:4px;margin:4px 0}
-#yfp .tuocard{display:flex;flex-direction:column;gap:1px;padding:4px 6px;border:1px solid #2f2c3d;border-radius:6px;background:#1d1c26;cursor:pointer}
-#yfp .tuocard:hover{background:#252333}
-#yfp .tuocard.sel{border-color:#c9a227;background:rgba(201,162,39,.14)}
-#yfp .tuocard.good{border-left:3px solid #78dc96}
-#yfp .tuocard.warn{border-left:3px solid #f0c85a}
-#yfp .tuocard.bad{opacity:.62;border-left:3px solid #8d3a4c}
-#yfp .tuocard .t{display:flex;align-items:center;gap:4px;font-size:.86em;font-weight:600;flex-wrap:wrap}
-#yfp .tuocard .d{font-size:.76em;color:#9d98ad;line-height:1.3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-#yfp .tuocard .f{display:flex;gap:3px;flex-wrap:wrap;margin-top:1px}
-#yfp .tuocard .tag{font-size:.74em;padding:0 4px;margin:0}
-`;
+  st.textContent = typeof YP_UI_CSS === 'string' ? YP_UI_CSS : '';
   // 挂到 head
   document.head.appendChild(st);
-}
-// 词条名 + 高级标记
-function ypTag(k, cls) {  // 高级标记
-  const hi = cls && cls.indexOf('hi') >= 0;
-  // 返回
-  return `<span class="tag ${cls || ''}">${ypEsc(ypKn(k))}${hi ? ' ↑' : ''}</span>`;
-}
-// 结果卡片
-function ypCard(res) {
-  // 没结果
-  if (!res) return '';
-  // 词条
-  let tags = '';
-  // 遍历全部词条
-  for (const x of res.child.sk) {
-    // 是否目标
-    const tgt = res.targets.indexOf(x.k) >= 0;
-    // 拼
-    tags += ypTag(x.k, [tgt ? 'tgt' : '', x.hi ? 'hi' : ''].filter(Boolean).join(' '));
-  }
-  // 缺失
-  const miss = res.missing.length ? `<div class="hint">还缺：${res.missing.map(k => ypTag(k, 'miss')).join('')}</div>` : '';
-  // 品阶
-  const kind = ypKind(res.child.kind);
-  // 预览
-  const host = ypHosts().find(x => x.id === YP.hostId) || ypHosts()[0];
-  // 预览值
-  const pv = ypPreview(yaoFind(res.child.id) || res.child, host);
-  // 预览行
-  const pvLine = pv.length && host ? `<div class="hint">按宿主 ilvl ${host.ilvl || 1} 预计：${pv.slice(0, 4).map(x => `${ypEsc(ypKn(x.k))} +${ypV1(x.v)}`).join(' · ')}</div>` : '';
-  // 返回
-  return `<div class="box ${res.matched ? 'good' : 'warn'}" data-yp-result="1">
-    <div class="t">${res.matched ? '✓ 命中目标' : (YP.running ? '上一轮产出' : (res.reason === '本段结束' ? '本段产出' : '本次产出'))}
-      <span class="tag">${kind}</span>
-      <span class="hint" style="float:right">${res.serial ? '第 ' + res.serial + ' 只' : '初始底子'}</span></div>
-    <div class="hint">资质 攻${res.child.apt[0]} 御${res.child.apt[1]} 灵${res.child.apt[2]} · 成长 ${res.child.g.toFixed(3)} · 词条 ${res.child.sk.length} 条</div>
-    <div>${tags}</div>
-    ${miss}
-    ${pvLine}
-    <div class="hint">${ypEsc(res.reason)} · 累计 ${res.attempts} 次 · 魂玉 -${ypNum(res.jadeSpent)} · 金币 -${ypNum(res.goldSpent)}${res.child.lock ? ' · 画押 ' + ypEsc(ypKn(res.child.lock)) : ''}</div>
-  </div>`;
-}
-// 最近产出表
-function ypHist() {
-  // 没记录
-  if (!YP.history.length) return '';
-  // 倒序
-  const list = YP.history.slice().reverse();
-  // 行
-  const rows = list.map(h => {
-    // 摘要
-    const sum = h.sk.slice(0, 4).map(x => ypEsc(ypKn(x.k)) + (x.hi ? '↑' : '')).join('、') + (h.sk.length > 4 ? ' …' : '');
-    // 返回
-    return `<tr><td>${h.serial}</td><td>${ypKind(h.kind)}</td><td>${h.matched ? '✓' : ''}</td><td>${sum}</td></tr>`;
-  }).join('');
-  // 返回
-  return `<h3>最近产出</h3><table class="hist"><tr><th>#</th><th>品阶</th><th></th><th>词条</th></tr>${rows}</table>`;
 }
 // 方案中文名
 const YPM = { sp: '兑换', book: '批命', lock: '画押', synth: '合成', fuse: '炼妖' };
@@ -640,6 +392,23 @@ function ypDiag() {
       pot: A.yao.pot.length,
       cap: typeof yaoCap === 'function' ? yaoCap() : 0,
       pages: Object.keys(pages).reduce((n, k) => n + (pages[k][0] || 0) + (pages[k][1] || 0), 0),
+      // 词条预览依赖的游戏函数是否存在，便于排查“悬停没有数值”
+      entryPreview: {
+        yaoLine: typeof yaoLine === 'function',
+        yaoItemFix: typeof yaoItemFix === 'function',
+        yaoMiDesc: typeof yaoMiDesc === 'function',
+        affCount: typeof AFF !== 'undefined' && AFF ? Object.keys(AFF).length : 0,
+        sample: (() => {
+          // 取第一个普通目标做一次真实预览，记录是否能算出数值
+          const k = [...YP.targets].find(x => !ypIsMi(x));
+          // 没有普通目标就不采样
+          if (!k) return null;
+          // 计算普通档
+          const r = ypAffPreviewOne(k, 1, base || null, null);
+          // 返回 key / 数值 / 提示文本，不导出完整存档
+          return { k, ok: !!(r && Number.isFinite(r.v)), v: r ? r.v : null, tip: ypEntryEffect(k, base || null, null) };
+        })(),
+      },
     },
     targets: [...YP.targets].map(k => ({
       key: k,
@@ -917,12 +686,4 @@ function ypDiagSave() {
   YP.noteKind = where.indexOf('导出失败') === 0 ? 'bad' : 'good';
   // 重画
   ypRender();
-}
-
-// 方案行
-function ypPlanRow(id, name, badge, desc) {
-  // 是否勾选
-  const on = YP.plans.has(id);
-  // 返回
-  return `<div class="plan${on ? '' : ' off'}"><div class="t"><label class="sw"><input type="checkbox" data-yp="plan" data-v="${id}"${on ? ' checked' : ''}> ${name}</label>${badge}</div><div class="d">${desc}</div></div>`;
 }

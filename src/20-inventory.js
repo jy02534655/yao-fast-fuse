@@ -132,7 +132,7 @@ function ypPotSig() {
   return ypPotSigVal;
 }
 // 底子「杂技」：不在目标里的灵技 / 秘技条数
-// 杂灵技还能靠写目标时被顶掉；杂秘技会永久占格，直接压缩鸣位
+// 杂灵技 / 未选秘技都可能在批命失败时被顶掉；但夺魂只加空位，未选秘技会保留并占鸣位
 function ypBaseJunk(s, T0) {
   // 目标
   const T = T0 || ypT();
@@ -156,7 +156,7 @@ function ypBaseJunk(s, T0) {
 }
 // 底子档位：0 = 带目标秘技且没有非目标秘技（最优先：能省目标，又不白占格）
 // 1 = 本身没有秘技（次优：不额外占格）
-// 2 = 带非目标秘技（永久占格，命中再多也排在最后）
+// 2 = 带非目标秘技（在夺魂阶段会占格，命中再多也排在最后）
 function ypBaseTier(s, T0) {
   // 目标
   const T = T0 || ypT();
@@ -172,7 +172,7 @@ function ypBaseTier(s, T0) {
     any = true;
     // 在目标里：能省一条目标
     if (set.has(x.k)) hit = true;
-    // 不在目标里：会永久占格，直接降档
+    // 不在目标里：可能保留到夺魂阶段，直接降档
     else junk = true;
   }
   // 带非目标秘技最差，无论是否同时带目标秘技
@@ -216,6 +216,13 @@ function ypBaseFits(s, T0) {
   // 放得下才进候选
   return miFinal <= miCap && slotNeed <= cap;
 }
+// 全部种族匹配且未绑定的底子：不过滤容量 / 杂词条，供下拉保留当前问题底子或按需查看
+function ypAllRaceBases() {
+  // 壶未就绪时返回空
+  if (typeof A === 'undefined' || !A || !A.yao || !Array.isArray(A.yao.pot)) return [];
+  // 只保留有效、未绑定、符合种族要求的对象
+  return A.yao.pot.filter(s => s && !s.bind && ypRaceOk(s));
+}
 // 底子候选缓存键 / 结果：同一壶状态与目标下只排一次
 let ypBasesCk = '', ypBasesOut = null;
 // 候选 / 收藏 / 切换建议共用的失效键：壶指纹 + 目标 + 档位 + 选材口径
@@ -250,7 +257,7 @@ function ypBases() {
     const val = ypValF(s.apt, s.g, T);
     // 新口径：成长敏感度加权（封顶项降权）
     const head = ypValHead(s.apt, s.g, T);
-    // 杂技：杂秘技先于杂灵技，直接决定能不能排满 12 灵技 + 1 契 + 3 鸣
+    // 杂技：杂秘技先于杂灵技，影响一键毕业的容量与残留词条判断
     const junk = ypBaseJunk(s, T);
     // 档位：带目标秘技 > 无秘技 > 带非目标秘技
     const tier = ypBaseTier(s, T);
@@ -348,7 +355,7 @@ function ypBaseForeignMi(s, T0) {
   // 有任意一条秘技不在目标里就算
   return (s.sk || []).some(x => ypIsMi(x.k) && !set.has(x.k));
 }
-// 收藏底子：只排除绑定，不做格位过滤；玩家可以强制指定，面板再提示放不放得下
+// 收藏底子：只排除绑定；调用方决定是否展示毕业阻断项，函数本身保留完整数据供当前底子使用
 let ypFavCk = '', ypFavOut = null;
 function ypFavBases() {
   // 没有壶就不做
@@ -360,43 +367,91 @@ function ypFavBases() {
   // 当前目标
   const T = ypT();
   // 收藏里的非绑定底子
-  const list = A.yao.pot.filter(s => s && s.keep && !s.bind).filter(s => ypRaceOk(s));
-  // 命中数只算一次，避免排序比较时反复全量扫
+  const list = A.yao.pot.filter(s => s && s.keep && !s.bind && !ypIsSoul(s)).filter(s => ypRaceOk(s));
+  // 命中数与可执行评级只算一次
   const dec = list.map(s => {
     // 命中数
     let hit = 0;
     // 统计
     for (const k of T) if (ypHit(s, k, YP.onlyHi)) hit++;
+    // 统一毕业评级；旧测试环境没有该函数时退化为仅按命中排序
+    const rating = typeof ypBaseGradRating === 'function' ? ypBaseGradRating(s) : { ok: true, tier: 0, miss: 0 };
     // 返回
-    return { s, hit };
+    return { s, hit, rating };
   });
-  // 命中多的在前（同分保持壶内原顺序）
-  dec.sort((a, b) => b.hit - a.hit);
+  // 可执行优先，其次问题类型，再按还需补的词条数与命中数排序
+  dec.sort((a, b) => {
+    // 可执行状态优先
+    if (a.rating.ok !== b.rating.ok) return a.rating.ok ? -1 : 1;
+    // 都是不可执行时，问题等级低的在前
+    if (a.rating.tier !== b.rating.tier) return a.rating.tier - b.rating.tier;
+    // 还需补的灵技 / 冲突数量少的在前
+    if ((a.rating.miss || 0) !== (b.rating.miss || 0)) return (a.rating.miss || 0) - (b.rating.miss || 0);
+    // 最后比较命中数
+    return b.hit - a.hit;
+  });
   // 写缓存
   ypFavOut = dec.map(x => x.s); ypFavCk = ck;
   // 返回
   return ypFavOut;
 }
-// 当前底子
+// 全壶推荐可直接执行的底子：只扫描符合种族 / 成长基础条件的非魂候选，最多返回 limit 只
+function ypRecommendBases(limit0) {
+  // 默认最多 8 只，避免弹窗过长
+  const limit = limit0 || 8;
+  // 没有壶时返回空
+  if (typeof A === 'undefined' || !A || !A.yao || !Array.isArray(A.yao.pot)) return [];
+  // 候选评分
+  const rows = [];
+  // 先全量做低成本过滤，再对少量高命中候选算详细计划
+  for (const s of A.yao.pot) {
+    // 排除无效 / 魂 / 绑定 / 种族不符
+    if (!s || s.bind || ypIsSoul(s) || !ypRaceOk(s)) continue;
+    // 已有未选秘技的直接排除：它们会占掉鸣位并可能残留
+    if (ypBaseForeignMi(s)) continue;
+    // 目标命中数
+    let hit = 0;
+    // 逐条统计
+    for (const k of ypT()) if (ypHit(s, k, YP.onlyHi)) hit++;
+    // 保留命中最高的一批，避免对数千只逐一执行完整计划
+    rows.push({ s, hit });
+  }
+  // 按命中数降序，同命中时词条少的优先（更干净）
+  rows.sort((a, b) => (b.hit - a.hit) || ((a.s.sk || []).length - (b.s.sk || []).length));
+  // 只详细评估前 120 只；若高命中候选都有残留杂灵技，再继续向后找干净底子
+  const out = [];
+  // 检查上限：最多详细看 400 只，兼顾 5000 只壶的响应速度
+  const maxScan = Math.min(rows.length, 400);
+  // 逐只评估
+  for (let i = 0; i < maxScan && out.length < limit; i++) {
+    // 候选
+    const s = rows[i].s;
+    // 详细评级
+    const rating = ypBaseGradRating(s);
+    // 只推荐可直接执行者
+    if (!rating.ok) continue;
+    // 加入结果
+    out.push({ s, rating });
+  }
+  // 按“还需写的灵技少 → 已带鸣多 → 总词条少”排序
+  out.sort((a, b) => (a.rating.miss - b.rating.miss) || ((b.rating.hitMing || 0) - (a.rating.hitMing || 0)) || ((a.s.sk || []).length - (b.s.sk || []).length));
+  // 返回前 limit 只
+  return out.slice(0, limit);
+}
+// 当前底子：只认玩家明确选择、正在执行的对象或本轮产物，不再自动选收藏 / 半成品
 function ypBase() {
-  // 目标
-  const T = ypT();
-  // 指定了就用指定的；收藏底子允许玩家强行指定（放不下全部目标时由面板提示）
+  // baseId 为空时清掉旧的手动标记，避免以后选到同 id 仍被误判为手动置顶
+  if (!YP.baseId) YP.basePinnedId = '';
+  // 指定了就读取；可能来自玩家手动选择，也可能来自正在执行的流程或炼妖产物
   const s = YP.baseId ? yaoFind(YP.baseId) : null;
-  // 还在且（放得下 或 是玩家指定的收藏）
-  if (s && (ypBaseFits(s, T) || s.keep)) return s;
-  // 结果里的孩子
+  // 只要 baseId 来自明确选择、执行中对象或本轮产物就保持不变；容量 / 词条冲突交给体检提示，不能偷偷换底
+  if (s) return s;
+  // 结果里的孩子仅作为本轮已经产生的工作对象，不扫描全壶自动续跑
   const r = YP.result ? yaoFind(YP.result.child.id) : null;
-  // 还在且放得下
-  if (r && ypBaseFits(r, T)) return r;
-  // 没有手动选底子：先接上次那只 / 壶里最接近完成的半成品
-  const rb = ypResumeBest();
-  // 有就自动作为当前工作对象
-  if (rb && rb.s) { YP.baseId = rb.s.id; return rb.s; }
-  // 自动挑一个：ypBases 已先筛掉放不下目标的底子，再按「带目标秘技 → 无秘技 → 带非目标秘技」排好
-  const list = ypBases();
-  // 收藏优先：没有半成品可续跑时，也先拿收藏里的非魂底子
-  return list.find(s => !ypIsSoul(s) && s.keep) || list.find(s => !ypIsSoul(s)) || list[0] || null;
+  // 还在且放得下才沿用；执行流程本身会持续写入 baseId
+  if (r && ypBaseFits(r, ypT())) return r;
+  // 没有明确工作对象就返回空，由目标先行后的选底界面接管
+  return null;
 }
 // 宿主装备候选：白装、无器灵、部位合法
 function ypHosts() {
@@ -467,9 +522,8 @@ function ypHostSlots() {
   // 返回
   return { env, total: list.length, rows, lack };
 }
-// 占位预算：灵技 + 秘技 共用 16 格（骊珠 18），秘技上限按游戏实际口径读取
-// 口径 = 目标本身 + 底子不可顶掉的杂技；排不下的鸣只压鸣位，若不可顶掉的秘技已超上限则判为不可行
-// 底子杂技分两类：杂灵技会被写目标时顶掉，杂秘技会永久占格（直接压缩鸣位）
+// 占位预算：灵技 + 秘技共用格数；不能先把已选鸣砍掉再报告“放得下”
+// 底子未选秘技在夺魂阶段不会被顶掉，因此保守计入最终占格；诀可原地改写，不重复计算新格
 function ypSlotBudget(base0) {
   // 底子：传了就用传入的，保证体检与实际执行按同一只算
   const base = base0 === undefined ? ypBase() : base0;
@@ -477,68 +531,68 @@ function ypSlotBudget(base0) {
   const T = ypT();
   // 格子上限：底子自己带骊珠才算 18
   const cap = base ? ypCapN(base) : 16;
-  // 秘技上限：按游戏实际口径（不同妖灵 / 装备种类可能不同），不写死
+  // 秘技上限：按游戏实际口径读取
   const miCap = ypMiCap(base);
   // 底子现有秘技 key
   const baseMiKeys = base ? base.sk.filter(x => ypIsMi(x.k)).map(x => x.k) : [];
-  // 底子现有秘技集合
-  const baseMiSet = new Set(baseMiKeys);
-  // 目标灵技条数（含普通 / 高级）
+  // 目标灵技条数
   const ling = T.filter(k => !ypIsMi(k)).length;
   // 目标秘技
   const tgtMi = T.filter(k => ypIsMi(k));
   // 目标里的鸣
   const selMingKeys = tgtMi.filter(k => ypIsMing(k));
-  // 目标里的非鸣秘技（契 / 化 / 变 / 诀）：必须占的秘技格
-  const nonMingMi = tgtMi.filter(k => !ypIsMing(k)).length;
-  // 底子永久杂秘技：不在目标里的秘技，顶不掉
-  const junkMi = baseMiKeys.filter(k => T.indexOf(k) < 0).length;
-  // 底子杂灵技：不在目标里的灵技，保守按占格算
-  const junkLing = base ? base.sk.filter(x => !ypIsMi(x.k) && T.indexOf(x.k) < 0).length : 0;
-  // 底子已有的目标鸣（不用再夺魂）
-  const baseMingInTgt = selMingKeys.filter(k => baseMiSet.has(k));
-  // 还没在底子上的目标鸣
-  const newMings = selMingKeys.filter(k => !baseMiSet.has(k));
-  // 最终鸣条数：底子已有先算
-  let planMing = baseMingInTgt.length;
-  // 初始秘技占格：永久杂秘技 + 非鸣目标秘技 + 已有鸣
-  let mi = junkMi + nonMingMi + planMing;
-  // 逐条加新鸣，受秘技实际上限与总格上限
-  for (const k of newMings) {
-    // 模板最多 3 鸣
-    if (planMing >= 3) break;
-    // 秘技上限
-    if (mi + 1 > miCap) break;
-    // 总格上限（灵技 + 秘技 + 底子杂灵技）
-    if (ling + mi + 1 + junkLing > cap) break;
-    // 收下
-    planMing++;
-    // 占格 +1
-    mi++;
-  }
-  // 本次要新增的秘技格
+  // 已命中的诀目标不新增格；空余旧诀可被改写
+  const jueHit = tgtMi.filter(k => ypIsJue(k) && baseMiKeys.indexOf(k) >= 0).length;
+  // 底子现有诀条数
+  const jueBase = base ? base.sk.filter(x => ypIsJue(x.k)).length : 0;
+  // 可原地改写的空余诀
+  const jueSpare = Math.max(0, jueBase - jueHit);
+  // 缺的诀目标
+  const jueMiss = tgtMi.filter(k => ypIsJue(k) && baseMiKeys.indexOf(k) < 0).length;
+  // 诀真正需要新增的格子
+  const jueNew = Math.max(0, jueMiss - jueSpare);
+  // 缺的非诀秘技
+  const otherMiss = tgtMi.filter(k => !ypIsJue(k) && baseMiKeys.indexOf(k) < 0).length;
+  // 最终秘技条数：现有秘技 + 新增诀格 + 新增其它秘技
+  const mi = baseMiKeys.length + jueNew + otherMiss;
+  // 未选旧秘技：夺魂只加空位、不会顶掉它们，必须明确占格
+  const foreignKeys = baseMiKeys.filter(k => T.indexOf(k) < 0);
+  // 未选旧秘技条数
+  const junkMi = foreignKeys.length;
+  // 底子非目标灵技明细
+  const foreignLingRows = base ? base.sk.filter(x => !ypIsMi(x.k) && T.indexOf(x.k) < 0) : [];
+  // 杂灵技总数
+  const junkLing = foreignLingRows.length;
+  // 是否还有新灵技要批命
+  const lingWillWrite = T.some(k => !ypIsMi(k) && !(base && base.sk.some(x => x.k === k)));
+  // 是否还有新契要批命（契属于秘技，单独判断）
+  const qiWillWrite = T.some(k => ypTargetKind(k) === 'qi' && baseMiKeys.indexOf(k) < 0);
+  // 没有任何批命动作时，杂灵技会保留到夺魂和成品，必须计入总格
+  const residualLing = !lingWillWrite && !qiWillWrite ? junkLing : 0;
+  // 本次需要新增的秘技格
   const added = Math.max(0, mi - baseMiKeys.length);
-  // 目标占格总数（底子杂灵技不在这里重复加，它只在说明里提示会挤占）
-  const total = ling + mi;
-  // 灵技还能放多少（目标口径）
-  const lingRoom = Math.max(0, cap - mi);
-  // 已选鸣条数
-  const selMing = selMingKeys.length;
-  // 真正不可行：底子不可顶掉的秘技 + 目标秘技实际排下来超过上限，或目标灵技 + 秘技超格
+  // 最终保守占格：已选灵技 + 最终秘技 + 必然残留的非目标灵技
+  const total = ling + mi + residualLing;
+  // 灵技还能放多少（按最终秘技与必然残留灵技扣除）
+  const lingRoom = Math.max(0, cap - mi - residualLing);
+  // 已选鸣条数：不再静默截断为 3 条
+  const planMing = selMingKeys.length;
+  // 超秘技上限或总格上限都不可直接执行
   const over = mi > miCap || total > cap;
+  // 旧秘技名称，方便玩家判断是换底子还是删目标
+  const foreignTx = foreignKeys.map(ypKn).join('、');
   // 说明
   let msg = '';
-  if (mi > miCap) msg = `秘技 ${mi} 条超过上限 ${miCap} 条（底子永久杂秘技 ${junkMi} + 目标非鸣秘技 ${nonMingMi} + 鸣 ${planMing}），换无秘技底子或减少秘技目标`;
-  else if (total > cap) msg = `灵技 ${ling} + 秘技 ${mi} = ${total} 条，超过 ${cap} 格上限，最多只能 ${lingRoom} 条灵技`;
+  if (mi > miCap) msg = `最终秘技 ${mi} 条超过上限 ${miCap} 条（底子现有 ${baseMiKeys.length} + 需新增 ${added}）${junkMi ? `；其中未选旧秘技 ${junkMi} 条：${foreignTx}，夺魂不会顶掉它们` : ''}。请减少秘技目标，或换一只不带未选秘技的底子`;
+  else if (total > cap) msg = `已选灵技 ${ling} + 最终秘技 ${mi}${residualLing ? ` + 必然残留灵技 ${residualLing}` : ''} = ${total} 条，超过 ${cap} 格上限；请减少目标或换更干净的底子`;
   else {
-    // 不超限时把「为什么只能这么多」说清，不报超出
+    // 不超限时提示占格事实
     const bits = [];
-    if (junkLing) bits.push(`底子自带 ${junkLing} 条非目标灵技，会挤占目标格 / 鸣位（换无杂技底子可腾出）`);
-    if (junkMi) bits.push(`底子自带 ${junkMi} 条非目标秘技，永久占 ${junkMi} 格`);
-    if (selMing > planMing) bits.push(`已选 ${selMing} 条鸣，当前底子排得下 ${planMing} 条`);
+    if (junkLing) bits.push(residualLing ? `底子自带 ${junkLing} 条非目标灵技，后续只升级 / 夺魂会保留并占格：${foreignLingRows.map(x => ypKn(x.k)).join('、')}` : `底子自带 ${junkLing} 条非目标灵技，后续批命可能随机顶掉，夺魂前仍可能占总格`);
+    if (junkMi) bits.push(`底子自带 ${junkMi} 条未选秘技（${foreignTx}），夺魂不会顶掉它们；普通批命也只能随机尝试替换`);
     msg = bits.join('；');
   }
   // 返回
-  return { ling, mi, miCap, total, cap, lingRoom, over, msg, baseMi: junkMi, added, junkMi, junkLing, planMing, selMing };
+  return { ling, mi, miCap, total, cap, lingRoom, over, msg, baseMi: junkMi, foreignKeys, added, junkMi, junkLing, residualLing, planMing, selMing: selMingKeys.length };
 }
 

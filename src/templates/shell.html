@@ -1,0 +1,50 @@
+<!-- shell：按视图模块维护；@template 是构建分区标记，不会进入运行时 HTML。 -->
+
+<!-- @template busyPage-1 -->
+<div class="box"><div class="t">计算中…</div><div class="pbar"><i style="width:${Math.max(8, YP.calcP || 10)}%"></i></div><div class="d">正在重算选材 / 批命 / 合成 / 胜率</div></div>
+<!-- @endtemplate busyPage-1 -->
+
+<!-- @template steps-1 -->
+<button class="btn" data-yp="mode" data-v="lian">← 返回炼妖</button>
+<!-- @endtemplate steps-1 -->
+
+<!-- @template steps-2 -->
+<button class="btn${YP.step === v ? ' on' : ''}${YP.step !== v && YP.reached >= v ? ' done' : ''}" data-yp="go" data-v="${v}" title="切到第 ${v} 步">${v} ${n}</button>
+<!-- @endtemplate steps-2 -->
+
+<!-- @template steps-3 -->
+<button class="btn" data-yp="mode" data-v="tuo" title="打开拓印清单">拓印</button>
+<!-- @endtemplate steps-3 -->
+
+<!-- @template steps-4 -->
+<button class="btn pri" data-yp="go" data-v="3" title="执行在后台继续，过程页只是停止刷新">执行中 · 回过程页</button>
+<!-- @endtemplate steps-4 -->
+
+<!-- @template steps-5 -->
+<button class="btn" data-yp="mini">收起</button>
+<!-- @endtemplate steps-5 -->
+
+<!-- @template ypMountBtn-1 -->
+<span style="display:flex;width:100%;height:100%;align-items:center;justify-content:center;font-size:10px;font-weight:500;line-height:1;opacity:.92">策</span>
+<!-- @endtemplate ypMountBtn-1 -->
+
+<!-- @template ypRender-1 -->
+<div class="minibar"><span>炼妖</span><b data-yp-mm></b><span data-yp-pg></span><span class="p" data-yp-progress></span>
+      <button class="btn" data-yp="mini">展开</button>
+      <button class="btn" data-yp="pause">暂停</button>
+      <button class="btn danger" data-yp="stop">停止</button></div>
+<!-- @endtemplate ypRender-1 -->
+
+<!-- @template ypRender-2 -->
+<div class="mask" data-yp="close"></div><div class="win">
+    <header><b>${YP.tuoMode ? '拓印清单' : '炼妖方案'}</b><div class="steps">${steps}</div>
+      <button class="btn" data-yp="refresh" style="margin-left:auto" title="重新读取魂玉 / 金币 / 朱砂 / 壶与残页，清掉旧缓存">刷新</button>
+      <button class="btn" data-yp="close" title="关闭">关闭</button></header>
+    ${(!YP.tuoMode && YP.mi.on) ? `<div class="box" style="margin:6px 10px 0"><div class="row" style="align-items:center"><span style="flex:1">自动凑秘技：${ypEsc(YP.mi.status || '运行中')} · 已尝试 ${YP.mi.runs}/${YP.mi.cap} 次</span><button class="btn danger" data-yp="mifarmstop">停止</button></div><div class="hint">只补秘技页 / 带鸣的魂；关面板会停止。</div></div>` : ''}
+    ${(!YP.tuoMode && !YP.running && !YP.mi.on) ? ypResumeBar() : ''}
+    <div class="body">${YP.tuoMode ? '' : (YP.step === 2 ? '' : ypSelfLine() + ypSelfList())}${page}</div>
+    ${YP.tuoMode ? '' : ypFoot(pd)}
+    ${YP.picker.open && !YP.tuoMode ? ypPickerHtml() : ''}
+    ${YP.favOpen && !YP.tuoMode && YP.step === 2 ? ypFavPickerHtml() : ''}
+  </div>
+<!-- @endtemplate ypRender-2 -->

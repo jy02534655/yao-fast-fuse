@@ -17,5 +17,12 @@
   "94-paste.js",
   "96-experiment.js",
   "97-tuo.js",
-  "98-events.js"
+  "98-events.js",
+  "views/common.js",
+  "views/targets.js",
+  "views/plan.js",
+  "views/graduate.js",
+  "views/experiment.js",
+  "views/tuo.js",
+  "views/shell.js"
 ]

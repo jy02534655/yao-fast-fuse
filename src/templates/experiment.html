@@ -1,0 +1,116 @@
+<!-- experiment：按视图模块维护；@template 是构建分区标记，不会进入运行时 HTML。 -->
+
+<!-- @template miBtn-1 -->
+<button class="btn pri" data-yp="mifarmstart"${YP.mi.on ? ' disabled' : ''}>${YP.mi.on ? '自动凑秘技中' : '一键凑秘技'}</button>
+<!-- @endtemplate miBtn-1 -->
+
+<!-- @template nextBtn-1 -->
+<button class="btn pri" data-yp="gradnext"${ready ? '' : ' disabled'} title="${ypEsc(why || '开始一键毕业')}">下一步：执行</button>
+<!-- @endtemplate nextBtn-1 -->
+
+<!-- @template step-1 -->
+<div>真实 ${R} 轮：均值 <b>${mean.toFixed(1)}</b> 张 · 中位 <b>${p50}</b> · 90% <b>${p90}</b></div>
+      <div>模型（1200 轮）：均值 ${rat.pages} 张 · 中位 ${rat.p50} · 90% ${rat.p90}</div>
+      <div>偏差：中位 ${p50 - rat.p50 >= 0 ? '+' : ''}${p50 - rat.p50} 张 · 90% ${p90 - rat.p90 >= 0 ? '+' : ''}${p90 - rat.p90} 张（真实样本仅 ${R} 轮，p90 仅供参考）</div>
+<!-- @endtemplate step-1 -->
+
+<!-- @template step-2 -->
+<div>真实 ${N} 次：<b>${(p * 100).toFixed(2)}%</b>（95% CI ±${(ci * 100).toFixed(2)}%）</div>
+      <div>模型（${method}，${runs0} 次抽样）：${(pm * 100).toFixed(2)}% · 偏差 ${(d1 * 100).toFixed(2)}% · <b>${v1}</b></div>
+      <div>模型（${method}，4000 次抽样）：${(pm4 * 100).toFixed(2)}% · 偏差 ${(d4 * 100).toFixed(2)}% · <b>${v4}</b></div>
+      <div>注：真实判定与模型同口径（种族 + 目标词条），不含品阶 / 资质 / 五行门槛。</div>
+<!-- @endtemplate step-2 -->
+
+<!-- @template viewBtn-1 -->
+<button class="btn" data-yp="gapgo" data-v="pages">看获取途径</button>
+<!-- @endtemplate viewBtn-1 -->
+
+<!-- @template ypExpHtml-1 -->
+<div class="box" style="margin:6px 0;border-color:#a06a20">
+    <div class="d"><b>概率对照实验（仅测试存档）</b>：在内存快照上跑真实 <code>yaoFuse</code> / <code>yaoBook</code>，结束还原壶、资源与 RNG。中途关闭面板会中止并还原。</div>
+    <div class="row"><button class="btn" data-yp="expfuse"${busy ? ' disabled' : ''}>炼妖 500 次对照</button><button class="btn" data-yp="expbook"${busy ? ' disabled' : ''}>批命 40 轮对照</button><button class="btn" data-yp="expclose"${busy ? ' disabled' : ''}>收起</button></div>
+    ${YP.expOut ? `<div class="d" style="margin-top:6px">${YP.expOut}</div>` : ''}
+  </div>
+<!-- @endtemplate ypExpHtml-1 -->
+
+<!-- @template ypFoot-1 -->
+<footer>
+    <span class="note ${YP.noteKind}">${ypEsc(YP.note || '勾词条或粘贴装备文本导入，再点下一步')}</span>
+    <div class="fbtns">
+      <button class="btn" data-yp="cleartgt">清空目标</button>
+      <button class="btn" data-yp="diag">保存日志</button>
+      <button class="btn pri" data-yp="go" data-v="2">下一步：方案</button>
+    </div>
+  </footer>
+<!-- @endtemplate ypFoot-1 -->
+
+<!-- @template ypFoot-2 -->
+<footer>
+    <span class="note">毕业流程${YP.grad.paused ? '已暂停' : '正在运行'}，回过程页查看进度</span>
+    <div class="fbtns">
+      <button class="btn" data-yp="go" data-v="1">上一步</button>
+      <button class="btn pri" data-yp="go" data-v="3">回执行页</button>
+    </div>
+  </footer>
+<!-- @endtemplate ypFoot-2 -->
+
+<!-- @template ypFoot-3 -->
+<footer>
+    <span class="note ${YP.noteKind}">${ypEsc(footNote)}</span>
+    <div class="fbtns">
+      <button class="btn" data-yp="go" data-v="1">上一步</button>
+      <button class="btn" data-yp="diag">保存日志</button>
+      ${miBtn}
+      ${viewBtn}
+      ${nextBtn}
+    </div>
+  </footer>
+<!-- @endtemplate ypFoot-3 -->
+
+<!-- @template ypFoot-4 -->
+<footer>
+    ${YP.note ? `<span class="note ${YP.noteKind}" data-yp-progress>${ypEsc(YP.note)}</span>` : ''}
+    <div class="fbtns">
+      <button class="btn danger" data-yp="gradstop">停止毕业</button>
+      ${YP.grad.paused ? '<button class="btn pri" data-yp="gradresume">继续毕业</button>' : ''}
+      <button class="btn" data-yp="diag" title="只读快照：不改变运行状态">导出诊断</button>
+    </div>
+  </footer>
+<!-- @endtemplate ypFoot-4 -->
+
+<!-- @template ypFoot-5 -->
+<footer>
+    ${YP.expOpen ? ypExpHtml() : ''}
+    ${YP.note ? `<span class="note ${YP.noteKind}" data-yp-progress>${ypEsc(YP.note)}</span>` : ''}
+    <div class="fbtns">
+      <button class="btn ${run ? 'danger' : 'pri'}" data-yp="${run ? 'pause' : 'start'}"${bw ? ' disabled' : ''}${!run && scN ? ` title="有 ${scN} 项问题，点击后展开清单"` : ''}>${!run && scN ? `<span style="color:#ffb0b0">⚠${scN}</span> ` : ''}${run ? '暂停' : (canCont ? '继续炼' : '开始')}</button>
+      <button class="btn" data-yp="steponce" ${run || bw ? 'disabled' : ''}>单步 1 次</button>
+      ${YP.bwAsk ? '<button class="btn pri" data-yp="bwmore" title="在当前进度上再加 50% 预算继续写入">继续加 50% 预算</button>' : ''}
+      <button class="btn danger" data-yp="stop" ${(run || bw) ? '' : 'disabled'}>${bw ? '停止写入' : '停止'}</button>
+      <button class="btn" data-yp="diag" title="只读快照：不改变运行状态、不打断写入">导出诊断</button>
+      <button class="btn" data-yp="expprobe"${run || bw ? ' disabled' : ''} title="仅测试存档：跑真实炼妖 / 批命对照，结束还原资源与 RNG">概率对照实验</button>
+      <button class="btn" data-yp="mini">收起为悬浮条</button>
+      <span class="sp">上限
+        <select data-yp="limit">${[50, 100, 200, 500].map(v => `<option value="${v}"${YP.limit === v ? ' selected' : ''}>${v}</option>`).join('')}</select>
+      </span>
+      <label class="sw"><input type="checkbox" data-yp="auto"${YP.autoKeep ? ' checked' : ''}>停止时自动收藏</label>
+      ${bw ? `<span class="sp" style="flex:0 0 auto"><span class="prog" style="width:9em"><i data-yp-bookbar style="width:${bwPct.toFixed(1)}%"></i></span></span>` : ''}
+    </div>
+  </footer>
+<!-- @endtemplate ypFoot-5 -->
+
+<!-- @template ypFoot-6 -->
+<footer>
+    ${YP.note ? `<span class="note ${YP.noteKind}">${ypEsc(YP.note)}</span>` : ''}
+    <div class="fbtns">
+      <button class="btn" data-yp="reconfig" title="回到第 1 步重新选目标与底子，不沿用本轮设置">重新配置</button>
+      <button class="btn pri" data-yp="redo" title="沿用当前目标、档位、底子、材料与方案，直接开下一轮">再来一轮</button>
+      <button class="btn" data-yp="cont" ${ypCanContinue() ? '' : 'disabled'}>以此结果继续炼</button>
+      <button class="btn" data-yp="keep" ${(!res || !yaoFind(res.child.id)) ? 'disabled title="还没有可收藏的产出"' : ''}>收藏产出</button>
+      <button class="btn" data-yp="yaopen" title="去炼妖壶 → 壶中 → 筛选「收藏」找产物">打开炼妖壶</button>
+      <button class="btn ${YP.confirm && YP.confirm.act === 'imbue' ? 'danger' : ''}" data-yp="imbue" data-yp-confirm="imbue" ${(!res || !ypHosts().length || (YP.confirm && YP.confirm.act === 'imbue' && ypArmLeft())) ? 'disabled' : ''}>${YP.confirm && YP.confirm.act === 'imbue' ? (ypArmLeft() ? `确认（${ypArmLeft()}s）` : '点击确认入器') : '入器'}</button>
+      <button class="btn ${YP.confirm && YP.confirm.act === 'synth' ? 'danger' : ''}" data-yp="synth" data-yp-confirm="synth" ${(synBad || (YP.confirm && YP.confirm.act === 'synth' && ypArmLeft())) ? 'disabled' : ''}${synBad ? ` title="${ypEsc(synTip)}"` : ''}>${YP.confirm && YP.confirm.act === 'synth' ? (ypArmLeft() ? `确认（${ypArmLeft()}s）` : '点击确认合成') : '直接合成'}</button>
+      <button class="btn" data-yp="diag">保存日志</button>
+    </div>
+  </footer>
+<!-- @endtemplate ypFoot-6 -->

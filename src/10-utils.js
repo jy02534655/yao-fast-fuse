@@ -210,6 +210,166 @@ function ypKn(k) {
   // 兜底
   return String(k);
 }
+// 词条数值格式化：游戏里百分比词条带 %，固定值词条直接显示数字
+function ypAffNumText(k, v) {
+  // 非数字不编造
+  if (!Number.isFinite(v)) return '—';
+  // 词条定义
+  const a = (typeof AFF !== 'undefined' && AFF && AFF[k]) || {};
+  // 百分比保留一位，固定值同样保留一位但去掉多余 .0
+  return `+${ypV1(v)}${a.p ? '%' : ''}`;
+}
+// 内置入器数值公式：仅在游戏 yaoLine / yaoItemFix 都不可用时兜底，口径与 yaoLine 一致
+function ypAffLineFallback(k, hi, L, ilvl) {
+  // 词条定义
+  const a = (typeof AFF !== 'undefined' && AFF && AFF[k]) || null;
+  // 没有数值函数就无法估算
+  if (!a || typeof a.f !== 'function') return null;
+  // 游戏平衡表
+  const B = (typeof YAO_BAL !== 'undefined' && YAO_BAL && YAO_BAL.line) || {};
+  // 攻击 / 防御 / 特效对应资质维度 0 / 1 / 2
+  const cat = a.cat === 'off' ? 0 : a.cat === 'def' ? 1 : 2;
+  // 资质读取边界
+  const lo = Number.isFinite(B.aptLo) ? B.aptLo : 0.7;
+  // 资质上界
+  const hiApt = Number.isFinite(B.aptHi) ? B.aptHi : 1.2;
+  // 基准资质
+  const aptBase = Number.isFinite(B.apt) ? B.apt : 1300;
+  // 当前资质数组，缺维按基准资质
+  const aptArr = L && Array.isArray(L.apt) ? L.apt : [1000, 1000, 1000];
+  // 资质系数夹在游戏上下限之间
+  const apt = Math.min(hiApt, Math.max(lo, (Number(aptArr[cat]) || aptBase) / aptBase));
+  // 成长系数
+  const g = L && Number.isFinite(+L.g) ? +L.g : 1;
+  // 档位系数：普通 / 高级
+  const tier = Array.isArray(B.tier) ? (Number(B.tier[hi ? 1 : 0]) || (hi ? 0.7 : 0.45)) : (hi ? 0.7 : 0.45);
+  // 官方 court 系数
+  const court = Number.isFinite(B.court) ? B.court : 1.43;
+  // 基础函数值
+  let v = a.f(ilvl) * court * tier * apt * g;
+  // 封顶词条按游戏 cap 截断，高级使用 capHi 或 1.25 倍
+  if (a.cap) {
+    // 高级上限倍率
+    const capHi = Number.isFinite(a.capHi) ? a.capHi : 1.25;
+    // 截断
+    v = Math.min(v, a.cap * (hi ? capHi : 1));
+  }
+  // 百分比保留一位小数，固定值取整且至少为 1
+  v = a.p ? Math.round(v * 10) / 10 : Math.max(1, Math.round(v));
+  // 返回与 yaoLine 相同的核心字段
+  return { k, v, hi: hi ? 1 : 0 };
+}
+// 构造一条只含目标词条的临时器灵，供官方 yaoItemFix 真实重算入器数值
+function ypPreviewSpirit(k, hi, base) {
+  // 沿用当前底子的资质成长；没有底子用标准值
+  const src = base || { apt: [1000, 1000, 1000], g: 1 };
+  // 临时器灵不写回存档
+  return { id: '__yp_preview__', sp: src.sp || '', apt: src.apt.slice(), g: src.g || 1, sk: [{ k, hi: hi ? 1 : 0 }] };
+}
+// 用官方入器修复函数计算单条词条：能读到与游戏装备提示一致的 aff 数值
+function ypAffByItemFix(k, hi, base, host) {
+  // 没有官方函数时跳过
+  if (typeof yaoItemFix !== 'function') return null;
+  // 优先用用户已选宿主；没有宿主时构造一个非法但足够参与词条计算的最小装备
+  const fakeHost = host || { id: '__yp_host__', t: 'weapon', ilvl: 100, plus: 0, aff: [], ling: null };
+  try {
+    // 深拷贝避免污染真实宿主
+    const item = ypClone(fakeHost);
+    // 放入临时器灵
+    item.ling = ypPreviewSpirit(k, hi, base);
+    // 武器需要基伤字段，缺失时补 0，避免官方函数访问 undefined
+    if (item.t === 'weapon') item.ling.base = { min: item.min || 0, max: item.max || 0 };
+    // 重算装备词条
+    yaoItemFix(item);
+    // 找到目标词条；特殊词条不产生普通 aff
+    const aff = (item.aff || []).find(x => x && x.k === k);
+    // 返回数值
+    return aff && Number.isFinite(+aff.v) ? { v: +aff.v, ilvl: item.ilvl || fakeHost.ilvl || 100 } : null;
+  } catch (e) {
+    // 构造装备不完整时可能抛错，交给下一条公式路径
+    return null;
+  }
+}
+// 单词条入器预览：官方入器重算 → 官方 yaoLine → 内置公式
+function ypAffPreviewOne(k, hi, base, host) {
+  // 先走最贴近游戏真实装备的路径
+  const fixed = ypAffByItemFix(k, hi, base, host);
+  // 成功就直接用
+  if (fixed) return fixed;
+  // 装备等级：宿主实际 ilvl 优先，否则用 100 级标准值
+  const ilvl = host && Number.isFinite(+host.ilvl) ? +host.ilvl : 100;
+  // 官方逐行公式
+  if (typeof yaoLine === 'function') {
+    try {
+      // 当前底子或标准资质成长
+      const L = base || { apt: [1000, 1000, 1000], g: 1 };
+      // 计算
+      const line = yaoLine({ k, hi: hi ? 1 : 0 }, L, ilvl);
+      // 有效才返回
+      if (line && Number.isFinite(+line.v)) return { v: +line.v, ilvl };
+    } catch (e) { /* 继续走内置公式 */ }
+  }
+  // 内置公式兜底
+  const fb = ypAffLineFallback(k, hi, base, ilvl);
+  // 返回
+  return fb ? { v: fb.v, ilvl } : null;
+}
+// 词条效果说明：特殊词条显示机制，普通灵技显示官方口径的入器预计数值
+function ypEntryEffect(k, base0, host0) {
+  // 特殊词条优先用游戏机制描述
+  if (ypIsMi(k)) {
+    // 游戏描述函数存在时直接复用
+    if (typeof yaoMiDesc === 'function') {
+      try {
+        // 取描述
+        const desc = yaoMiDesc(k);
+        // 有描述就返回；没有时继续尝试普通 AFF 文案
+        if (desc) return desc;
+      } catch (e) { /* 继续尝试其它来源 */ }
+    }
+    // 特殊词条没有通用数值公式，不能编造伤害数字
+    return '特殊词条：按游戏内机制生效，无数值化的入器属性预览';
+  }
+  // 普通灵技定义未就绪时给出明确提示，避免空白让人误以为没有效果
+  if (typeof AFF === 'undefined' || !AFF || !AFF[k]) return '暂时读不到词条定义（游戏数据尚未加载）';
+  // 当前底子：显式传 null 表示故意不使用底子
+  const base = base0 === undefined && typeof ypBase === 'function' ? ypBase() : base0;
+  // 当前宿主：用于官方入器重算与真实装备等级
+  let host = host0;
+  // 未显式传宿主时读取方案页已选宿主
+  if (host0 === undefined && typeof YP !== 'undefined' && YP.hostId && typeof yaoFind === 'function') {
+    try { host = yaoFind(YP.hostId); } catch (e) { host = null; }
+  }
+  // 预览普通 / 高级两档
+  const lo = ypAffPreviewOne(k, 0, base, host);
+  // 高级档
+  const hi = ypAffPreviewOne(k, 1, base, host);
+  // 强化 +15 倍率
+  const plusM = typeof ypPlusM === 'function' ? ypPlusM(15) : 2.2;
+  // 结果行
+  const lines = [];
+  // 两档都算不出来时才退回文字描述
+  if (!lo && !hi) {
+    // 游戏文字描述（若当前版本提供）
+    const desc = AFF[k].d || AFF[k].desc;
+    // 有描述就显示
+    if (desc) lines.push(desc);
+    // 明确说明数值不可用
+    lines.push('这条词条没有可估算的数值，按游戏内实际效果生效');
+    // 返回
+    return lines.join('\n');
+  }
+  // 词条名：官方装备提示是“数值 + 词条名”，悬停首行也明确到具体属性
+  const name = typeof ypKn === 'function' ? ypKn(k) : ((AFF[k] && AFF[k].n) || k);
+  // 入器裸值
+  lines.push(`${name} · 入器预估：普通 ${lo ? ypAffNumText(k, lo.v) : '—'} / 高级 ${hi ? ypAffNumText(k, hi.v) : '—'}`);
+  // +15 后数值
+  lines.push(`${name} · 强化 +15：普通 ${lo ? ypAffNumText(k, lo.v * plusM) : '—'} / 高级 ${hi ? ypAffNumText(k, hi.v * plusM) : '—'}`);
+  // 估算基准
+  lines.push(`基准：ilvl ${(lo || hi).ilvl || 100}，${host ? '当前宿主' : '未选宿主'}；${base ? '沿用当前底子资质 / 成长' : '标准资质 1000 / 成长 1.0'}`);
+  // 返回
+  return lines.join('\n');
+}
 // 残页家族名（化 / 契 / 变 / 诀），给搜索用；诀本身是词条目标（x:j.时机.术），只是写的时候走 yaoJuePage
 function ypFamName(k) {
   // 诀
@@ -893,11 +1053,6 @@ function ypAptExpParts(apt, mateApt) {
     // 当前 → 期望·期望系数（顶格标记）
     return `${nm[i]} ${a[i] || 0}→${v}·${ypAptF(v).toFixed(3)}(${tag})`;
   });
-}
-// 资质分段渲染：每维一个不可断行的小块，块间用竖线分隔，外层可整块换行
-function ypAptSpans(parts) {
-  // 逐段包 span
-  return (parts || []).map(p => `<span style="display:inline-block;white-space:nowrap">${ypEsc(p)}</span>`).join('<span style="color:#5b5668">|</span>');
 }
 // 分项得分一行：资质项 · 成长项 · 综合（综合取排序用的同一个 ypMateScore）
 function ypScoreLine(base, mate) {

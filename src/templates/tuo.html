@@ -1,0 +1,69 @@
+<!-- tuo：按视图模块维护；@template 是构建分区标记，不会进入运行时 HTML。 -->
+
+<!-- @template cards-1 -->
+<div class="tuocard${cls}${picked ? ' sel' : ''}" data-yp="tuosel" data-v="${ypEsc(lg.id)}" title="${ypEsc(tip)}">
+      <div class="t">${ypEsc(ypItemLabel(lg))}<span class="tag">${ypTuoTier(lg)}</span></div>
+      <div class="d">获得：<b>${ypEsc(an)}</b>${ad ? ' · ' + ypEsc(ad) : ''}</div>
+      <div class="f"><span class="tag ${r.live ? 'ok' : (r.ok ? 'warn' : 'miss')}">${ypEsc(stat)}</span><span class="tag">魂玉 ${ypTuoJade(lg)}</span></div>
+    </div>
+<!-- @endtemplate cards-1 -->
+
+<!-- @template detail-1 -->
+<div class="box ${cls}">
+      <div class="t">已选：${ypEsc(ypItemLabel(lg))}<span class="tag">${ypTuoTier(lg)}</span></div>
+      <div class="d">获得词条：<b>${ypEsc(an)}</b>${ad ? ' —— ' + ypEsc(ad) : ''}</div>
+      <div class="d">消耗：魂玉 ${ypTuoJade(lg)} · 吞掉这件料 · 占 1 个秘技名额 + 1 条词条位。</div>
+      <div class="d">不能刻：<b>${ypEsc(l1 || '无')}</b></div>
+      <div class="d">能刻但不生效：<b>${sel.ok ? ypEsc(l2 || '无') : '—（当前不能刻）'}</b></div>
+      ${armed ? `<div class="row"><span class="hint" style="flex:1">确认后会立即写入游戏，无法撤销</span><button class="btn" data-yp="tuocancel">取消</button><button class="btn pri" data-yp="tuo" data-yp-confirm="tuo" data-v="${ypEsc(lg.id)}"${leftTuo ? ' disabled' : ''}>${leftTuo ? `确认（${leftTuo}s）` : '点击确认拓印'}</button></div>`
+        : (sel.live ? `<div class="row"><span class="hint" style="flex:1">第一次点只进入确认，不会执行</span><button class="btn pri" data-yp="tuo" data-v="${ypEsc(lg.id)}">拓印到「${ypEsc(ypItemLabel(host))}」</button></div>` : '')}
+    </div>
+<!-- @endtemplate detail-1 -->
+
+<!-- @template detail-2 -->
+<div class="box"><div class="d">点上方卡片选择要拓印的料；只有「会生效」的料才显示执行按钮。</div></div>
+<!-- @endtemplate detail-2 -->
+
+<!-- @template hostOpt-1 -->
+<option value="${ypEsc(h.id)}"${h.id === host.id ? ' selected' : ''}>${ypEsc(ypItemLabel(h))} · ${eq} · 灵技 ${ling}/${cap} · 秘技 ${mi}/${miCap}</option>
+<!-- @endtemplate hostOpt-1 -->
+
+<!-- @template noteHtml-1 -->
+<div class="note ${YP.tuoNoteKind}">${ypEsc(YP.tuoNote)}</div>
+<!-- @endtemplate noteHtml-1 -->
+
+<!-- @template seg-1 -->
+<button class="btn${cur === v ? ' pri' : ''}" data-yp="${act}" data-v="${v}"${t ? ` title="${ypEsc(t)}"` : ''}>${n}</button>
+<!-- @endtemplate seg-1 -->
+
+<!-- @template ypTuoPage-1 -->
+<div class="box warn"><div class="t">没有可拓印的目标灵器</div><div class="d">拓印是给「带妖灵的灵器」刻上传奇特效。先给一件灵器入器（植入妖灵），再回来拓印。</div></div>${noteHtml}
+<!-- @endtemplate ypTuoPage-1 -->
+
+<!-- @template ypTuoPage-2 -->
+<div class="box warn"><div class="t">没有可再拓印的目标灵器</div><div class="d">${hostsAll.length} 件带妖灵的灵器都已拓印过或秘技已满（拓印要占 1 个秘技名额，同一件只取第 1 个生效）。</div></div>${noteHtml}
+<!-- @endtemplate ypTuoPage-2 -->
+
+<!-- @template ypTuoPage-3 -->
+<div class="box"><div class="t">没有有材料的目标灵器</div><div class="d">当前背包里没有能刻到这些灵器上的料。</div>
+    <label class="hint" style="display:inline-flex;align-items:center;gap:4px;cursor:pointer"><input type="checkbox" data-yp="tuoonlymat" checked>只显示有材料</label></div>${noteHtml}
+<!-- @endtemplate ypTuoPage-3 -->
+
+<!-- @template ypTuoPage-4 -->
+<div class="tuohead">
+    <div class="row"><span class="nm">目标灵器</span><select data-yp="tuohost">${hostOpt}</select>
+      <label class="hint tuoopt"><input type="checkbox" data-yp="tuoonlymat"${YP.tuoOnlyMat ? ' checked' : ''}>只显示有材料</label></div>
+    <div class="hint">当前：<b>${ypEsc(ypItemLabel(host))}</b> · ${hostEq ? '已装备（可生效）' : '未装备（不会生效）'} · 灵技 ${hostLing}/${hostCap} · 秘技 ${hostMi}/${miCap}${hostHideN || matHideN ? ` · 已隐藏 ${hostHideN} 件已拓印/满秘技${matHideN ? `、${matHideN} 件无材料` : ''}` : ''}</div>
+    <div class="hint tuo-rule">拓印会吞料并占 1 个秘技名额 + 1 条词条位；同一件只取第 1 个生效，未生效也会扣魂玉。</div>
+    ${noteHtml}
+  </div>
+  <div class="tuobar">
+    <span class="nm">档位</span>${seg([['all', '全部'], ['anc', '上古'], ['primal', '太古']], YP.tuoTier, 'tuotier')}
+    <span class="nm">状态</span>${seg([['all', '全部'], ['ok', '可拓印'], ['no', '不可']], YP.tuoState, 'tuostate')}
+    <span class="nm">排序</span>${seg([['jade', '魂玉↑', '按魂玉消耗从低到高（默认）'], ['tier', '档位', '太古在前'], ['name', '按词条名', '按获得的词条名排序；再点一次恢复魂玉排序']], YP.tuoSort, 'tuosort')}
+  </div>
+  <div class="hint">共 ${all.length} 件料：能刻 <b>${fitN}</b>，会生效 <b>${liveN}</b>；点卡片看详情。</div>
+  ${ypTuoCubeBad() ? '<div class="hint" style="color:#f0d070">⚠ 魔盒里有无法识别的部件，魔盒内的同名拓印冲突可能无法判断；请以游戏原生拓印界面为准。</div>' : ''}
+  ${cards ? `<div class="tuogrid">${cards}</div>` : `<div class="box"><div class="d">${all.length ? '当前筛选下没有符合条件的料。' : '背包里没有可拓印的上古 / 太古传奇。'}</div></div>`}
+  ${detail}
+<!-- @endtemplate ypTuoPage-4 -->

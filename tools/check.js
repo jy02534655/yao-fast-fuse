@@ -6,6 +6,7 @@ const path = require('path');
 // acorn 由 terser 的依赖带进来（package.json 已显式声明），这里直接复用，避免再引一套解析器
 const acorn = require('acorn');
 const { execFileSync } = require('child_process');
+const { injectTemplates } = require('./template-store');
 
 // 仓库根目录
 const ROOT = path.resolve(__dirname, '..');
@@ -27,6 +28,12 @@ const FUSE_TEST = path.join(ROOT, 'tools', 'test-fuse-loop.js');
 const BASE_TEST = path.join(ROOT, 'tools', 'test-base-entry.js');
 // 秘境层数口径回归用例
 const RIFT_TEST = path.join(ROOT, 'tools', 'test-rift-floor.js');
+// 毕业容量与收藏交互回归用例
+const GRAD_TEST = path.join(ROOT, 'tools', 'test-grad-capacity.js');
+// 词条悬停数值预览回归用例
+const PREVIEW_TEST = path.join(ROOT, 'tools', 'test-entry-preview.js');
+// HTML 模板分层与渲染契约回归用例
+const TEMPLATE_TEST = path.join(ROOT, 'tools', 'test-template-contract.js');
 
 // 运行环境 / 游戏侧提供的全局名：源码里不声明，但运行时一定存在
 const RUNTIME_GLOBALS = new Set([
@@ -69,13 +76,20 @@ function readParts() {
   if (!Array.isArray(parts) || !parts.length) throw new Error('src/manifest.json 是空清单');
   // 清单里每个分片必须存在
   parts.forEach(name => {
-    // 不在 src 目录下的名字直接拒绝
-    if (path.basename(name) !== name) throw new Error(`manifest 里出现非法分片名：${name}`);
+    // 只允许 src 内的相对路径，禁止绝对路径与跳出 src
+    if (path.isAbsolute(name) || name.split(/[\\/]/).includes('..')) throw new Error(`manifest 里出现非法分片名：${name}`);
     // 缺文件直接失败
     if (!fs.existsSync(path.join(SRC_DIR, name))) throw new Error(`缺少源码片段：src/${name}`);
   });
-  // 目录里实际存在的分片
-  const actual = fs.readdirSync(SRC_DIR).filter(n => n.endsWith('.js'));
+  // 递归列出实际存在的 JS 分片（含 views/）
+  const actual = [];
+  (function listJs(dir, prefix) {
+    fs.readdirSync(dir, { withFileTypes: true }).forEach(ent => {
+      const rel = prefix ? `${prefix}/${ent.name}` : ent.name;
+      if (ent.isDirectory()) return listJs(path.join(dir, ent.name), rel);
+      if (ent.isFile() && ent.name.endsWith('.js')) actual.push(rel);
+    });
+  })(SRC_DIR, '');
   // 漏登记的分片会让源码静默不参与构建
   const missing = actual.filter(n => !parts.includes(n));
   // 有漏登记就失败
@@ -88,12 +102,13 @@ function readParts() {
   return parts;
 }
 
-// 拼装源码：顺序与 tools/build.js 完全一致
+// 拼装源码：顺序与 tools/build.js 完全一致；测试环境把 CSS 占位替换为空样式
 function bundle(parts) {
   // 逐片读取
   const texts = parts.map(name => fs.readFileSync(path.join(SRC_DIR, name), 'utf8'));
-  // 用换行拼接，保留分片边界
-  return texts.join('\n');
+  // 用换行拼接，保留分片边界；先注入 HTML，再注入 CSS
+  const code = injectTemplates(texts.join('\n'), SRC_DIR);
+  return code.replace("'__YP_UI_CSS__'", '`' + fs.readFileSync(path.join(SRC_DIR, 'ui.css'), 'utf8').replace(/\\/g, '\\\\').replace(/`/g, '\\`').replace(/\$\{/g, '\\${') + '`');
 }
 
 // 语法检查：把拼装结果写到临时文件后交给 node --check
@@ -278,10 +293,10 @@ function checkUndefined(src) {
   console.log('  未声明标识符 0 个');
 }
 
-// 跑回归用例：炼妖批量循环 + 底子入口 + 秘境层数
+// 跑回归用例：炼妖批量循环 + 底子入口 + 秘境层数 + 毕业容量
 function checkRegressionTests() {
   // 逐个用例执行
-  [FUSE_TEST, BASE_TEST, RIFT_TEST].forEach(test => {
+  [FUSE_TEST, BASE_TEST, RIFT_TEST, GRAD_TEST, PREVIEW_TEST, TEMPLATE_TEST].forEach(test => {
     // 用例缺失说明门禁不完整
     if (!fs.existsSync(test)) return fail(`缺少回归用例 ${path.relative(ROOT, test)}`);
     // 用子进程跑，失败时把输出带出来
@@ -320,16 +335,26 @@ function checkDist(srcMarks) {
   }
   // 产物文本
   const out = fs.readFileSync(DIST_LATE, 'utf8');
-  // 产物版本：优先读 dist/mod.json，缺了就退回根目录的 mod.json
-  const distVer = fs.existsSync(DIST_MOD_JSON) ? JSON.parse(fs.readFileSync(DIST_MOD_JSON, 'utf8')).version : JSON.parse(fs.readFileSync(MOD_JSON, 'utf8')).version;
-  // 产物里必须能找到版本字符串
-  if (!out.includes(distVer) && !out.includes(`'${distVer}'`) && !out.includes(`"${distVer}"`)) fail(`dist/late.js 里找不到版本字符串 ${distVer}`);
+  // 源码与根 mod.json 的当前版本
+  const expectedVer = JSON.parse(fs.readFileSync(MOD_JSON, 'utf8')).version;
+  // dist/mod.json 必须存在且与当前版本一致，不能回退用根版本掩盖过期产物
+  if (!fs.existsSync(DIST_MOD_JSON)) {
+    // 缺少清单直接判为产物不完整
+    fail('dist/mod.json 不存在，产物不完整');
+  } else {
+    // 读取产物清单版本
+    const distModVer = JSON.parse(fs.readFileSync(DIST_MOD_JSON, 'utf8')).version;
+    // 与当前源码版本比较
+    if (distModVer !== expectedVer) fail(`dist/mod.json 版本 ${distModVer} 与源码 ${expectedVer} 不一致，请重新构建`);
+  }
+  // 压缩后的 late.js 也必须包含当前版本，防止只复制了新 mod.json
+  if (!out.includes(`"${expectedVer}"`) && !out.includes(`'${expectedVer}'`)) fail(`dist/late.js 里找不到当前版本 ${expectedVer}，产物过期`);
   // data-yp= 数量必须与源码一致（压缩不能改字符串）
   const outMarks = countOf(out, 'data-yp=');
   // 不一致说明产物不是由当前源码构建
   if (outMarks !== srcMarks) fail(`dist/late.js 的 data-yp= 数量 ${outMarks} 与源码 ${srcMarks} 不一致，产物过期`);
   // 全部通过
-  console.log(`  dist/late.js 核对通过：语法、版本 ${distVer}、data-yp= ${outMarks} 处`);
+  console.log(`  dist/late.js 核对通过：语法、当前版本 ${expectedVer}、data-yp= ${outMarks} 处`);
 }
 
 // 主流程：拼装 → 语法 → 自检 → 回归 →（有 dist 时）产物核对

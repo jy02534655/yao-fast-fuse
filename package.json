@@ -7,6 +7,7 @@
     "build": "node tools/build.js",
     "build:dev": "node tools/build.js --no-minify",
     "check": "node tools/check.js",
+    "audit:templates": "node tools/template-audit.js",
     "deploy": "node tools/deploy.js"
   },
   "devDependencies": {

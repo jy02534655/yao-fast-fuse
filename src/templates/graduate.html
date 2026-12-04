@@ -1,0 +1,138 @@
+<!-- graduate：按视图模块维护；@template 是构建分区标记，不会进入运行时 HTML。 -->
+
+<!-- @template cleanHint-1 -->
+<div class="hint" style="color:#f0d070">当前底子有 ${bj.junk} 条非目标词条（杂秘技 ${bj.mi} / 杂灵技 ${bj.ling}）；「${ypEsc(yaoName(ca.best))}」${ca.bestTier === 0 ? '档位更优（带目标秘技）' : (ca.bestTier === 1 ? '档位更优（无秘技）' : '更干净')}，<button class="btn" data-yp="basepick" data-v="${ypEsc(ca.best.id)}">换底子</button></div>
+<!-- @endtemplate cleanHint-1 -->
+
+<!-- @template row-1 -->
+<div class="row" style="align-items:flex-start;gap:6px;padding:2px 0">
+    <span class="tag${it.hard ? ' miss' : ''}">${ypEsc(ph[it.phase] || '准备')}</span>
+    <span style="flex:1"><b>${ypEsc(it.title)}</b><br><small class="hint">${ypEsc(it.detail || '')}</small></span>
+    ${it.act ? `<button class="btn" data-yp="farm" data-v="${ypEsc(it.act)}">${ypEsc(it.actLabel || '去刷')}</button>` : ''}
+  </div>
+<!-- @endtemplate row-1 -->
+
+<!-- @template rows-1 -->
+<div class="kv"><span>${ypEsc(g.name)} · ${g.floor}+ 层</span><b>${g.names.map(ypEsc).join('、')}</b></div>
+<!-- @endtemplate rows-1 -->
+
+<!-- @template ypDropInfoBox-1 -->
+<div class="box" id="yp-dropinfo">
+    <div class="t">词条从哪来（难度 / 层数不决定词条）</div>
+    <div class="hint">· 妖灵自带词条：由种族池 + 品质决定（野生 1-3 条 / 幼灵 2-4 条 / 异色 3-5 条；天生秘技率 10% / 50% / 100%，带秘技的种族首领必带 1 条）；与主线 / 秘境 / 幽冥的难度、层数无关。</div>
+    <div class="hint">· 残页：秘境 / 幽冥的守护者 / 鬼将必掉 2 张普通残页（每张 15% 是朱批），另有 25% 化页 / 5% 契页 / 15% 诀页 / 5% 变页；幽冥每通过一层 30% 普通残页，每 10 层的首领层 100% 掉本区秘技页；主线 / 远征 / 王庭首领只有 10% 化页。深渊誓约的产出绑角色，不掉账号壶里的词条。</div>
+    <div class="hint">· 想稳定拿词条：打秘境 / 幽冥的守护者与首领层（每 10 层），不是在低层主线刷小怪。秘境普通掉落（装备 ilvl / 宝石 / 魂玉 / 稀有率）在 46 层封顶，46 层以上只线性增加深渊结晶与巅峰经验；词条和残页概率不随层数上涨。</div>
+  </div>
+<!-- @endtemplate ypDropInfoBox-1 -->
+
+<!-- @template ypGradBox-1 -->
+<div class="box bad" id="yp-grad">
+    <div class="t">一键毕业：还差 ${hard.length} 项，补齐后即可开跑</div>
+    <div class="d">底子 <b>${ypEsc(yaoName(base))}</b>；计划 ${plan.ling.length} 条已选灵技${plan.qi ? ` + 1 契（${ypEsc(ypKn(plan.qi))}）` : ''} + ${plan.mings.length} 鸣</div>
+    ${hard.map(row).join('')}
+    ${capTx ? `<div class="hint" style="color:#f0d070">${ypEsc(capTx)}</div>` : ''}
+    ${cleanHint}
+    ${soft.length ? `<div class="hint">另外提醒：${soft.map(x => ypEsc(x.title)).join('；')}</div>` : ''}
+    <div class="hint">按上面每项补齐后，点底部「下一步：执行」开始</div>
+  </div>
+<!-- @endtemplate ypGradBox-1 -->
+
+<!-- @template ypGradBox-2 -->
+<div class="box good" id="yp-grad">
+    <div class="t">一键毕业：只写已选词条 → 升高级 → 夺魂补鸣 → 复核入器</div>
+    <div class="d">底子 <b>${ypEsc(yaoName(base))}</b>；计划 ${plan.ling.length} 条已选灵技${plan.qi ? ` + 1 契（${ypEsc(ypKn(plan.qi))}）` : ''} + ${plan.mings.length} 鸣</div>
+    <div class="hint">灵技：${ypEsc(lingTx || '—')}</div>
+    <div class="hint">鸣：${mingTx}</div>
+    ${capTx ? `<div class="hint" style="color:#f0d070">${ypEsc(capTx)}</div>` : ''}
+    ${cleanHint}
+    ${odds.rows.length ? `<div class="hint"${odds.all < .9 ? ' style="color:#f0d070"' : ''}>夺魂成功率约 ${Math.round(odds.all * 100)}%：${odds.rows.map(x => `${ypEsc(ypKn(x.k))} ${Math.round(x.ok * 100)}%（${x.n} 只）`).join(' · ')}</div>` : ''}
+    ${plan.foreignMi.length ? `<div class="hint" style="color:#f0d070">未选旧秘技仍会占格：${plan.foreignMi.map(ypKn).join('、')}；夺魂不会顶替它们</div>` : ''}
+    ${soft.map(row).join('')}
+    <div class="hint">点底部「下一步：执行」开始；按顺序自动跑，可随时停止</div>
+  </div>
+<!-- @endtemplate ypGradBox-2 -->
+
+<!-- @template ypGradProgressBox-1 -->
+<div class="box ${G.phase === 'done' ? (G.stop ? 'bad' : 'good') : ''}" id="yp-grad">
+    <div class="t">一键毕业 · ${ypGradStateTx()}</div>
+    <div class="d">阶段 ${YP_GRAD_PHASE[G.phase] || '—'}；底子 ${ypEsc(G.name || (base ? yaoName(base) : '—'))}</div>
+    <div class="kv"><span>灵技</span><b>${lingDone} / ${G.ling.length}${G.ling.length ? `（高级 ${hiN}）` : ''}</b></div>
+    <div class="kv"><span>契</span><b>${G.qi ? (qiOk ? '已写入' : '待写入') : '未配置'}</b></div>
+    <div class="kv"><span>鸣</span><b>${mingOk} / ${G.mings.length}</b></div>
+    <div class="kv"><span>夺魂</span><b>${G.soulTry} 次 · 成 ${G.soulOk} / 败 ${G.soulFail} · 魂耗 ${G.used.soul}</b></div>
+    <div class="kv"><span>已用残页</span><b>${G.used.pages} 张${G.used.hi ? `（高级 ${G.used.hi}）` : ''}</b></div>
+    <div class="kv"><span>当前条数</span><b>${sk.length} / ${base ? ypCapN(base) : 16}</b></div>
+    ${G.mingFail.length ? `<div class="hint" style="color:#ffb0b0">${G.mingFail.map(x => `${ypEsc(ypKn(x.k))}：${ypEsc(x.why)}`).join('；')}</div>` : ''}
+    ${G.upShort ? `<div class="hint" style="color:#f0d070">有 ${G.upShort} 条灵技缺高级残页，仍是普通</div>` : ''}
+    <div class="row">
+      ${(G.on || G.paused) ? `<button class="btn danger" data-yp="gradstop">停止毕业</button>` : ''}
+      ${G.paused ? `<button class="btn pri" data-yp="gradresume">继续毕业</button>` : ''}
+      ${(G.phase === 'done' && G.result) ? `<button class="btn" data-yp="go" data-v="4">看汇总</button>` : ''}
+    </div>
+  </div>
+<!-- @endtemplate ypGradProgressBox-1 -->
+
+<!-- @template ypGradResultBox-1 -->
+<div class="box ${r.stop ? 'bad' : 'good'}" id="yp-grad">
+    <div class="t">一键毕业汇总${r.stop ? '（未全部完成）' : '（完成）'}</div>
+    <div class="d">底子 ${ypEsc(r.name || '—')}；最终 ${r.total} 条 = 灵技 ${r.lingN}（高级 ${r.lingHi}）+ 契 ${r.qiN} + 鸣 ${r.mingN}</div>
+    <div class="kv"><span>夺魂</span><b>${r.soulTry} 次 · 成功 ${r.soulOk} / 失败 ${r.soulFail} · 消耗魂 ${r.soulUsed} 只</b></div>
+    <div class="kv"><span>残页 / 资源</span><b>残页 ${r.pages} 张${r.pagesHi ? `（高级 ${r.pagesHi}）` : ''} · 魂玉 ${ypNum(r.jade)} · 金币 ${ypNum(r.gold)}</b></div>
+    <div class="kv"><span>鸣</span><b>${r.mings.length ? ypEsc(r.mings.join('、')) : '无'}</b></div>
+    ${r.mingFail.length ? `<div class="kv"><span>未拿到</span><b>${r.mingFail.map(x => `${ypEsc(ypKn(x.k))}（${ypEsc(x.why)}）`).join('；')}</b></div>` : ''}
+    <div class="kv"><span>入器</span><b>${r.imbued ? '已入器：' + ypEsc(r.imbued) : (r.finalOnly ? '未入器（仅记录最终词条，可手动入器）' : '未入器')}</b></div>
+    <div class="kv"><span>产物</span><b>${r.baseAlive ? `${ypEsc(r.baseName || '底子')} · ${r.kept ? '已收藏（炼妖壶 → 壶中 → 筛选「收藏」）' : '未收藏（批量超度 / 自动超度可能会清掉）'}` : (r.imbued ? '已入器，底子已消耗' : '不在壶里（可能已被消耗）')}</b></div>
+    ${r.baseAlive && !r.kept ? `<div class="row"><button class="btn" data-yp="gradkeep" data-v="${ypEsc(r.baseId || '')}">收藏产物（方便找到）</button><button class="btn" data-yp="yaopen">打开炼妖壶</button></div>` : `<div class="row"><button class="btn" data-yp="yaopen">打开炼妖壶（壶中 → 筛选「收藏」）</button></div>`}
+    ${r.stop ? `<div class="hint" style="color:#ffb0b0">停止原因：${ypEsc(r.stop)}</div>` : ''}
+  </div>
+<!-- @endtemplate ypGradResultBox-1 -->
+
+<!-- @template ypRiftBox-1 -->
+<div class="box" id="yp-rift">
+    <div class="t">秘境层数</div>
+    <div class="hint">当前角色最高通过 <b>${info.best}</b> 层（可挑战 <b>${info.max}</b> 层）</div>
+    <div class="hint">推荐层 <b>${info.rec}</b>：${info.why}</div>
+    <div class="hint">建议层取整规则：${recRuleTx}；手填其他层按普通层 8% 生效，不会被自动改写。</div>
+    <div class="hint">普通掉落（装备 ilvl / 宝石 / 魂玉 / 稀有率）在 <b>${info.cap}</b> 层封顶；再高只增加深渊结晶 / 巅峰经验（王庭碎片到 85 层封顶）。想刷这些再手填更高层（当前可填 ${info.max}）。</div>
+    ${low ? `<div class="hint" style="color:#ff8a8a">目标界要 ${info.gate} 层，当前最高只能进 ${info.max} 层；先把秘境纪录推上去</div>` : ''}
+    <div class="row"><span class="nm">默认层数</span><input data-yp="riftfloor" type="number" min="0" max="999" step="10" style="width:5em" value="${YP.riftFloor}" title="逢十层神兽刷新率 25%、普通层 8%；可手填任意层，不会自动改成别的值"><span class="hint">0 = 自动推荐</span></div>
+    <div class="hint">${curTx}</div>
+    ${offGate ? `<div class="hint" style="color:#ffcf6a">${cur} 层不是逢十层：随机神兽刷新率 8%（逢十 25%）。但心愿满后，任意 ≥ 目标界起始层的守护者仍必出心愿神兽，不影响定向许愿；最近的逢十层 ${gateNear}${gateHi > info.max ? `（${gateHi} 层还进不去，当前可挑战 ${info.max} 层）` : ''}。</div>` : ''}
+    <div class="hint">手填 = 手动覆盖：高于推荐层就按手填；低于目标界起始层会被抬到起始层，避免神兽根本不出现；超过可挑战上限按上限算；非逢十层保留原值，不会自动取整。</div>
+    ${rows ? `<details><summary class="hint">每个神兽的起始层 / 许愿生效层（固定数据）</summary>${rows}
+      <div class="hint">这些层都是该界最低的逢十层：神兽刷新率 25%（普通层 8%）；许愿也只在 ≥ 该层生效。起点之后每 10 层同样是 25%，但目标界权重不会更高，且怪物更强。</div>
+    </details>` : ''}
+  </div>
+<!-- @endtemplate ypRiftBox-1 -->
+
+<!-- @template ypUltraBox-1 -->
+<div class="box" id="yp-ultra">
+    <div class="t">终焉本自动循环</div>
+    <div class="d">自动选最高战力友军：${team}</div>
+    <div class="row"><span class="nm">轮数</span><input data-yp="ultracount" type="number" min="0" max="999" style="width:5em" value="${U.count}"><span class="hint">0 = 持续到手动停</span></div>
+    <div class="row"><label class="sw"><input type="checkbox" data-yp="ultracontfail"${U.contFail ? ' checked' : ''}>失败也继续（连续 3 轮失败自动停）</label></div>
+    <div class="row"><label class="sw"><input type="checkbox" data-yp="ultraskip"${U.skipStory ? ' checked' : ''}>自动跳过剧情（首通结局保留）</label><span class="hint">关掉后循环遇剧情会等，30 秒不动自动停</span></div>
+    <div class="row" style="flex-wrap:wrap">
+      ${U.on ? `<button class="btn danger" data-yp="ultrastop" title="打完退出：当前这一局打完后停止循环；本周已击败的首领进度保留">打完退出</button><button class="btn danger" data-yp="ultraleave" title="马上退出：立即用官方 ultraLeave 退出本局；放弃本局当前首领奖励，本周已击败的首领进度保留">马上退出</button>` : `<button class="btn pri" data-yp="ultrastart"${pick.party.length < 4 ? ' disabled title="自己 + 3 位可用友军才能开"' : ''}>开始循环</button>`}
+      <button class="btn" data-yp="ultrapen" title="不想自动选人时打开官方墓墙">手动选人</button>
+      <span class="hint">${ypEsc(st)}${U.on ? ` · 已完成 ${U.done} 轮${U.last ? ` · 最近一局${U.last.win ? '胜' : '负'} ${U.last.kills} 首领` : ''}` : ''}</span>
+    </div>
+    ${U.skipped ? `<div class="hint">已自动跳过 ${U.skipped} 次剧情：${U.skipLog.slice(-3).map(ypEsc).join('、')}${U.skipLog.length > 3 ? ' …' : ''}</div>` : ''}
+    <div class="hint">运行中右下角有浮动条；面板内和浮动条都提供「打完退出」「马上退出」，走同一套官方逻辑：打完退出保留本局奖励，马上退出立即用官方 ultraLeave 退出并放弃本局当前首领奖励；两种都保留本周已击败的首领进度。复用官方终焉引擎：首领之间官方自动继续；本模组补「一局打完后自动再开一局」并自动跳过剧情；首通结局与刻名会停下，保留给玩家看。</div>
+  </div>
+<!-- @endtemplate ypUltraBox-1 -->
+
+<!-- @template ypUltraFloat-1 -->
+<div style="color:#b9b5c8;font-size:12px;line-height:1.45">终焉循环已停止${ypEsc(why)}</div>
+<!-- @endtemplate ypUltraFloat-1 -->
+
+<!-- @template ypUltraFloat-2 -->
+<div style="color:#f0d070;font-weight:600">终焉自动循环 · 第 ${U.done + 1} 轮${U.count ? ` / ${U.count}` : ''} · 失败连击 ${U.fail}</div>
+    <div style="color:#b9b5c8">${ypEsc(main)}</div>
+    ${grad ? `<div style="color:#9fc6ff;font-size:11px">${ypEsc(grad)}</div>` : ''}
+    ${skip ? `<div style="color:#8d88a0;font-size:11px">${ypEsc(skip)}</div>` : ''}
+    <div style="display:flex;gap:6px;flex-wrap:wrap">
+      <button data-ultra-stop="1"${stopDis} style="background:#2a2735;border:1px solid #5a556e;color:#e6e3ee;border-radius:7px;padding:5px 9px;cursor:pointer;font:inherit${U.stopReq ? ';opacity:.55' : ''}" title="打完退出：当前这一局打完后停止循环；本周已击败的首领进度保留">${stopTx}</button>
+      <button data-ultra-leave="1" style="background:#7a2a35;border:1px solid #c46a76;color:#fff;border-radius:7px;padding:5px 9px;cursor:pointer;font:inherit" title="马上退出：立即用官方 ultraLeave 退出本局；放弃本局当前首领奖励，本周已击败的首领进度保留">马上退出</button>
+    </div>
+<!-- @endtemplate ypUltraFloat-2 -->

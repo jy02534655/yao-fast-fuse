@@ -6,10 +6,10 @@ const vm = require('vm');
 
 // 仓库根目录
 const ROOT = path.resolve(__dirname, '..');
-// 片段清单
-const MANIFEST = path.join(ROOT, 'src', 'manifest.json');
+// 共用源码加载器（包含 ui.css 注入）
+const { loadSource } = require('./load-source');
 // 按清单拼装源码
-const src = JSON.parse(fs.readFileSync(MANIFEST, 'utf8')).map(n => fs.readFileSync(path.join(ROOT, 'src', n), 'utf8')).join('\n');
+const src = loadSource();
 // 沙箱：没有 document，ypInit 会直接早退
 const ctx = { console, setTimeout, clearTimeout, setInterval: () => 1, clearInterval: () => {}, localStorage: { getItem: () => null, setItem: () => {} }, A: { yao: {} }, S: {} };
 // 建上下文

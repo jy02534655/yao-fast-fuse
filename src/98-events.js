@@ -12,6 +12,8 @@ function ypTargetChanged() {
   for (const k of [...YP.hiSet]) if (!YP.targets.has(k)) YP.hiSet.delete(k);
   // 旧模拟与二次确认态一并作废
   YP.mc = null; YP.mcKey = ''; YP.arm = '';
+  // 一键毕业的资源确认也不能沿用到新目标 / 新底子
+  if (YP.grad) { YP.grad.gradAsk = false; YP.grad.gradAskKey = ''; }
 }
 // 把选择器草稿写回目标：新增项不写档位集，让它跟随全局默认；删除时清掉残留
 function ypTargetApply(next) {
@@ -150,7 +152,7 @@ function ypTipInit() {
   // id
   t.id = 'ypht';
   // 固定定位 + 视口坐标；pointer-events 关掉避免挡住点击
-  t.style.cssText = 'position:fixed;z-index:2147483000;display:none;padding:8px 10px;border-radius:8px;background:#252232;border:1px solid #4a455e;color:#ddd9e8;font:12px/1.5 "Microsoft YaHei",sans-serif;box-shadow:0 6px 18px rgba(0,0,0,.45);white-space:pre-line;word-break:break-word;pointer-events:none';
+  t.style.cssText = 'position:fixed;z-index:2147483000;display:none;padding:8px 10px;border-radius:8px;background:#252232;border:1px solid #4a455e;color:#ddd9e8;font-family:inherit;font-size:11px;line-height:1.45;max-width:380px;box-shadow:0 6px 18px rgba(0,0,0,.45);white-space:pre-line;word-break:break-word;pointer-events:none';
   // 挂到 body
   document.body.appendChild(t);
 }
@@ -168,8 +170,8 @@ function ypTipShow(el) {
   t.textContent = txt;
   // 先显示再量尺寸
   t.style.display = 'block';
-  // 最大宽度
-  t.style.maxWidth = Math.min(320, window.innerWidth - 16) + 'px';
+  // 最大宽度：给特殊技能的多行机制说明留出空间
+  t.style.maxWidth = Math.min(380, window.innerWidth - 16) + 'px';
   // 尺寸
   const tw = t.offsetWidth, th = t.offsetHeight;
   // 锚点（视口坐标，已包含 zoom 后的实际位置）
@@ -351,10 +353,12 @@ function ypClickTarget(act, v, el) {
     case 'picktoggle': {
       // 草稿
       const pd = YP.picker.draft;
-      // 切换
-      if (pd.has(v)) pd.delete(v); else if (ypTgtCanAdd(pd, v)) pd.add(v);
-      // 就地更新标签选中态
-      if (el && el.classList) el.classList.toggle('on', pd.has(v));
+      // 已选中的卡片始终允许取消；未选中且名额已满时真实拦截点击
+      if (!pd.has(v) && !ypTgtCanAdd(pd, v)) return true;
+      // 切换选中状态
+      if (pd.has(v)) pd.delete(v); else pd.add(v);
+      // 同步整个列表的 on / dis / aria-disabled / data-tip，避免灰化与实际可点不一致
+      ypPickRefreshCards();
       // 更新标题栏的已选摘要
       const cnt = document.querySelector('[data-yp-pickn]');
       // 有就更新
@@ -540,6 +544,15 @@ function ypClickTarget(act, v, el) {
       // 结束
       return true;
     }
+    // 切换是否显示有毕业阻断的其他底子；当前问题底子不受开关影响
+    case 'showunfit': {
+      // 取反并重算下拉选项
+      YP.showUnfitBases = !YP.showUnfitBases;
+      // 重画方案页
+      ypRender();
+      // 结束
+      return true;
+    }
     // 定位到下方底子详细块（不整页回顶）
     case 'basedetail': {
       // 目标块
@@ -552,7 +565,7 @@ function ypClickTarget(act, v, el) {
     // 展开 / 收起「还差哪几条」
     case 'miss': YP.missOpen = !YP.missOpen; ypRender(); return true;
     // 按数值系数切到最高的底子
-    case 'basepick': YP.baseId = v; YP.mateId = null; YP.arm = ''; ypTargetChanged(); ypRender(); return true;
+    case 'basepick': YP.baseId = v; YP.basePinnedId = v; YP.mateId = null; YP.arm = ''; ypTargetChanged(); ypRender(); return true;
     // 展开 / 收起不可行原因
     case 'why': YP.why = !YP.why; ypRender(); return true;
     // 不能开始：切到方案页并定位到不满足的那一项
@@ -622,7 +635,7 @@ function ypClickTarget(act, v, el) {
       // 新底子
       const nb = yaoFind(v);
       // 设为当前底子
-      YP.baseId = v; YP.mateId = null; YP.arm = '';
+      YP.baseId = v; YP.basePinnedId = v; YP.mateId = null; YP.arm = '';
       // 当前目标
       const T = ypT();
       // 已带多少条
@@ -634,7 +647,7 @@ function ypClickTarget(act, v, el) {
         ? '底子已不在壶里：重新选一只'
         : (fit
           ? `已切到底子「${yaoName(nb)}」${nb.keep ? '（收藏）' : ''}：已带 ${hit}/${T.length} 条`
-          : `已切到收藏底子「${yaoName(nb)}」，但它放不下全部目标：减少秘技目标，或接受少写 1 条`);
+          : `已切到收藏底子「${yaoName(nb)}」，但它放不下全部目标：请减少秘技 / 鸣目标，或换一只更干净的底子`);
       // 颜色
       YP.noteKind = !nb ? 'bad' : (fit ? 'good' : 'warn');
       // 重画
@@ -657,26 +670,44 @@ function ypClickPlan(act, v, el) {
   if (act === 'mifarmstart') { ypMiStart(); return true; }
   // 自动凑秘技：手动停止
   if (act === 'mifarmstop') { ypMiStop('手动停止'); return true; }
-  // 从收藏里挑一只最近的半成品当底子
+  // 打开收藏列表：不自动选第一只，也不滚动背景
   if (act === 'favpick') {
-    // 收藏里的非绑定底子（不做格位过滤，玩家可以强行指定）
-    const favList = ypFavBases();
-    // 收藏底子：命中最多的在前
-    const fav = favList[0];
-    // 没有收藏底子
-    if (!fav) { YP.note = '收藏里没有可用底子：先在游戏里收藏一只，或取消种族 / 目标限制'; YP.noteKind = 'warn'; if (YP.open) ypRender(); return true; }
-    // 直接指定
-    YP.baseId = fav.id;
-    // 说明：放不下全部目标时明确提示
-    YP.note = ypBaseFits(fav, ypT())
-      ? `已从收藏选中「${yaoName(fav)}」：点「继续这只」接着写`
-      : `已从收藏选中「${yaoName(fav)}」，但它放不下全部目标：先减少秘技目标，或接受少写 1 条`;
-    // 颜色
-    YP.noteKind = ypBaseFits(fav, ypT()) ? 'good' : 'warn';
+    // 记录展开状态
+    YP.favOpen = true;
+    // 重画弹窗；ypRender 会保留正文滚动位置
+    if (YP.open) ypRender();
+    // 结束
+    return true;
+  }
+  // 关闭收藏列表：保留当前底子
+  if (act === 'favpickclose') {
+    // 收起弹窗
+    YP.favOpen = false;
     // 重画
     if (YP.open) ypRender();
-    // 滚到底子行，确保刚指定的收藏底子看得见
-    ypScrollFix('base');
+    // 结束
+    return true;
+  }
+  // 玩家在收藏列表里明确点了某一只：这时才切换底子
+  if (act === 'favpickone') {
+    // 按 id 找真实妖灵，不信任过期或伪造的选项
+    const fav = yaoFind(v);
+    // 找不到：保留弹窗并提示
+    if (!fav) { YP.note = '这只收藏底子已不在壶里，请重新选择'; YP.noteKind = 'bad'; YP.favOpen = false; ypRender(); return true; }
+    // 切换底子，清理旧材料与二次确认状态
+    YP.baseId = fav.id; YP.basePinnedId = fav.id; YP.mateId = null; YP.arm = '';
+    // 目标没有改变，但后续步骤与方案缓存需要按新底子重算
+    ypTargetChanged();
+    // 收起弹窗
+    YP.favOpen = false;
+    // 容量说明：不再引导“接受少写”
+    YP.note = ypBaseFits(fav, ypT())
+      ? `已选收藏底子「${yaoName(fav)}」，已按它重算方案`
+      : `已选收藏底子「${yaoName(fav)}」，但它放不下全部目标：请看上方槽位预算，减少目标或换一只底子`;
+    // 颜色
+    YP.noteKind = ypBaseFits(fav, ypT()) ? 'good' : 'warn';
+    // 重画；不调用 scrollIntoView，页面保持原来的滚动位置
+    if (YP.open) ypRender();
     // 结束
     return true;
   }
@@ -792,8 +823,10 @@ function ypClickRun(act, v, el) {
         const T = ypT();
         // 已带多少条
         const hit = T.filter(k => ypHit(pick, k, YP.onlyHi)).length;
-        // 设底子
+        // 玩家明确点击继续后才选定该底子，并记录为手动选择
         YP.baseId = pick.id;
+        // 后续目标变化也不能偷偷换成其他底子
+        YP.basePinnedId = pick.id;
         // 回过程页
         YP.step = 3; YP.why = false;
         // 提示
@@ -828,8 +861,10 @@ function ypClickRun(act, v, el) {
       // 恢复目标与开关：目标改过就用当前这一套，并硬卡 12/4 上限
       YP.targets = new Set(ypTgtClip(r.use || r.rec.targets).keep);
       YP.onlyHi = !!r.onlyHi;
-      // 恢复底子
+      // 玩家确认上次记录后恢复底子，并保留明确选择状态
       YP.baseId = r.rec.baseId;
+      // 记录为手动指定，避免被当成自动候选
+      YP.basePinnedId = r.rec.baseId;
       // 回过程页并开跑
       YP.step = 3; YP.why = false;
       YP.note = `续跑：当前已带 ${r.hit}/${r.total} 条`; YP.noteKind = 'good';
@@ -1324,7 +1359,21 @@ function ypChange(e) {
   // 上限
   if (act === 'limit') { YP.limit = +el.value || 200; ypRender(); return; }
   // 底子
-  if (act === 'base') { YP.baseId = el.value; YP.mateId = null; YP.arm = ''; ypTargetChanged(); ypRender(); return; }
+  if (act === 'base') {
+    // 空值表示玩家主动清空选择，不能继续保留旧的手动置顶标记
+    YP.baseId = el.value || null;
+    // 只有真实选中妖灵时才记录手动置顶
+    YP.basePinnedId = el.value || '';
+    // 清掉旧材料与二次确认状态
+    YP.mateId = null;
+    // 旧确认不能沿用到新底子
+    YP.arm = '';
+    // 重算目标相关缓存与毕业确认
+    ypTargetChanged();
+    // 重画
+    ypRender();
+    return;
+  }
   // 宿主
   if (act === 'host') { YP.hostId = el.value; ypRender(); return; }
   // 预设下拉
@@ -1373,35 +1422,6 @@ function ypKey(e) {
   e.stopPropagation();
   // 切换
   ypToggle();
-}
-// 顶栏按钮
-function ypMountBtn() {
-  // 没有顶栏锚点
-  const host = document.getElementById('btnYao');
-  // 没有
-  if (!host || !host.parentNode) return;
-  // 已经有
-  if (document.getElementById('btnYaoPlan')) return;
-  // 建按钮
-  const b = document.createElement('button');
-  // id
-  b.id = 'btnYaoPlan';
-  // 复用顶栏样式
-  b.className = host.className;
-  // 提示
-  b.title = '炼妖方案 (Ctrl+Y)';
-  // 文字图标
-  b.innerHTML = '<span style="display:flex;width:100%;height:100%;align-items:center;justify-content:center;font-size:12px;font-weight:700">策</span>';
-  // 和炼妖壶按钮同步显示状态
-  const sync = () => { b.hidden = host.hidden; };
-  // 先同步一次
-  sync();
-  // 之后跟着炼妖壶按钮变
-  if (typeof MutationObserver === 'function') new MutationObserver(sync).observe(host, { attributes: true, attributeFilter: ['hidden'] });
-  // 点击
-  b.addEventListener('click', () => { if (typeof sfx === 'function') sfx('click'); ypToggle(); });
-  // 插到炼妖壶按钮后面
-  host.parentNode.insertBefore(b, host.nextSibling);
 }
 // 初始化
 // 从配置恢复逐条档位（预设载入与续跑记录在此之后会显式覆盖）
@@ -1499,14 +1519,26 @@ function ypInit() {
     // 点别处关掉固定
     if (YP.tipPin) { YP.tipPin = null; ypTipHide(); }
   }, true);
-  // 悬浮显示（徽标 + 词条选择器里带 data-tip 的行）
+  // 悬浮显示（捕获阶段优先于游戏自身的渲染 / 事件委托，避免目标被重绘后提示不出现）
   document.addEventListener('mouseover', e => {
     // 目标元素
-    const h = e.target && e.target.closest ? (e.target.closest('#yfp .help') || e.target.closest('#yfp [data-tip]')) : null;
+    let h = e.target && e.target.closest ? (e.target.closest('#yfp .help') || e.target.closest('#yfp [data-tip]')) : null;
+    // 原生 select 的 option 在部分系统不触发悬停：未选中的详细原因挂到 select 上，悬停时显示当前选中项
+    if (!h && e.target && e.target.closest && e.target.closest('#yfp #ypfix-base select')) h = e.target.closest('#yfp #ypfix-base select');
     // 没被点击固定才跟随
-    if (h && YP.tipPin !== h) ypTipShow(h);
-  });
-  // 移出隐藏
+    if (h && YP.tipPin !== h) {
+      // 下拉框：读取当前选中 option 的完整提示，而不是 select 自身的短提示
+      if (h.tagName === 'SELECT' && h.selectedOptions && h.selectedOptions[0]) {
+        // 当前选项
+        const opt = h.selectedOptions[0];
+        // 临时把完整原因放到 select 的 data-tip；移开后保留也不影响功能
+        if (opt.getAttribute('data-tip')) h.setAttribute('data-tip', opt.getAttribute('data-tip'));
+      }
+      // 显示
+      ypTipShow(h);
+    }
+  }, true);
+  // 移出隐藏（同样使用捕获阶段，保证游戏重绘卡片时旧浮层能及时收起）
   document.addEventListener('mouseout', e => {
     // 目标元素
     const h = e.target && e.target.closest ? (e.target.closest('#yfp .help') || e.target.closest('#yfp [data-tip]')) : null;
@@ -1518,7 +1550,7 @@ function ypInit() {
     if (to && h.contains(to)) return;
     // 固定的不隐藏
     if (YP.tipPin !== h) ypTipHide();
-  });
+  }, true);
   // 事件委托
   document.addEventListener('click', e => { const r = document.getElementById('yfp'); if (r && r.contains(e.target)) ypClick(e); });
   // 输入

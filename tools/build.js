@@ -5,6 +5,7 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
+const { injectTemplates } = require('./template-store');
 
 // 仓库根目录
 const ROOT = path.resolve(__dirname, '..');
@@ -177,6 +178,8 @@ function main() {
   if (!Array.isArray(parts) || !parts.length) throw new Error('src/manifest.json 是空清单');
   // 逐段读取源码
   const texts = parts.map(name => {
+    // 只允许 src 内的相对路径，禁止绝对路径与目录穿越
+    if (path.isAbsolute(name) || name.split(/[\\/]/).includes('..')) throw new Error(`manifest 里出现非法分片名：${name}`);
     // 片段绝对路径
     const file = path.join(SRC_DIR, name);
     // 片段必须存在
@@ -187,8 +190,20 @@ function main() {
     return text.endsWith('\n') ? text : text + '\n';
   });
   // 拼接成完整脚本
-  const code = texts.join('');
-  // 源码体积与行数，用于体积对照
+  let code = texts.join('');
+  // 将独立 .html 分片注入对应视图函数；${...} 仍在原作用域求值
+  code = injectTemplates(code, SRC_DIR);
+  // 读取独立样式表并转义为 JS 模板字符串内容，构建时注入唯一占位符
+  const cssPath = path.join(SRC_DIR, 'ui.css');
+  // 样式文件必须存在，避免发布出无样式面板
+  if (!fs.existsSync(cssPath)) throw new Error('缺少源码样式：src/ui.css');
+  // 反引号与 ${ 必须转义，否则会提前结束 JS 模板或被当成表达式
+  const css = fs.readFileSync(cssPath, 'utf8').replace(/\\/g, '\\\\').replace(/`/g, '\\`').replace(/\$\{/g, '\\${');
+  // 占位符必须恰好出现一次，防止重复声明或漏注入
+  if (code.split("'__YP_UI_CSS__'").length - 1 !== 1) throw new Error('YP_UI_CSS 占位符数量不是 1');
+  // 注入样式文本（保留换行，便于未压缩调试）
+  code = code.replace("'__YP_UI_CSS__'", '`' + css + '`');
+  // 源码体积与行数（含样式），用于体积对照
   const srcLen = Buffer.byteLength(code, 'utf8');
   const srcLines = countOf(code, '\n');
   // 源码版本号：压缩后变量名会被改名，必须在压缩前取值

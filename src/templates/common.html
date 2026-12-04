@@ -1,0 +1,144 @@
+<!-- common：按视图模块维护；@template 是构建分区标记，不会进入运行时 HTML。 -->
+
+<!-- @template bulk-1 -->
+<div class="row"><button class="btn" data-yp="selfapply">一键应用（只降档，不动目标）</button></div>
+<!-- @endtemplate bulk-1 -->
+
+<!-- @template keyLine-1 -->
+<div class="hint">秘境钥匙：${keys} 把；${keyBuyTx}</div>
+<!-- @endtemplate keyLine-1 -->
+
+<!-- @template miss-1 -->
+<div class="hint">还缺：${res.missing.map(k => ypTag(k, 'miss')).join('')}</div>
+<!-- @endtemplate miss-1 -->
+
+<!-- @template pageLine-1 -->
+<div class="hint">页缺口：${p.pageShort.map(x => `${x.tier ? '高级' : '普通'}·${ypEsc(ypPageName(x.pk))} 缺 ${x.lack}`).join('、')}</div>
+<!-- @endtemplate pageLine-1 -->
+
+<!-- @template pvLine-1 -->
+<div class="hint">按宿主 ilvl ${host.ilvl || 1} 预计：${pv.slice(0, 4).map(x => `${ypEsc(ypKn(x.k))} +${ypV1(x.v)}`).join(' · ')}</div>
+<!-- @endtemplate pvLine-1 -->
+
+<!-- @template rep-1 -->
+<div class="hint">上次：${ypEsc(M.report.reason)} · ${M.report.runs} 次 · ${M.report.met ? '已凑齐' : '未凑齐'}${M.report.buyKeys ? ` · 自动买钥匙 ${M.report.buyKeys} 把 / ${M.report.buySouls} 魂` : ''}${capHit ? '（已到尝试上限；重试会从 0 次重新计数）' : ''}</div>
+<!-- @endtemplate rep-1 -->
+
+<!-- @template rows-1 -->
+<tr><td>${h.serial}</td><td>${ypKind(h.kind)}</td><td>${h.matched ? '✓' : ''}</td><td>${sum}</td></tr>
+<!-- @endtemplate rows-1 -->
+
+<!-- @template rows-10 -->
+<button class="btn" data-yp="selfdown" data-i="${ypEsc(it.id)}">把 ${it.keys.length} 条降为普通</button>
+<!-- @endtemplate rows-10 -->
+
+<!-- @template rows-11 -->
+<span class="hint">可用上面「取消种族过滤 / 品阶 / 资质」逐项放宽</span>
+<!-- @endtemplate rows-11 -->
+
+<!-- @template rows-12 -->
+<div class="row" style="gap:8px;align-items:center"><span>${it.level === 'block' ? '⛔' : '⚠'} ${ypEsc(it.text)}</span>${act}</div>
+<!-- @endtemplate rows-12 -->
+
+<!-- @template rows-2 -->
+<button class="btn" data-yp="selfrm" data-k="${ypEsc(it.key)}">移除「${ypEsc(ypKn(it.key))}」（1 条目标）</button>
+<!-- @endtemplate rows-2 -->
+
+<!-- @template rows-3 -->
+<button class="btn" data-yp="selfrace">取消种族过滤（当前：${ypEsc(YP.sp || '不限')}）</button>
+<!-- @endtemplate rows-3 -->
+
+<!-- @template rows-4 -->
+<span class="hint">取消收藏后才能当材料（会被消耗）</span>
+<!-- @endtemplate rows-4 -->
+
+<!-- @template rows-5 -->
+<span class="hint">取消画押后才能当材料</span>
+<!-- @endtemplate rows-5 -->
+
+<!-- @template rows-6 -->
+<span class="hint">誓约妖灵游戏里不允许炼妖</span>
+<!-- @endtemplate rows-6 -->
+
+<!-- @template rows-7 -->
+<span class="hint">魂不能当普通材料；只有鸣能靠夺魂 25% 继承</span>
+<!-- @endtemplate rows-7 -->
+
+<!-- @template rows-8 -->
+<span class="hint">换获取途径：收妖 / 兑换 / 合成</span>
+<!-- @endtemplate rows-8 -->
+
+<!-- @template rows-9 -->
+<span class="hint">放宽品阶 / 资质 / 成长门槛</span>
+<!-- @endtemplate rows-9 -->
+
+<!-- @template ypAptSpans-1 -->
+<span style="display:inline-block;white-space:nowrap">${ypEsc(p)}</span>
+<!-- @endtemplate ypAptSpans-1 -->
+
+<!-- @template ypAptSpans-2 -->
+<span style="color:#5b5668">|</span>
+<!-- @endtemplate ypAptSpans-2 -->
+
+<!-- @template ypCard-1 -->
+<div class="box ${res.matched ? 'good' : 'warn'}" data-yp-result="1">
+    <div class="t">${res.matched ? '✓ 命中目标' : (YP.running ? '上一轮产出' : (res.reason === '本段结束' ? '本段产出' : '本次产出'))}
+      <span class="tag">${kind}</span>
+      <span class="hint" style="float:right">${res.serial ? '第 ' + res.serial + ' 只' : '初始底子'}</span></div>
+    <div class="hint">资质 攻${res.child.apt[0]} 御${res.child.apt[1]} 灵${res.child.apt[2]} · 成长 ${res.child.g.toFixed(3)} · 词条 ${res.child.sk.length} 条</div>
+    <div>${tags}</div>
+    ${miss}
+    ${pvLine}
+    <div class="hint">${ypEsc(res.reason)} · 累计 ${res.attempts} 次 · 魂玉 -${ypNum(res.jadeSpent)} · 金币 -${ypNum(res.goldSpent)}${res.child.lock ? ' · 画押 ' + ypEsc(ypKn(res.child.lock)) : ''}</div>
+  </div>
+<!-- @endtemplate ypCard-1 -->
+
+<!-- @template ypHist-1 -->
+<h3>最近产出</h3><table class="hist"><tr><th>#</th><th>品阶</th><th></th><th>词条</th></tr>${rows}</table>
+<!-- @endtemplate ypHist-1 -->
+
+<!-- @template ypMiBox-1 -->
+<div class="hint">${done ? '✓' : '·'} ${ypEsc(ypKn(k))}：${done ? '壶里已有带这条鸣的魂，可夺魂' : '缺带鸣的魂 · ' + how}</div>
+<!-- @endtemplate ypMiBox-1 -->
+
+<!-- @template ypMiBox-2 -->
+<div class="hint">${has ? '✓' : '·'} ${ypEsc(ypKn(k))}：${has ? '残页已备，可直接写' : '缺秘技页 · 幽冥逢十层区域首领 100% 掉本区随机秘技页'}</div>
+<!-- @endtemplate ypMiBox-2 -->
+
+<!-- @template ypMiBox-3 -->
+<div class="box" id="yp-mi">
+    <div class="t">自动凑齐秘技${M.on ? ' · 运行中' : ''}</div>
+    <div class="hint">只补目标里缺的秘技（秘技页 / 带鸣的魂）；普通残页、高级残页、入器魂玉一律不碰。自动秘境 / 自动幽冥会临时关掉，结束恢复；凑到带鸣的魂只提示，不自动夺魂。</div>
+    <div class="row"><span class="nm">缺口</span><span class="hint">${p.lack.length} 条</span>
+      <button class="btn pri" data-yp="mifarmstart"${M.on || !p.farmN ? ' disabled' : ''}>${btnTx}</button>
+      <button class="btn danger" data-yp="mifarmstop"${M.on ? '' : ' disabled'}>停止</button></div>
+    ${done ? '<div class="hint" style="color:#8fd6a4">当前目标秘技已齐：不用再刷，直接回底部点「下一步：执行」。</div>' : ''}
+    ${rows.join('')}${pageLine}${keyLine}
+    <div class="hint">${M.on ? ypEsc(M.status || '运行中') : (!p.base ? '先选一只底子，再按目标补秘技' : (p.farmN ? `当前可自动补：${p.farmN} 项` : '当前没有可自动补的缺口'))}${M.on ? ` · 已尝试 ${M.runs}/${M.cap} 次` : ''}</div>
+    ${p.manual.length ? `<div class="hint">只能手动：${p.manual.map(k => ypEsc(ypKn(k))).join('、')}</div>` : ''}
+    ${rep}
+  </div>
+<!-- @endtemplate ypMiBox-3 -->
+
+<!-- @template ypPlanRow-1 -->
+<div class="plan${on ? '' : ' off'}"><div class="t"><label class="sw"><input type="checkbox" data-yp="plan" data-v="${id}"${on ? ' checked' : ''}> ${name}</label>${badge}</div><div class="d">${desc}</div></div>
+<!-- @endtemplate ypPlanRow-1 -->
+
+<!-- @template ypSelfLine-1 -->
+<div class="box warn" style="margin:6px 0;padding:6px 8px">
+      <div class="d" style="color:#f0d070"><b>${when}自检自动降档 ${dg.length} 条</b>：${ypEsc(brief)}</div>
+      <div class="row"><button class="btn" data-yp="selfundo" title="把本轮自动降的档全部恢复为高级，然后重新自检">撤销全部降档</button><a data-yp="selfopen" style="cursor:pointer">${YP.selfOpen ? '收起' : '查看'}</a></div>
+    </div>
+<!-- @endtemplate ypSelfLine-1 -->
+
+<!-- @template ypSelfLine-2 -->
+<div class="hint" style="color:#f0d070">${when}自检自动降档 ${dg.length} 条：${ypEsc(brief)}（<a data-yp="selfopen" style="cursor:pointer">${YP.selfOpen ? '收起' : '查看'}</a> · <a data-yp="selfclear" style="cursor:pointer">清除记录</a>）</div>
+<!-- @endtemplate ypSelfLine-2 -->
+
+<!-- @template ypSelfList-1 -->
+<div style="margin:6px 0;padding:8px;border:1px solid #a04040;border-radius:6px">${rows}${bulk}</div>
+<!-- @endtemplate ypSelfList-1 -->
+
+<!-- @template ypTag-1 -->
+<span class="tag ${cls || ''}">${ypEsc(ypKn(k))}${hi ? ' ↑' : ''}</span>
+<!-- @endtemplate ypTag-1 -->

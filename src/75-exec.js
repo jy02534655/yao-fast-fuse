@@ -460,27 +460,6 @@ function ypSelfApply(keys) {
   // 返回
   return n;
 }
-// 自检清单的一行提示：四个页面共用
-function ypSelfLine() {
-  // 记录
-  const dg = YP.selfCheck.downgrades;
-  // 没有记录
-  if (!dg.length) return '';
-  // 本轮 / 上次
-  const when = YP.selfCheck.live ? '本轮' : '上次';
-  // 摘要
-  const brief = dg.slice(0, 3).map(x => `${ypKn(x.k)} ${x.from}→${x.to}`).join('、') + (dg.length > 3 ? ` 等 ${dg.length} 条` : '');
-  // 本轮：黄色横幅 + 撤销全部（上次只给查看 / 清除）
-  if (YP.selfCheck.live) {
-    // 横幅
-    return `<div class="box warn" style="margin:6px 0;padding:6px 8px">
-      <div class="d" style="color:#f0d070"><b>${when}自检自动降档 ${dg.length} 条</b>：${ypEsc(brief)}</div>
-      <div class="row"><button class="btn" data-yp="selfundo" title="把本轮自动降的档全部恢复为高级，然后重新自检">撤销全部降档</button><a data-yp="selfopen" style="cursor:pointer">${YP.selfOpen ? '收起' : '查看'}</a></div>
-    </div>`;
-  }
-  // 输出
-  return `<div class="hint" style="color:#f0d070">${when}自检自动降档 ${dg.length} 条：${ypEsc(brief)}（<a data-yp="selfopen" style="cursor:pointer">${YP.selfOpen ? '收起' : '查看'}</a> · <a data-yp="selfclear" style="cursor:pointer">清除记录</a>）</div>`;
-}
 // 撤销本轮自检的全部自动降档：恢复为高级，再如实报告复检阻断数（不自动再降）
 function ypSelfUndo() {
   // 降档记录
@@ -508,49 +487,6 @@ function ypSelfUndo() {
   YP.noteKind = n ? 'bad' : 'good';
   // 重画
   ypRender();
-}
-// 自检清单
-function ypSelfList() {
-  // 当前问题
-  const list = YP.selfIssues || [];
-  // 收起
-  if (!YP.selfOpen || !list.length) return '';
-  // 逐条
-  const rows = list.map(it => {
-    // 动作
-    let act = '';
-    // 第 2 类：逐条移除
-    if (it.level === 'block' && it.key && it.id.indexOf('dead:') === 0) act = `<button class="btn" data-yp="selfrm" data-k="${ypEsc(it.key)}">移除「${ypEsc(ypKn(it.key))}」（1 条目标）</button>`;
-    // 第 3 类：按真实原因给动作，避免「取消种族过滤」治不了收藏 / 魂 / 画押
-    if (it.level === 'block' && it.key && it.id.indexOf('cover:') === 0) {
-      // 种族 / 五行过滤：一键取消
-      if (it.why === 'race') act = `<button class="btn" data-yp="selfrace">取消种族过滤（当前：${ypEsc(YP.sp || '不限')}）</button>`;
-      // 收藏：不能自动改，提示手动取消
-      else if (it.why === 'keep') act = '<span class="hint">取消收藏后才能当材料（会被消耗）</span>';
-      // 画押
-      else if (it.why === 'lock') act = '<span class="hint">取消画押后才能当材料</span>';
-      // 誓约
-      else if (it.why === 'bind') act = '<span class="hint">誓约妖灵游戏里不允许炼妖</span>';
-      // 魂
-      else if (it.why === 'soul') act = '<span class="hint">魂不能当普通材料；只有鸣能靠夺魂 25% 继承</span>';
-      // 真的没有
-      else if (it.why === 'none') act = '<span class="hint">换获取途径：收妖 / 兑换 / 合成</span>';
-      // 品阶 / 资质 / 成长
-      else act = '<span class="hint">放宽品阶 / 资质 / 成长门槛</span>';
-    }
-    // 第 1 类：只降这一行
-    if (it.level === 'fix') act = `<button class="btn" data-yp="selfdown" data-i="${ypEsc(it.id)}">把 ${it.keys.length} 条降为普通</button>`;
-    // 第 4 类：放宽门槛
-    if (it.id === 'nomate') act = '<span class="hint">可用上面「取消种族过滤 / 品阶 / 资质」逐项放宽</span>';
-    // 行
-    return `<div class="row" style="gap:8px;align-items:center"><span>${it.level === 'block' ? '⛔' : '⚠'} ${ypEsc(it.text)}</span>${act}</div>`;
-  }).join('');
-  // 有阻断、且存在可自动修的部分：给一个「只降档」的批量按钮
-  const anyFix = list.some(x => x.level === 'fix');
-  const anyBlock = list.some(x => x.level === 'block');
-  const bulk = anyFix && anyBlock ? `<div class="row"><button class="btn" data-yp="selfapply">一键应用（只降档，不动目标）</button></div>` : '';
-  // 输出
-  return `<div style="margin:6px 0;padding:8px;border:1px solid #a04040;border-radius:6px">${rows}${bulk}</div>`;
 }
 // 开始前跑一次自检：返回 true 表示被拦住（已切到方案页并展开清单）
 function ypSelfRun(base) {
@@ -596,7 +532,7 @@ function ypStart() {
   // 底子
   const base = ypBase();
   // 没底子
-  if (!base) { YP.note = '壶里没有可当主灵的妖灵'; YP.noteKind = 'bad'; ypRender(); return; }
+  if (!base) { YP.note = '请先在方案页选择一只底子，再开始执行'; YP.noteKind = 'bad'; YP.step = 2; ypRender(); return; }
   // 没目标（可能一条都没勾）
   if (!ypT().length) { YP.note = '先勾至少一条目标词条'; YP.noteKind = 'bad'; YP.step = 1; ypRender(); return; }
   // 目标已达成：直接出达成结果，不再要求勾方案或继续炼

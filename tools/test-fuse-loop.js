@@ -6,10 +6,10 @@ const vm = require('vm');
 
 // 仓库根目录
 const ROOT = path.resolve(__dirname, '..');
-// 片段顺序
-const manifest = JSON.parse(fs.readFileSync(path.join(ROOT, 'src/manifest.json'), 'utf8'));
+// 共用源码加载器（包含 ui.css 注入）
+const { loadSource } = require('./load-source');
 // 拼装源码（与构建同一顺序）
-const src = manifest.map(f => fs.readFileSync(path.join(ROOT, 'src', f), 'utf8')).join('\n');
+const src = loadSource();
 // 最小运行环境：不加载 DOM，ypInit 会直接返回
 const ctx = {
   console, setTimeout, clearTimeout, setInterval: () => 1, clearInterval: () => {},

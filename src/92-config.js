@@ -142,12 +142,19 @@ function ypResumeBest() {
   for (const s of ypBases()) {
     // 魂不能当主灵
     if (ypIsSoul(s)) continue;
-    // 自带非目标秘技：按选材口径直接排除
-    let foreign = false;
-    // 扫一遍底子词条
-    for (const x of (s.sk || [])) if (ypIsMi(x.k) && !set.has(x.k)) { foreign = true; break; }
-    // 排除
-    if (foreign) continue;
+    // 完整毕业评级：残留灵技、未选秘技、总格 / 鸣位不足的对象都不能作为“可继续”推荐
+    // 旧测试环境没有评级函数时，退回原来的非目标秘技过滤，避免推荐逻辑整体失效
+    if (typeof ypBaseGradRating === 'function') {
+      // 评级不通过就跳过；当前已手动选中的问题底子由 ypResumeBar 的当前底子分支单独显示
+      if (!ypBaseGradRating(s).ok) continue;
+    } else {
+      // 兼容路径：自带非目标秘技按选材口径排除
+      let foreign = false;
+      // 扫一遍底子词条
+      for (const x of (s.sk || [])) if (ypIsMi(x.k) && !set.has(x.k)) { foreign = true; break; }
+      // 排除
+      if (foreign) continue;
+    }
     // 命中数与缺口只扫一遍
     let hit = 0;
     // 缺口
@@ -189,6 +196,8 @@ function ypResumeInfo() {
   if (!s) return null;
   // 自带非目标秘技的底子不自动续跑（和选材口径一致）
   if (ypBaseForeignMi(s, YP.targets.size ? [...YP.targets] : rec.targets)) return null;
+  // 完整毕业评级不通过时，也不把上次半成品包装成“可继续”；当前手动选中的问题底子由方案页单独警示
+  if (typeof ypBaseGradRating === 'function' && !ypBaseGradRating(s).ok) return null;
   // 当前目标（可能已被用户改过）
   const cur = [...YP.targets];
   // 上次的目标

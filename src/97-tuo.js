@@ -298,207 +298,20 @@ function ypTuoGo(lgId) {
     ypRender();
   }
 }
-// 拓印页：顶部选目标灵器，中间卡片网格选料，底部固定详情与确认
-function ypTuoPage() {
-  // 操作提示（拓印成功 / 失败都靠它反馈）
-  const noteHtml = YP.tuoNote ? `<div class="note ${YP.tuoNoteKind}">${ypEsc(YP.tuoNote)}</div>` : '';
-  // 全部目标灵器（身上 + 背包里带妖灵的装备）
-  const hostsAll = ypTuoHosts();
-  // 没有灵器
-  if (!hostsAll.length) return `<div class="box warn"><div class="t">没有可拓印的目标灵器</div><div class="d">拓印是给「带妖灵的灵器」刻上传奇特效。先给一件灵器入器（植入妖灵），再回来拓印。</div></div>${noteHtml}`;
-  // 全部料（先算出来，目标过滤要用）
-  const all = ypTuoMats();
-  // 至少还有一件灵器没拓印过、秘技也没满
-  const hosts = hostsAll.filter(h => !ypTuoHostDone(h));
-  // 全都被排除：说明原因，不再显示空下拉（保留刚才的拓印提示）
-  if (!hosts.length) return `<div class="box warn"><div class="t">没有可再拓印的目标灵器</div><div class="d">${hostsAll.length} 件带妖灵的灵器都已拓印过或秘技已满（拓印要占 1 个秘技名额，同一件只取第 1 个生效）。</div></div>${noteHtml}`;
-  // 勾了「只显示有材料」时，再按「至少有 1 件能刻的料」过滤
-  const hostsShow = YP.tuoOnlyMat ? hosts.filter(h => ypTuoHostHasMat(h, all)) : hosts;
-  // 过滤后一件不剩：保留勾选框，方便直接取消过滤
-  if (!hostsShow.length) return `<div class="box"><div class="t">没有有材料的目标灵器</div><div class="d">当前背包里没有能刻到这些灵器上的料。</div>
-    <label class="hint" style="display:inline-flex;align-items:center;gap:4px;cursor:pointer"><input type="checkbox" data-yp="tuoonlymat" checked>只显示有材料</label></div>${noteHtml}`;
-  // 当前目标（记住的目标被过滤掉就落回第一件可选）
-  let host = hostsShow.find(x => x.id === YP.tuoHost);
-  // 兜底第一件
-  if (!host) { host = hostsShow[0]; YP.tuoHost = host.id; }
-  // 目标灵器是否已装备（只有已装备才可能生效）
-  const hostEq = !!ypTuoEquipped(host);
-  // 目标灵器的总条数
-  const hostTotal = (host.ling.sk || []).length;
-  // 秘技数
-  const hostMi = typeof yaoMiCount === 'function' ? yaoMiCount(host.ling) : (host.ling.sk || []).filter(x => ypIsMi(x.k)).length;
-  // 灵技数
-  const hostLing = Math.max(0, hostTotal - hostMi);
-  // 灵技上限
-  const hostCap = typeof yaoLineCap === 'function' ? yaoLineCap(host.ling) : 16;
-  // 当前筛选/排序后的行
-  const rows = ypTuoRows(host);
-  // 已隐藏的灵器数（已拓印过 / 秘技已满）
-  const hostHideN = hostsAll.length - hosts.length;
-  // 勾了「只显示有材料」时，再隐藏没有可刻料的灵器数
-  const matHideN = YP.tuoOnlyMat ? hosts.length - hostsShow.length : 0;
-  // 选中的料不在当前筛选里就清掉，避免详情指向看不见的料
-  if (YP.tuoPick && !rows.some(r => r.lg.id === YP.tuoPick)) { YP.tuoPick = ''; YP.tuoArm = ''; }
-  // 选中的行
-  const sel = rows.find(r => r.lg.id === YP.tuoPick) || null;
-  // 能刻的件数（游戏 yaoTuoCheck 通过）
-  const fitN = all.reduce((n, lg) => n + ((typeof yaoTuoCheck === 'function' && !yaoTuoCheck(host.id, lg.id)) ? 1 : 0), 0);
-  // 能刻且会生效的件数（职业 / 路线 / 装备栏 / 同名 / 占位都通过）
-  const liveN = all.reduce((n, lg) => n + ((typeof yaoTuoCheck === 'function' && !yaoTuoCheck(host.id, lg.id) && !ypTuoLiveWhy(host, lg)) ? 1 : 0), 0);
-  // 秘技上限
-  const miCap = (typeof YAO_MI_MAX !== 'undefined') ? YAO_MI_MAX : 4;
-  // 目标灵器下拉：灵技按游戏口径 = 总条数 - 秘技数，秘技单独显示（只列还能拓印的）
-  const hostOpt = hostsShow.map(h => {
-    // 总条数
-    const total = (h.ling.sk || []).length;
-    // 秘技数
-    const mi = typeof yaoMiCount === 'function' ? yaoMiCount(h.ling) : (h.ling.sk || []).filter(x => ypIsMi(x.k)).length;
-    // 灵技数（游戏卡片口径）
-    const ling = Math.max(0, total - mi);
-    // 灵技上限
-    const cap = typeof yaoLineCap === 'function' ? yaoLineCap(h.ling) : 16;
-    // 是否已装备
-    const eq = ypTuoEquipped(h) ? '已装备' : '背包';
-    // 返回
-    return `<option value="${ypEsc(h.id)}"${h.id === host.id ? ' selected' : ''}>${ypEsc(ypItemLabel(h))} · ${eq} · 灵技 ${ling}/${cap} · 秘技 ${mi}/${miCap}</option>`;
-  }).join('');
-  // 分段按钮（档位 / 状态 / 排序共用；第三项可选 title）
-  const seg = (arr, cur, act) => arr.map(([v, n, t]) => `<button class="btn${cur === v ? ' pri' : ''}" data-yp="${act}" data-v="${v}"${t ? ` title="${ypEsc(t)}"` : ''}>${n}</button>`).join('');
-  // 料卡片网格：整卡只负责选中，执行统一放到底部详情
-  const cards = rows.map(r => {
-    // 料
-    const lg = r.lg;
-    // 是否是当前选中
-    const picked = YP.tuoPick === lg.id;
-    // 将获得的词条名 / 描述
-    const an = ypTuoAffName(lg), ad = ypTuoAffDesc(lg);
-    // L1：能不能刻（游戏 yaoTuoCheck 的结论）
-    const l1 = r.ok ? '' : ypTuoWhyTag(r.why);
-    // L2：能刻的前提下会不会生效
-    const l2 = r.ok ? (r.liveWhy || '') : '';
-    // 状态行以 L1 为准；L1 不通过时不显示 L2 原因
-    const stat = l1 ? `不能刻：${l1}` : (l2 ? `能刻 · ${l2}` : '能刻 · 会生效');
-    // 卡片左侧色条：会生效 good，能刻但不生效 warn，不能刻 bad
-    const cls = r.live ? ' good' : (r.ok ? ' warn' : ' bad');
-    // 悬停提示：状态 + 完整词条（卡片里描述会被省略号截断）
-    const tip = stat + '｜获得：' + an + (ad ? ' · ' + ad : '');
-    // 返回
-    return `<div class="tuocard${cls}${picked ? ' sel' : ''}" data-yp="tuosel" data-v="${ypEsc(lg.id)}" title="${ypEsc(tip)}">
-      <div class="t">${ypEsc(ypItemLabel(lg))}<span class="tag">${ypTuoTier(lg)}</span></div>
-      <div class="d">获得：<b>${ypEsc(an)}</b>${ad ? ' · ' + ypEsc(ad) : ''}</div>
-      <div class="f"><span class="tag ${r.live ? 'ok' : (r.ok ? 'warn' : 'miss')}">${ypEsc(stat)}</span><span class="tag">魂玉 ${ypTuoJade(lg)}</span></div>
-    </div>`;
-  }).join('');
-  // 待确认倒计时（只对当前选中的料有效）
-  const leftTuo = sel && YP.tuoArm === sel.lg.id ? ypArmLeft() : 0;
-  // 底部详情 / 确认区
-  const detail = sel ? (() => {
-    // 料
-    const lg = sel.lg;
-    // 词条预览
-    const an = ypTuoAffName(lg), ad = ypTuoAffDesc(lg);
-    // 是否已进入 3 秒确认
-    const armed = YP.tuoArm === lg.id;
-    // L1：不能刻的原因（空 = 能刻）
-    const l1 = sel.ok ? '' : ypTuoWhyTag(sel.why);
-    // L2：能刻但不生效的原因（空 = 会生效）
-    const l2 = sel.ok ? (sel.liveWhy || '') : '';
-    // 详情配色
-    const cls = sel.live ? 'good' : (sel.ok ? 'warn' : 'bad');
-    // 返回
-    return `<div class="box ${cls}">
-      <div class="t">已选：${ypEsc(ypItemLabel(lg))}<span class="tag">${ypTuoTier(lg)}</span></div>
-      <div class="d">获得词条：<b>${ypEsc(an)}</b>${ad ? ' —— ' + ypEsc(ad) : ''}</div>
-      <div class="d">消耗：魂玉 ${ypTuoJade(lg)} · 吞掉这件料 · 占 1 个秘技名额 + 1 条词条位。</div>
-      <div class="d">不能刻：<b>${ypEsc(l1 || '无')}</b></div>
-      <div class="d">能刻但不生效：<b>${sel.ok ? ypEsc(l2 || '无') : '—（当前不能刻）'}</b></div>
-      ${armed ? `<div class="row"><span class="hint" style="flex:1">确认后会立即写入游戏，无法撤销</span><button class="btn" data-yp="tuocancel">取消</button><button class="btn pri" data-yp="tuo" data-yp-confirm="tuo" data-v="${ypEsc(lg.id)}"${leftTuo ? ' disabled' : ''}>${leftTuo ? `确认（${leftTuo}s）` : '点击确认拓印'}</button></div>`
-        : (sel.live ? `<div class="row"><span class="hint" style="flex:1">第一次点只进入确认，不会执行</span><button class="btn pri" data-yp="tuo" data-v="${ypEsc(lg.id)}">拓印到「${ypEsc(ypItemLabel(host))}」</button></div>` : '')}
-    </div>`;
-  })() : `<div class="box"><div class="d">点上方卡片选择要拓印的料；只有「会生效」的料才显示执行按钮。</div></div>`;
-  // 组合完整页面（紧凑版：目标 + 过滤同一行，说明压成一行小字）
-  return `<div class="tuohead">
-    <div class="row"><span class="nm">目标灵器</span><select data-yp="tuohost">${hostOpt}</select>
-      <label class="hint tuoopt"><input type="checkbox" data-yp="tuoonlymat"${YP.tuoOnlyMat ? ' checked' : ''}>只显示有材料</label></div>
-    <div class="hint">当前：<b>${ypEsc(ypItemLabel(host))}</b> · ${hostEq ? '已装备（可生效）' : '未装备（不会生效）'} · 灵技 ${hostLing}/${hostCap} · 秘技 ${hostMi}/${miCap}${hostHideN || matHideN ? ` · 已隐藏 ${hostHideN} 件已拓印/满秘技${matHideN ? `、${matHideN} 件无材料` : ''}` : ''}</div>
-    <div class="hint tuo-rule">拓印会吞料并占 1 个秘技名额 + 1 条词条位；同一件只取第 1 个生效，未生效也会扣魂玉。</div>
-    ${noteHtml}
-  </div>
-  <div class="tuobar">
-    <span class="nm">档位</span>${seg([['all', '全部'], ['anc', '上古'], ['primal', '太古']], YP.tuoTier, 'tuotier')}
-    <span class="nm">状态</span>${seg([['all', '全部'], ['ok', '可拓印'], ['no', '不可']], YP.tuoState, 'tuostate')}
-    <span class="nm">排序</span>${seg([['jade', '魂玉↑', '按魂玉消耗从低到高（默认）'], ['tier', '档位', '太古在前'], ['name', '按词条名', '按获得的词条名排序；再点一次恢复魂玉排序']], YP.tuoSort, 'tuosort')}
-  </div>
-  <div class="hint">共 ${all.length} 件料：能刻 <b>${fitN}</b>，会生效 <b>${liveN}</b>；点卡片看详情。</div>
-  ${ypTuoCubeBad() ? '<div class="hint" style="color:#f0d070">⚠ 魔盒里有无法识别的部件，魔盒内的同名拓印冲突可能无法判断；请以游戏原生拓印界面为准。</div>' : ''}
-  ${cards ? `<div class="tuogrid">${cards}</div>` : `<div class="box"><div class="d">${all.length ? '当前筛选下没有符合条件的料。' : '背包里没有可拓印的上古 / 太古传奇。'}</div></div>`}
-  ${detail}`;
+// 正文滚动位置按页面分别记忆；busy 占位页较短时不能用它的 0 覆盖原位置
+const ypBodyScrollMem = { key: '', top: 0, busy: false };
+// 当前正文所属页面：步骤页与拓印页分开，切换页面时回到顶部
+function ypBodyViewKey() {
+  // 拓印使用独立键，其余按步骤区分
+  return YP.tuoMode ? 'tuo' : `step${YP.step}`;
 }
-// 整窗渲染
-function ypRender() {
-  // 上膛态与确认态不一致（切页 / 换底子 / 换料 / 重算过）：作废确认，避免过期状态被执行
-  if (YP.confirm) {
-    // 这次确认是否仍然对应当前上膛目标
-    const still = YP.confirm.act === 'tuo' ? (YP.tuoArm === YP.confirm.id) : (YP.arm === YP.confirm.act);
-    // 对不上就清
-    if (!still) ypArmClear();
-  }
-  // 面板外的卖 / 超度 / 领取 / 读档会改壶：浅比较变了才让指纹失效（保住兜底语义，不每次重画都清缓存）
-  ypPotTouch();
-  // 根节点
+// 记录当前正文位置；定向滚动结束后也调用它同步记忆
+function ypRememberBodyTop() {
+  // 根节点与正文容器
   const root = document.getElementById('yfp');
-  // 没建
-  if (!root) return;
-  // 悬浮条模式：只留一条，不挡游戏
-  if (YP.mini && YP.running) {
-    // 根节点标记为 mini：整层点击穿透，只让悬浮条可点
-    root.classList.add('mini');
-    // 只画悬浮条
-    root.innerHTML = `<div class="minibar"><span>炼妖</span><b data-yp-mm></b><span data-yp-pg></span><span class="p" data-yp-progress></span>
-      <button class="btn" data-yp="mini">展开</button>
-      <button class="btn" data-yp="pause">暂停</button>
-      <button class="btn danger" data-yp="stop">停止</button></div>`;
-    // 换成悬浮条后旧的 ? 固定浮层已脱离 DOM，收起，避免悬在游戏画面上
-    if (YP.tipPin && !document.contains(YP.tipPin)) { YP.tipPin = null; ypTipHide(); }
-    // 刷一次进度
-    ypProgress();
-    // 结束
-    return;
-  }
-  // 回到完整面板：去掉 mini 的点击穿透
-  root.classList.remove('mini');
-  // 记录正文滚动位置
-  const body = root.querySelector('.body');
-  // 位置
-  const top = body ? body.scrollTop : 0;
-  // 顶栏右侧只留刷新 / 关闭，不再放提示文字
-  // 步骤按钮（拓印模式只留返回炼妖；炼妖模式四步 + 拓印入口，执行中不显示避免打断）
-  const steps = YP.tuoMode
-    ? `<button class="btn" data-yp="mode" data-v="lian">← 返回炼妖</button>`
-    : [[1, '目标'], [2, '方案'], [3, '过程'], [4, '结果']].map(([v, n]) => `<button class="btn${YP.step === v ? ' on' : ''}${YP.step !== v && YP.reached >= v ? ' done' : ''}" data-yp="go" data-v="${v}" title="切到第 ${v} 步">${v} ${n}</button>`).join('') + (YP.running ? '' : `<button class="btn" data-yp="mode" data-v="tuo" title="打开拓印清单">拓印</button>`) + ((!YP.tuoMode && YP.running && YP.step !== 3) ? '<button class="btn pri" data-yp="go" data-v="3" title="执行在后台继续，过程页只是停止刷新">执行中 · 回过程页</button>' : '') + ((!YP.tuoMode && YP.running) ? '<button class="btn" data-yp="mini">收起</button>' : '');
-  // 计算阶段：先画一帧进度条，再让出事件循环做实际重算
-  const busyPage = `<div class="box"><div class="t">计算中…</div><div class="pbar"><i style="width:${Math.max(8, YP.calcP || 10)}%"></i></div><div class="d">正在重算选材 / 批命 / 合成 / 胜率</div></div>`;
-  // 方案数据：方案 / 过程 / 结果页共用一份，避免同帧重复重算（拓印模式不需要）
-  const pd = (!YP.tuoMode && (YP.step === 2 || YP.step === 3 || YP.step === 4)) ? ypPlanData() : null;
-  // 页面（拓印模式走拓印页；计算中只画进度条，避免同步重算时没有反馈）
-  const page = YP.tuoMode ? ypTuoPage() : (YP.step === 2 && YP.calcBusy ? busyPage : YP.step === 1 ? ypStepTarget() : YP.step === 2 ? ypStepPlan(pd) : YP.step === 3 ? ypStepRun(pd) : ypStepResult(pd));
-  // 内容
-  root.innerHTML = `<div class="mask" data-yp="close"></div><div class="win">
-    <header><b>${YP.tuoMode ? '拓印清单' : '炼妖方案'}</b><div class="steps">${steps}</div>
-      <button class="btn" data-yp="refresh" style="margin-left:auto" title="重新读取魂玉 / 金币 / 朱砂 / 壶与残页，清掉旧缓存">刷新</button>
-      <button class="btn" data-yp="close" title="关闭">关闭</button></header>
-    ${(!YP.tuoMode && YP.mi.on) ? `<div class="box" style="margin:6px 10px 0"><div class="row" style="align-items:center"><span style="flex:1">自动凑秘技：${ypEsc(YP.mi.status || '运行中')} · 已尝试 ${YP.mi.runs}/${YP.mi.cap} 次</span><button class="btn danger" data-yp="mifarmstop">停止</button></div><div class="hint">只补秘技页 / 带鸣的魂；关面板会停止。</div></div>` : ''}
-    ${(!YP.tuoMode && !YP.running && !YP.mi.on) ? ypResumeBar() : ''}
-    <div class="body">${YP.tuoMode ? '' : (YP.step === 2 ? '' : ypSelfLine() + ypSelfList())}${page}</div>
-    ${YP.tuoMode ? '' : ypFoot(pd)}
-    ${YP.picker.open && !YP.tuoMode ? ypPickerHtml() : ''}
-  </div>`;
-  // 整页重画会换掉旧节点：固定住的 ? 浮层若指向已脱离的节点就收起，避免悬在新界面上
-  if (YP.tipPin && !document.contains(YP.tipPin)) { YP.tipPin = null; ypTipHide(); }
-  // 恢复正文滚动
-  const b2 = root.querySelector('.body');
-  // 有就还原
-  if (b2 && top) b2.scrollTop = top;
+  const body = root && root.querySelector('.body');
+  // 容器存在才记录
+  if (body) ypBodyScrollMem.top = body.scrollTop;
 }
 // 节流重画：80ms 内的多次调用合并成一次，避免档位连点时整页反复重画
 function ypRenderSoon() {
@@ -641,8 +454,10 @@ function ypStepOnce() {
   const base = ypBase();
   // 没勾炼妖
   if (!YP.plans.has('fuse')) { YP.note = '「炼妖」方案没勾选'; YP.noteKind = 'bad'; ypRender(); return; }
-  // 没底子 / 目标
-  if (!base || !ypT().length) return;
+  // 没底子 / 目标：明确提示并跳回方案页，不能静默无反应
+  if (!base) { YP.note = '请先选择一只底子，再单步执行'; YP.noteKind = 'bad'; YP.step = 2; ypRender(); return; }
+  // 没有目标
+  if (!ypT().length) { YP.note = '请先选择目标词条'; YP.noteKind = 'bad'; YP.step = 1; ypRender(); return; }
   // 挑材料
   const pick = ypBestMate(ypBestCfg(base));
   // 单步凑不齐时的推进材料

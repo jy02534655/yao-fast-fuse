@@ -1,0 +1,221 @@
+<!-- plan：按视图模块维护；@template 是构建分区标记，不会进入运行时 HTML。 -->
+
+<!-- @template baseOne-1 -->
+<option value="${ypEsc(s.id)}" data-tip="${ypEsc(fullTip)}"${base && base.id === s.id ? ' selected' : ''}>${ypEsc(yaoName(s))} · ${s.sk.length}条${favTag}${gradTag}${soulTag}</option>
+<!-- @endtemplate baseOne-1 -->
+
+<!-- @template cmpBox-1 -->
+<div class="box"><div class="t">入器预览</div>
+    <div class="row">
+      <label class="sw"><input type="checkbox" disabled>计入强化 +15（×2.2，满值假设）</label>
+      <label class="sw"><input type="checkbox" disabled>计入深渊（未选宿主，不可用）</label>
+    </div>
+    <div class="hint">没有可用宿主，无法预览入器效果；深渊加成需要宿主才能读阶数与蚀刻，因此不按默认值计算。</div>
+  </div>
+<!-- @endtemplate cmpBox-1 -->
+
+<!-- @template cmpBox-2 -->
+<div class="box ${cmp.better ? 'good' : 'warn'}">
+    <div class="t">入器预览：${ypEsc(ypSlotName(host.t))} · ilvl ${host.ilvl || 1}</div>
+    <div class="row">
+      <label class="sw"><input type="checkbox" data-yp="estplus"${YP.estPlus ? ' checked' : ''}>计入强化 ${ypMulLabel(mp, 'plus')}</label>
+      <label class="sw"><input type="checkbox" data-yp="estabyss"${YP.estAbyss ? ' checked' : ''}>计入深渊 ${ypMulLabel(mp, 'abyss')}</label>
+    </div>
+    <div class="d">${cmp.worn ? `当前穿戴：${ypEsc(cmp.worn.name || cmp.worn.bname || '已穿戴')}${cmp.worn.ling ? '' : '（没有器灵词条）'}` : '当前该部位空着'}</div>
+    ${cmp.rows.length ? cmp.rows.map(r => `<div class="kv"><span>${ypEsc(ypKn(r.k))}</span><b>${mv(r.now, nowMul)} → ${mv(r.next, nextMul)}</b></div>`).join('') : '<div class="hint">目标词条为空</div>'}
+    <div class="hint">目标词条总值 ${mv(cmp.sumOld, nowMul)} → ${mv(cmp.sumNext, nextMul)}，${cmp.better ? '不比当前差' : '低于当前装备，入器会顶掉现有器灵'}。</div>
+    ${asm.length ? `<div class="hint">${asm.join('；')}。</div>` : ''}
+    <div class="hint">数值 = 裸值 × 强化 × 深渊；只影响这里显示，不改评分、排序与执行。</div>
+  </div>
+<!-- @endtemplate cmpBox-2 -->
+
+<!-- @template lockSel-1 -->
+<div class="row" style="align-items:center;gap:6px;margin-top:4px"><span class="hint">锁哪条</span><select data-yp="lockpick">
+    <option value=""${YP.lockPick ? '' : ' selected'}>自动 · 建议「${ypEsc(ypKn(lockAuto))}」</option>
+    <option value="none"${YP.lockPick === 'none' ? ' selected' : ''}>不画押</option>
+    ${lockCand.map(c => `<option value="${ypEsc(c.k)}"${YP.lockPick === c.k ? ' selected' : ''}>「${ypEsc(ypKn(c.k))}」${c.k === lockAuto ? ' · 建议' : ''} · 朱批 ${c.hi} / 普通 ${c.lo}</option>`).join('')}
+  </select><span class="hint">按「补回来最难」排序：需要的档位残页越少越靠前</span></div>
+<!-- @endtemplate lockSel-1 -->
+
+<!-- @template plans-1 -->
+<span class="hint">${d.spId ? (d.soul >= d.essence ? '可兑换 ✓' : '妖魄不足') : '未启用种族'}</span>
+<!-- @endtemplate plans-1 -->
+
+<!-- @template plans-2 -->
+<span class="hint">${able.length ? '可用 ✓' : '无残页'}</span>
+<!-- @endtemplate plans-2 -->
+
+<!-- @template plans-3 -->
+<span class="hint">${d.lock ? '可画押 ✓' : '跳过'}</span>
+<!-- @endtemplate plans-3 -->
+
+<!-- @template plans-4 -->
+<span class="hint">${d.syn.ok ? '100% ✓' : '不可行'}</span>
+<!-- @endtemplate plans-4 -->
+
+<!-- @template plans-5 -->
+<span class="hint">${d.p > 0 ? ypPct(d.p) : (d.cov.lack.length ? '不可行' : '分步可行')}</span>
+<!-- @endtemplate plans-5 -->
+
+<!-- @template ypGoalBox-1 -->
+<div class="box ${miss.length ? '' : 'good'}">
+    <div class="t">目标 ${hit.length}/${T.length} 条 ${miss.length ? '' : '· 已齐'}</div>
+    <div class="prog" style="margin:4px 0"><i style="width:${pct}%"></i></div>
+    <div class="d">${miss.length ? '还差：' + ypEsc(miss.map(k => ypKn(k)).join(' · ')) : '全部命中，可以去入器'}</div>
+    ${rat && rat.ok ? `<div class="d">残页剩余 <b>${stock}</b> 张 · 预计共 <b>${rat.pages}</b> 张（中位 ${rat.p50} / 90% ${rat.p90}）</div>` : ''}
+    <div class="d">${ad ? `最近 + ${ypEsc(ad)}` : ''}${ev ? `${ad ? ' · ' : ''}最近被顶掉：${ypEsc(ev)}` : ''}${!ad && !ev ? '还没有写入记录' : ''}</div>
+  </div>
+<!-- @endtemplate ypGoalBox-1 -->
+
+<!-- @template ypStepPlan-1 -->
+<div class="grid"><div>
+      <div class="box warn"><div class="t">先选目标，再选底子</div><div class="d">目标会决定哪些底子干净、容量足够；当前不会自动选择收藏或半成品。${recN ? `找到 ${recN} 只可直接毕业的候选。` : '暂时没有无需先处理杂词条且容量足够的候选。'}</div>
+      <div class="addrow"><button class="btn pri" data-yp="favpick">查看可毕业候选</button><button class="btn" data-yp="go" data-v="1">返回调整目标</button></div></div>
+    </div><div id="yp-base-block"><h3>选择底子</h3>
+      <div class="row" id="ypfix-base"><span class="nm">底子</span><select data-yp="base" style="flex:1"><option value="">请先选择底子（不会自动选择）</option>${baseOpt}</select>
+      <button class="btn" data-yp="favpick">从收藏 / 推荐中选择</button></div>
+      <div class="hint">如果目标是刚粘贴的装备，建议先在目标页核对宿主固有词条，再回来选底子。</div>
+    </div></div>
+<!-- @endtemplate ypStepPlan-1 -->
+
+<!-- @template ypStepPlan-2 -->
+<div class="grid">
+  <div>
+    ${ypGradBox()}
+    <div class="box" id="ypfix-book"><h3>方案</h3>${plans}</div>
+    <div class="hint">一键毕业会自动写灵技 / 契、升高级、夺魂补鸣、入器；条件不足时底部「下一步」不可点，按上方清单补齐即可。</div>
+    <div class="hint">策略：先写普通灵技（便宜、可补），再写契；升高级不会顶词条，夺魂补鸣只加不顶。稀缺秘技尽量放在最后写，必要时画押保护。</div>
+  </div>
+  <div id="yp-base-block">
+    <h3>底子与目标装备</h3>
+    <div class="row" id="ypfix-base"><span class="nm">底子</span><select data-yp="base" style="flex:1">${(!base && !curBase ? '<option value="">请先选择底子（不会自动选择）</option>' : '') + (baseOpt || '<option value="">没有可毕业候选</option>')}</select>
+      <button class="btn" data-yp="favpick" title="展开候选列表，由你明确选择一只底子；不会自动选择或滚走页面">从收藏 / 推荐中选择</button>
+      <button class="pill${YP.showUnfitBases ? ' on' : ''}" data-yp="showunfit" title="默认隐藏有未选秘技、杂灵技或容量冲突的其他底子；当前已选的问题底子始终保留">${YP.showUnfitBases ? '隐藏问题底子' : `显示问题底子${hiddenN ? `（${hiddenN}）` : ''}`}</button></div>
+    <div class="hint">先定目标，再选底子。默认只列出可直接毕业的候选；收藏不再等于优先可用，当前已选的问题底子会保留并标明冲突。${!base ? '尚未选择底子，方案与执行按钮会保持不可用。' : ''}</div>
+    ${base && base.keep && !ypBaseFits(base, ypT()) ? '<div class="hint" style="color:#f0d070">当前是收藏底子，但放不下全部目标：请减少秘技 / 鸣目标，或换一只更干净的底子；不要指望夺魂顶掉旧秘技。</div>' : ''}
+    ${YP.replan ? `<div class="hint" style="color:#8fd6a4">已按新底子重算：推荐 ${ypEsc(((ypRecommend(d) || {}).pick || {}).name || '—')}</div>` : ''}
+    ${base ? `<div class="hint">底子 ${ypAptSpans(ypAptExpParts(base.apt, mate ? mate.apt : null))}<span style="display:inline-block;white-space:nowrap">；成长 ${(+base.g || 0).toFixed(3)}</span>${base && mate ? `<span class="help" data-tip="这对父母：${ypEsc(ypScoreLine(base, mate))}">?</span>` : ''}</div>` : ''}
+    ${base && YP.spGoal && base.sp !== YP.spGoal ? `<div class="hint" style="color:#f0d070">底子种族「${ypEsc(yaoSilentName(base.sp))}」≠ 目标成品种族「${ypEsc(yaoSilentName(YP.spGoal))}」：毕业流程不含炼妖，成品种族不会改变；炼妖时孩子种族为父母各 50%，双亲都为目标种族才是 100%。</div>` : ''}
+    ${!baseList.length ? `<div class="hint" style="color:#f0d070">壶里没有能放下当前目标的${YP.spGoal ? `「${ypEsc(yaoSilentName(YP.spGoal))}」种族` : ''}底子：候选可能都自带非目标秘技，或目标超过格位。先去抓捕 / 用妖魄兑换同族，或减少秘技目标 / 清掉「目标成品种族」。</div>` : ''}
+    ${(() => {
+      // 更干净的底子建议
+      const ca = ypBaseCleanAdvice();
+      // 没有就不显示
+      return ca ? `<div class="hint" style="color:#f0d070">当前底子有 ${ca.curJunk.junk} 条非目标词条（杂秘技 ${ca.curJunk.mi}）；「${ypEsc(yaoName(ca.best))}」${ca.bestTier === 0 ? '档位更优（带目标秘技）' : (ca.bestTier === 1 ? '档位更优（无秘技）' : '更干净')}（杂灵技 ${ca.bestJunk.ling} / 杂秘技 ${ca.bestJunk.mi}），可切换 <button class="btn" data-yp="basepick" data-v="${ypEsc(ca.best.id)}">换底子</button></div>` : '';
+    })()}
+    ${base && sbNow ? `<div class="hint">未选旧秘技 ${extraMi} 条、非目标灵技 ${sbNow.junkLing || 0} 条；最终目标灵技 + 秘技 = ${sbNow.total}/${sbNow.cap}，灵技位 ${sbNow.lingRoom} 条。${extraMi ? '旧秘技在夺魂时不会被顶掉。' : ''}</div>` : ''}
+    ${base && aptCeil ? `<div class="hint">按壶内同族资质前 3 只 ×1.025 估计：单步定向合成后资质约 攻${aptCeil[0]} / 御${aptCeil[1]} / 灵${aptCeil[2]}（封顶 3000）。</div>` : ''}
+    ${base && mate ? `<div class="hint">材料 ${ypEsc(yaoName(mate))} ${ypAptSpans(ypAptExpParts(mate.apt, base.apt))}</div>` : ''}
+    ${(() => {
+      // 数值更高的底子建议
+      const va = ypBaseValAdvice();
+      // 没有就不显示
+      return va ? `<div class="hint" style="color:#f0d070">已选「${ypEsc(yaoName(va.cur))}」，但「${ypEsc(yaoName(va.best))}」的数值系数高 ${va.diff}%，可切换 <button class="btn" data-yp="basepick" data-v="${ypEsc(va.best.id)}">切换</button></div>` : '';
+    })()}
+    <div class="row" id="ypfix-host"><span class="nm">宿主</span><select data-yp="host" style="flex:1">${ypHostOption()}</select></div>
+    <div class="hint">${ypHosts().length ? `背包里有 ${ypHosts().length} 件可用白装；入器需 10 魂玉` : '没有可用白装（武器 / 戒指 / 护符，未封过器灵）'}</div>
+    ${ypSlotBox()}
+    <h3 style="margin-top:8px">秘境 / 终焉</h3>
+    ${ypRiftBox()}
+    ${ypDropInfoBox()}
+    ${ypMiBox()}
+    ${ypUltraBox()}
+    <h3 style="margin-top:8px">资源安全阀</h3>
+    <div class="row"><label class="sw"><input type="checkbox" data-yp="guardon"${gd.on ? ' checked' : ''}>低于下限自动停止</label></div>
+    <div class="row"><span class="nm">魂玉 ≥</span><input data-yp="guard" data-k="jade" type="number" style="width:5em" value="${gd.jade}"></div>
+    <div class="row"><span class="nm">金币 ≥</span><input data-yp="guard" data-k="gold" type="number" style="width:6em" value="${gd.gold}"></div>
+    <div class="row"><span class="nm">朱砂 ≥</span><input data-yp="guard" data-k="cinnabar" type="number" style="width:4em" value="${gd.cinnabar}"></div>
+    <div class="row"><span class="nm">连续无进展</span><input data-yp="guard" data-k="stall" type="number" style="width:4em" value="${gd.stall}"><span class="hint">次后停止</span></div>
+    <div class="hint">达到任一条件就停下并进结果页说明<span class="help" data-tip="默认：魂玉 120、金币 6000、朱砂不检查、40 次无新增目标词条。">?</span></div>
+    <h3 style="margin-top:8px">诊断</h3>
+    <div class="row"><button class="btn" data-yp="diag">保存日志</button><span class="hint">导出目标 / 概率中间量 / 不可行原因链</span></div>
+    <div class="hint">优先写入游戏 logs 目录；写不了就下载到系统下载目录；再不行复制到剪贴板。</div>
+    ${YP.diag ? `<div class="hint">${ypEsc(YP.diag)}</div>` : ''}
+  </div>
+</div>
+<!-- @endtemplate ypStepPlan-2 -->
+
+<!-- @template ypStepResult-1 -->
+${grad}<h3>结果</h3><div class="hint">还没有产出。回到「过程」开始一轮，或点下面的「再来一轮」。</div>
+<!-- @endtemplate ypStepResult-1 -->
+
+<!-- @template ypStepResult-2 -->
+${grad}<div class="grid">
+  <div>
+    ${ypCard(res)}
+    ${YP.soulBuy.n ? `<div class="hint">本轮兑换消耗：${YP.soulBuy.n} 只 / ${YP.soulBuy.soul} 妖魄</div>` : ''}
+    ${YP.pageBuy.n ? `<div class="hint">本轮兑换残页：${YP.pageBuy.n} 张 / ${YP.pageBuy.jade} 魂玉</div>` : ''}
+    <h3 style="margin-top:6px">能否入器成目标装备</h3>
+    <div class="box ${goal.ok ? 'good' : 'bad'}"><div class="t">${goal.ok ? '可以入器 ✓' : '还不能入器 ✗'}</div><div class="d">
+      ${goal.miss.length ? '缺词条：' + goal.miss.map(k => ypKn(k)).join('、') + '<br>' : ''}
+      ${goal.spOk ? '' : '种族不符<br>'}
+      ${goal.kindOk ? '' : '品阶不够<br>'}
+      ${goal.aptOk ? '' : '资质不够<br>'}
+      ${hosts.length ? '' : '没有可用的白色宿主装备（武器 / 戒指 / 护符，未封过器灵）<br>'}
+      ${goal.jadeOk ? '' : '魂玉不够入器（需要 ' + ((YAO_BAL && YAO_BAL.jade && YAO_BAL.jade.imbue) || 10) + '）<br>'}
+      ${goal.bindOk ? '' : '这只誓约之魂和别的角色立过约，不能入器<br>'}
+    </div></div>
+    <div class="row"><span class="nm">宿主</span><select data-yp="host" style="flex:1">${ypHostOption()}</select></div>
+    ${cmpBox}
+    ${ypOutBox(host, spirit)}
+    <div class="row">
+      <button class="btn ${YP.confirm && YP.confirm.act === 'imbue' ? 'danger' : ''}" data-yp="imbue" data-yp-confirm="imbue" ${(!hosts.length || (YP.confirm && YP.confirm.act === 'imbue' && ypArmLeft())) ? 'disabled' : ''}>${YP.confirm && YP.confirm.act === 'imbue' ? (ypArmLeft() ? `确认（${ypArmLeft()}s）` : '点击确认入器') : '入器'}</button>
+      <button class="btn" data-yp="keep" ${(!res || !yaoFind(res.child.id)) ? 'disabled title="还没有可收藏的产出"' : ''}>收藏产出</button>
+      <button class="btn" data-yp="yaopen" title="去炼妖壶 → 壶中 → 筛选「收藏」找产物">打开炼妖壶</button>
+    </div>
+  </div>
+  <div>
+    <h3>缺口与下一步</h3>
+    ${gaps.length ? `<div class="box warn">${gaps.map(g => `<div class="row" style="align-items:flex-start"><span class="d" style="flex:1">· ${ypEsc(g)}</span>${ypGapBtn(g)}</div>`).join('')}</div>` : '<div class="hint">没有明显缺口。</div>'}
+    <div class="box"><div class="t">下一轮建议</div><div class="d">
+      ${d.syn.ok ? '· 定向合成可 100% 收尾<br>' : `· 合成：${d.syn.reason}<br>`}
+      ${d.lock ? `· 画押「${ypKn(d.lock)}」可保住这条<br>` : ''}
+      ${d.p > 0 ? `· 炼妖单次 ${ypPct(d.p)}，预计还需约 ${etaN} 次 / ${ypNum(etaN * d.cost.jade)} 魂玉<br>` : (d.cov.lack.filter(k => !ypLackAlt(k, d.base)).length ? '· 炼妖：壶里没有目标来源<br>' : '· 炼妖：单步凑不齐，可「以此结果继续炼」分步合并<br>')}
+    </div></div>
+    ${ypHist()}
+  </div>
+</div>
+<!-- @endtemplate ypStepResult-2 -->
+
+<!-- @template ypStepRun-1 -->
+<div class="kv"><span>批命缺口</span><b>预计还需 ${need} 张（本轮已消耗 ${usedPages}，现有 ${have}，还差 ${Math.max(0, need - have)}）</b></div>
+<!-- @endtemplate ypStepRun-1 -->
+
+<!-- @template ypStepRun-2 -->
+<div class="grid">
+  <div>
+    ${ypGradProgressBox()}
+    ${ypGoalBox()}
+    ${(YP.grad.on || YP.grad.paused || YP.grad.phase) ? '' : `<h3>当前方案组合</h3>
+    <div class="box"><div class="d">${on}</div></div>
+    <div class="box ${combo.ok ? 'good' : 'bad'}"${combo.ok ? '' : ' style="cursor:pointer" data-yp="gotofix" data-v="why" title="点这里去「方案」页定位这一项"'}>
+      <div class="t">${combo.ok ? '可达成 ✓' : '无法达成 ✗'}</div>
+      <div class="d">${combo.ok ? combo.how : combo.why}</div>
+      ${combo.ok ? '' : '<div class="hint">点击展开逐条原因并定位到方案页</div>'}
+    </div>`}
+    <h3 style="margin-top:8px">本轮</h3>
+    <div class="kv"><span>已写条数</span><b data-yp-hit>${hitNow} / ${ypT().length}</b></div>
+    <div class="row" style="margin:-2px 0 2px"><button class="btn" data-yp="miss" style="font-size:.8em" title="展开 / 收起还差哪几条"><span data-yp-miss>还差 ${missKeys.length} 条</span> ${YP.missOpen ? '▾' : '▸'}</button><span class="hint">只统计目标词条</span></div>
+    ${YP.missOpen ? `<div class="hint" style="margin:-2px 0 3px">${missKeys.length ? '还差：' + ypEsc(missKeys.map(k => ypKn(k)).join(' · ')) : '已齐，可以去入器'}</div>` : ''}
+    <div class="kv"><span>已消耗</span><b data-yp-used>残页 ${usedPages} 张 · 魂玉 ${ypNum(j)}${g ? ` · 金币 ${ypNum(g)}` : ''}</b></div>
+    <div class="kv"><span>预计剩余</span><b data-yp-eta>${etaWall}</b></div>
+    ${gapTx}
+    <div class="kv"><span>状态</span><b>${state}</b></div>
+    <div class="kv"><span>本段 / 累计</span><b>${YP.segDone}/${YP_CHUNK} · ${YP.attempts}/${YP.limit}</b></div>
+    <div class="kv"><span>本段未存档</span><b>${YP.unsaved} 次（毕业单步存 / 异色料 5 次 / 普通料 20 次）</b></div>
+  </div>
+  <div>
+    <h3>当前数据（只读）</h3>
+    <div class="kv"><span title="只算目标词条是否在父母池内，不含品阶/资质门槛">词条命中</span><b>${ypPct(d.p)}</b></div>
+    <div class="kv"><span>概率算法</span><b>${algoTx}<span class="help" data-tip="池 ≤ 单次上限时用精确超几何；超过上限改用蒙特卡洛（默认 400 次，可一键提到 4000 次）并给出标准误。">?</span></b></div>
+    ${mcWarn ? `<div class="hint" style="color:#f0d070">${ypEsc(mcWarn)}${ypMCRuns < 4000 ? ` <button class="btn" data-yp="mchi" style="font-size:.8em">提高精度（4000 次）</button>` : '（已用 4000 次）'}</div>` : ''}
+    <div class="kv"><span>期望次数</span><b>${d.p > 0 ? d.need.toFixed(1) : (d.base ? '不可单步达成' : '—')}</b></div>
+    ${d.base && !(d.p > 0) ? '<div class="hint">当前没有能一步补齐全部目标的材料；执行会自动改用推进材料或批命直写，读数只反映「一步齐」的概率。</div>' : ''}
+    <div class="kv"><span>期望魂玉 / 金币</span><b>${d.p > 0 ? ypNum(d.need * d.cost.jade) + ' / ' + ypNum(d.need * d.cost.gold) : '—'}</b></div>
+    <div class="kv"><span>目标 / 底子 / 材料</span><b>${ypT().length} 条 · ${d.base ? ypEsc(yaoName(d.base)) : '—'} · ${d.mats}</b></div>
+    <div class="hint">安全阀${gd.on ? '已开' : '已关'}<span class="help" data-tip="魂玉 ≥ ${gd.jade}、金币 ≥ ${gd.gold}${gd.cinnabar ? `、朱砂 ≥ ${gd.cinnabar}` : ''}、连续 ${gd.stall} 次无进展就停。">?</span></div>
+    <div class="hint">要改目标或方案，点「1 目标」「2 方案」回去；执行会在后台继续，过程页只是停止刷新。只有点「停止」才结束本轮。</div>
+    <div class="hint">池 ${pool.size} 条；保留条数 ≈ round(池 × 0.4435)，上限 ${capNow} 条。</div>
+  </div>
+</div>
+<!-- @endtemplate ypStepRun-2 -->

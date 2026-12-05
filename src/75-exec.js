@@ -339,8 +339,8 @@ let ypSelfCk = '', ypSelfVal = null;
 function ypSelfKey() {
   // 资质下限
   const apt = YP.aptMin.join('.');
-  // 种族 / 五行
-  const race = (YP.useSp ? 1 : 0) + ':' + (YP.sp || '') + ':' + YP.wx;
+  // 种族 / 五行：包含优先级更高的目标成品种族
+  const race = (YP.useSp ? 1 : 0) + ':' + (YP.sp || '') + ':' + YP.wx + ':' + (YP.spGoal || '');
   // 底子（指定 id；自动挑的那种由壶指纹 + 目标覆盖）
   const bid = (YP.baseId || '') + ':' + (YP.result ? YP.result.child.id : '');
   // 残页数量：按页 key 记两档张数（诀要一起看 jt / js，总量变了自检结果就会变）
@@ -377,8 +377,12 @@ function ypSelfQuick() {
   }
   // 第 1 类：需要高级、高级残页为 0
   const down = [], downOnly = [];
+  // 当前底子：已满足的高级目标不能因其他目标缺页而被降级
+  const selfBase = ypBase();
   // 逐条目标
   for (const k of T) {
+    // 底子上已经满足当前档位的目标跳过，不能扩大它的命中口径
+    if (selfBase && ypHit(selfBase, k, YP.onlyHi)) continue;
     // 不需要高级或还有高级残页就不管
     if (!ypHiReq(k) || ypPageN(k, 1) > 0) continue;
     // 普通档有残页：直接降档可写
@@ -448,6 +452,9 @@ function ypSelfApply(keys) {
   for (const k of keys || []) {
     // 已经不需要高级就跳过
     if (!ypHiReq(k)) continue;
+    // 应用前再次检查实时底子：已满足的目标不降级
+    const curBase = ypBase();
+    if (curBase && ypHit(curBase, k, YP.onlyHi)) continue;
     // 降为普通
     YP.loSet.add(k); YP.hiSet.delete(k);
     // 记进运行态（同一 key 不重复记）
@@ -521,39 +528,54 @@ function ypSelfRun(base) {
   return false;
 }
 function ypStart() {
+  // 概率实验会真实修改并回滚壶，禁止普通炼妖 / 自动批写与其并发
+  if (YP.expBusy) { YP.note = '概率对照实验运行中，请先等待实验结束'; YP.noteKind = 'bad'; ypRender(); return; }
   // 已经在跑：连点 / 多入口重复触发时不重置进度，也不叠加第二条定时器链
   if (YP.running) return;
+  // 毕业运行或暂停期间都不直接接管同一只底子；先继续完成或明确停止毕业
+  if (YP.grad && (YP.grad.on || YP.grad.paused)) { YP.note = '毕业流程尚未结束：请先继续 / 停止毕业，再开始普通炼妖，避免旧计划使用已变化的底子'; YP.noteKind = 'warn'; ypRender(); return; }
+  // 凑资源运行中不启动普通炼妖，避免副本等待与壶内消耗并行
+  if (YP.mi && YP.mi.on) { YP.note = '自动凑秘技仍在运行：请先结束或停止凑资源，再开始普通炼妖'; YP.noteKind = 'warn'; ypRender(); return; }
+  // 有目标且已达标时优先生成完成结果，不能因旧结果卡的 matched=false 走进续跑
+  if (ypT().length && ypStopDone()) {
+    // 确认要生成新的普通达成结果，旧毕业汇总退出当前结果页
+    ypGradInvalidateResult();
+    // 当前底子
+    const doneBase = ypBase();
+    // 停掉旧运行态并清定时器
+    YP.running = false; ypClearTimer();
+    // 写最新达成结果，旧卡片与续跑记录一并失效
+    YP.last = null;
+    ypSetResult(ypMakeResult(doneBase, '已达成', true));
+    // 自动收藏
+    if (YP.autoKeep) ypKeep(doneBase);
+    // 说明与结果页
+    YP.note = '目标已达成：当前底子已经满足全部目标，不需要再炼'; YP.noteKind = 'good';
+    YP.reached = 4; YP.step = 4;
+    // 重画并结束
+    ypRender();
+    return;
+  }
   // 开跑前自检：开始 / 继续 / 再来一轮三个入口共用；被拦住就不进执行态
   const scBase = ypBase();
   // 有底子且有目标才检（否则走下面的常规报错）
   if (scBase && ypT().length && !ypStopDone() && ypSelfRun(scBase)) return;
   // 段末暂停后按「继续」：不重置累计，直接接着炼
-  if (!YP.running && YP.result && !YP.result.matched && YP.attempts && ypCanContinue()) { ypContinue(); return; }
+  if (!YP.running && YP.result && !YP.result.matched && YP.attempts && ypCanContinue()) {
+    // 继续的是普通炼妖，不再展示上一轮毕业汇总
+    ypGradInvalidateResult();
+    // 沿用原累计与材料继续
+    ypContinue();
+    return;
+  }
+  // 通过前置校验、即将启动新普通流程：旧毕业汇总退出当前结果页
+  ypGradInvalidateResult();
   // 底子
   const base = ypBase();
   // 没底子
   if (!base) { YP.note = '请先在方案页选择一只底子，再开始执行'; YP.noteKind = 'bad'; YP.step = 2; ypRender(); return; }
   // 没目标（可能一条都没勾）
   if (!ypT().length) { YP.note = '先勾至少一条目标词条'; YP.noteKind = 'bad'; YP.step = 1; ypRender(); return; }
-  // 目标已达成：直接出达成结果，不再要求勾方案或继续炼
-  if (ypStopDone()) {
-    // 停循环
-    YP.running = false;
-    // 写达成结果卡
-    ypSetResult(ypMakeResult(base, '已达成', true));
-    // 自动收藏
-    if (YP.autoKeep) ypKeep(base);
-    // 说明
-    YP.note = '目标已达成：当前底子已经满足全部目标，不需要再炼'; YP.noteKind = 'good';
-    // 记到过的最远步骤
-    YP.reached = 4;
-    // 进结果页
-    YP.step = 4;
-    // 重画
-    ypRender();
-    // 结束
-    return;
-  }
   // 本轮自动兑换计数归零
   YP.soulBuy = { n: 0, soul: 0 };
   // 本轮换残页计数归零
@@ -730,6 +752,8 @@ function ypTick() {
       cur = yaoFind(YP.baseId);
       // 没了
       if (!cur) { ypStop('主灵不见了'); break; }
+      // 实际开炼前再按当前完整目标复核，防止运行中改目标后消耗已达标的底子
+      if (ypT().length && ypMatch(cur, YP.onlyHi, ypSpReq())) { ypWin({ child: cur }); break; }
       // 资源不够
       if (A.yao.jade < cost.jade || S.gold < cost.gold) { ypStop('魂玉或金币不够'); break; }
       // 安全阀：资源下限
@@ -891,6 +915,10 @@ function ypPause() {
 function ypContinue() {
   // 已经在跑：连点时不再排第二条链
   if (YP.running) return;
+  // 目标 / 档位可能已变化：先按结果孩子的实时状态拦截，不能被旧 matched 和材料条件挡在检查之前
+  const liveChild = YP.result && YP.result.child ? yaoFind(YP.result.child.id) : null;
+  // 已达标时转交 ypStart 生成最新完成卡，绝不再开炉
+  if (liveChild && ypT().length && ypMatch(liveChild, YP.onlyHi, ypSpReq())) { YP.baseId = liveChild.id; ypStart(); return; }
   // 不能继续
   if (!ypCanContinue()) return;
   // 孩子

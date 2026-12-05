@@ -20,44 +20,37 @@ function ypHostOption() {
 
 // 收藏底子选择弹窗：只列出候选，由玩家明确点选，不自动替选也不滚动背景
 function ypFavPickerHtml() {
-  // 收藏候选按毕业评级排序；默认隐藏问题底子，当前已选的问题底子例外保留
+  // 收藏候选与全壶推荐合并，统一按有效命中和毕业成本排序
   const favAll = ypFavBases();
+  // 全壶推荐只补充收藏之外的高进度候选，避免弹窗一次列出数千只
+  const recommends = ypRecommendBases(20);
   // 当前底子 id，用于标记与例外保留
   const curId = YP.baseId;
   // 是否显示被阻断的其他底子
   const showBad = !!YP.showUnfitBases;
-  // 过滤收藏：可毕业 / 当前对象 / 明确要求显示全部
-  const list = favAll.filter(s => showBad || s.id === curId || ypBaseGradRating(s).ok);
+  // 合并后统一装饰、去重和排序；收藏不再拥有独立置顶分组
+  const allRows = ypBaseChoiceRows(favAll.concat(recommends.map(x => x.s)));
+  // 过滤：可毕业 / 当前对象 / 明确要求显示全部
+  const list = allRows.filter(row => showBad || row.s.id === curId || row.rating.ok);
   // 目标总数
   const total = YP.targets.size;
   // 逐只生成按钮
-  const rows = list.map(s => {
-    // 统一毕业评级
-    const rating = ypBaseGradRating(s);
-    // 命中数
-    const hit = rating.hit;
+  const rows = list.map(row => {
+    // 候选与统一评级
+    const s = row.s;
+    const rating = row.rating;
+    // 有效命中数
+    const hit = row.hit;
     // 杂词条
-    const junk = ypBaseJunk(s);
+    const junk = row.junk;
     // 当前选中标记
     const cur = s.id === curId;
     // 右侧状态：可毕业优先，不可行时显示简短原因
     const tag = cur ? '当前' : (rating.ok ? '可毕业' : '需处理');
-    // 第二行直接说明为什么卡住，而不是只显示命中数
-    const meta = `命中 ${hit}/${total} · 杂灵技 ${junk.ling} / 杂秘技 ${junk.mi} · ${rating.reason}`;
+    // 第二行直接说明进度、收藏标记和阻断原因
+    const meta = `命中 ${hit}/${total} · 杂灵技 ${junk.ling} / 杂秘技 ${junk.mi}${s.keep ? ' · 收藏' : ''} · ${rating.reason}`;
     // 生成整行按钮，data-v 是真实底子 id
     return __YP_HTML__('targets/rows-1');
-  }).join('');
-  // 全壶可直接执行的推荐候选
-  const recommends = ypRecommendBases(6);
-  // 当前已在收藏列表中的 id，避免推荐区重复
-  const favIds = new Set(list.map(s => s.id));
-  // 推荐行
-  const recRows = recommends.filter(x => !favIds.has(x.s.id)).map(x => {
-    // 候选与评级
-    const s = x.s;
-    const r = x.rating;
-    // 生成可点击行
-    return __YP_HTML__('targets/recRows-1');
   }).join('');
   // 空列表提示：区分没有收藏与收藏都有冲突
   const empty = __YP_HTML__('targets/empty-1');
@@ -388,6 +381,29 @@ function ypTargetChip(k, stat, base, mingMap) {
 
 /* ---- ypStepTarget（原 94-paste.js） ---- */
 
+// 种族下拉搜索：匹配 id / 名称 / 五行，当前选中项始终保留，避免搜索后显示为空
+function ypRaceSearchRows(list, q, selectedId) {
+  // 归一化搜索词，去空格并忽略大小写
+  const want = String(q || '').trim().toLowerCase();
+  // 没有搜索词时返回原列表
+  if (!want) return list;
+  // 当前选中项若被过滤掉，需要额外保留
+  const selected = list.find(s => s.id === selectedId);
+  // 过滤候选
+  const rows = list.filter(s => {
+    // 当前选中项始终保留
+    if (s.id === selectedId) return true;
+    // 拼接可搜索文本：id、中文名、五行名
+    const wx = Number.isFinite(s.wx) && typeof ypWxName === 'function' ? ypWxName(s.wx) : '';
+    // 任一文本命中即可
+    return `${s.id} ${s.n} ${wx}`.toLowerCase().includes(want);
+  });
+  // 若选中项不在列表中且确实存在，放到最前面，避免 select 显示“空白”
+  if (selected && !rows.some(s => s.id === selectedId)) rows.unshift(selected);
+  // 返回过滤结果
+  return rows;
+}
+
 // 第一步：目标
 function ypStepTarget() {
   // 数据
@@ -413,10 +429,14 @@ function ypStepTarget() {
   const spOk = pool.special.filter(k => ypPickAvail(k, baseNow, mingMap).ok).length;
   // 种族列表
   const sps = typeof yaoSpecies === 'function' ? Object.values(yaoSpecies()).filter(s => !s.ming) : [];
-  // 种族选项
-  const spOpt = sps.map(s => __YP_HTML__('targets/spOpt-1')).join('');
+  // 种族搜索统一匹配 id、中文名和五行；空搜索保留完整列表
+  const spFiltered = ypRaceSearchRows(sps, YP.spQ, YP.sp);
+  // 目标成品种族使用独立搜索词，并确保当前已选值不会被过滤掉
+  const spGoalFiltered = ypRaceSearchRows(sps, YP.spGoalQ, YP.spGoal);
+  // 材料种族选项
+  const spOpt = spFiltered.map(s => __YP_HTML__('targets/spOpt-1')).join('');
   // 目标成品种族选项（驱动底子 / 材料筛选）
-  const spGoalOpt = sps.map(s => __YP_HTML__('targets/spGoalOpt-1')).join('');
+  const spGoalOpt = spGoalFiltered.map(s => __YP_HTML__('targets/spGoalOpt-1')).join('');
   // 预设
   const pre = ypPresets();
   // 预设选项

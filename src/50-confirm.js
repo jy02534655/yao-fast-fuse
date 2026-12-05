@@ -62,6 +62,8 @@ function ypArmTick() {
 }
 // 执行：按批命直写把缺口补齐（只走 yaoBook，单步，自带存档）
 function ypBookWriteRun() {
+  // 概率实验会回滚残页与壶，禁止批写与其并发
+  if (YP.expBusy) { YP.note = '概率对照实验运行中，请先等待实验结束'; YP.noteKind = 'bad'; ypRender(); return; }
   // 已经在写：不允许再开一条循环（否则两条循环会同时写同一只底子）
   if (YP.bw > 0) { YP.note = '正在批命写入，等它结束或先点「停止写入」'; YP.noteKind = ''; ypRender(); return; }
   // 炼妖在跑时先别写：两个流程会同时改同一只底子（先判断，避免自动升高级已经动了底子）
@@ -360,8 +362,8 @@ function ypBookWriteTick(job) {
       YP.noteKind = 'bad';
     }
   }
-  // 没齐、没到预算且没有异常：让出事件循环继续
-  if (!err && job.used < job.budget && hit < job.T.length) { setTimeout(() => ypBookWriteTick(job), 0); return; }
+  // 没有明确停止原因、没齐且没到预算才继续；缺页 / 底子消失 / 游戏拒绝必须立刻收尾
+  if (!err && !job.stop && job.used < job.budget && hit < job.T.length) { setTimeout(() => ypBookWriteTick(job), 0); return; }
   // 收尾：清进度态，过程页隐藏进度条并恢复按钮
   YP.bw = 0; YP.bwN = 0; YP.bwAsk = false; ypBookJob = null;
   // 收尾后的条数（按开工快照）

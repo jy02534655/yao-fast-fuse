@@ -18,7 +18,18 @@ function ypRender() {
   const root = document.getElementById('yfp');
   // 没建
   if (!root) return;
-  // 悬浮条模式：只留一条，不挡游戏
+  // 凑资源独立浮层：只在任务运行或刚结束且未展开时显示，不依赖普通炼妖 running
+  if (YP.mi.mini) {
+    // 根节点标记为 mini：整层点击穿透，只让浮层本身可点
+    root.classList.add('mini');
+    // 使用凑资源专用模板，避免访问普通炼妖的进度节点
+    root.innerHTML = __YP_HTML__('shell/miMini-1');
+    // 收起旧的词条提示
+    if (YP.tipPin && !document.contains(YP.tipPin)) { YP.tipPin = null; ypTipHide(); }
+    // 结束
+    return;
+  }
+  // 普通炼妖悬浮条模式：只留一条，不挡游戏
   if (YP.mini && YP.running) {
     // 根节点标记为 mini：整层点击穿透，只让悬浮条可点
     root.classList.add('mini');
@@ -51,7 +62,7 @@ function ypRender() {
   // 步骤按钮（拓印模式只留返回炼妖；炼妖模式四步 + 拓印入口，执行中不显示避免打断）
   const steps = YP.tuoMode
     ? __YP_HTML__('shell/steps-1')
-    : [[1, '目标'], [2, '方案'], [3, '过程'], [4, '结果']].map(([v, n]) => __YP_HTML__('shell/steps-2')).join('') + (YP.running ? '' : __YP_HTML__('shell/steps-3')) + ((!YP.tuoMode && YP.running && YP.step !== 3) ? __YP_HTML__('shell/steps-4') : '') + ((!YP.tuoMode && YP.running) ? __YP_HTML__('shell/steps-5') : '');
+    : [[1, '目标'], [2, '方案'], [3, '过程'], [4, '结果']].map(([v, n]) => __YP_HTML__('shell/steps-2')).join('') + (YP.running ? '' : __YP_HTML__('shell/steps-3')) + ((!YP.tuoMode && YP.running && YP.step !== 3) ? __YP_HTML__('shell/steps-4') : '') + ((!YP.tuoMode && (YP.running || YP.mi.on)) ? __YP_HTML__('shell/steps-5') : '');
   // 计算阶段：先画一帧进度条，再让出事件循环做实际重算
   const busyPage = __YP_HTML__('shell/busyPage-1');
   // 方案数据：方案 / 过程 / 结果页共用一份，避免同帧重复重算（拓印模式不需要）

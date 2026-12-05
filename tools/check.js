@@ -7,6 +7,7 @@ const path = require('path');
 const acorn = require('acorn');
 const { execFileSync } = require('child_process');
 const { injectTemplates } = require('./template-store');
+const { sourceHash } = require('./load-source');
 
 // 仓库根目录
 const ROOT = path.resolve(__dirname, '..');
@@ -34,6 +35,10 @@ const GRAD_TEST = path.join(ROOT, 'tools', 'test-grad-capacity.js');
 const PREVIEW_TEST = path.join(ROOT, 'tools', 'test-entry-preview.js');
 // HTML 模板分层与渲染契约回归用例
 const TEMPLATE_TEST = path.join(ROOT, 'tools', 'test-template-contract.js');
+// 审查修复回归：批写停止、保护标记、缓存、预设与实验互斥
+const REVIEW_TEST = path.join(ROOT, 'tools', 'test-review-regressions.js');
+// 跨页面用户流程：毕业完成 / 停止 / 下一轮衔接
+const FLOW_TEST = path.join(ROOT, 'tools', 'test-user-flow.js');
 
 // 运行环境 / 游戏侧提供的全局名：源码里不声明，但运行时一定存在
 const RUNTIME_GLOBALS = new Set([
@@ -220,83 +225,118 @@ function isRef(parent, key) {
   return true;
 }
 
-// 扫描「读了但没声明、也不是运行时全局」的标识符，兜住 win 这类自由变量
+// 扫描「读了但当前作用域未声明、也不是运行时全局」的标识符，避免块级声明被误当成全文件可见
 function checkUndefined(src) {
   // 解析成 AST
   const ast = acorn.parse(src, { ecmaVersion: 'latest', sourceType: 'script' });
-  // 已声明的名字（全文件收集，函数声明提升口径一致）
-  const declared = new Set();
-  // 引用计数：name -> 次数
-  const used = new Map();
-  // 被 typeof 守卫过的名字：这类全局本来就可能是可选的，不按未声明处理
+  // 全局作用域：所有分片共享这一层，保留跨文件顶层声明与提升语义
+  const globalScope = { parent: null, kind: 'global', names: new Set() };
+  // 引用先记录、遍历结束后统一解析，这样同作用域后声明的 var/function 也按提升处理
+  const refs = [];
+  // 被 typeof 守卫过的名字：保留原有口径，任何位置守卫过的可选全局都放行
   const guarded = new Set();
-  // 递归访问
-  const walk = node => {
+  // 找到最近的函数或全局作用域，供 var 与函数声明提升使用
+  const hoistScope = scope => {
+    // 从当前作用域向上找
+    let cur = scope;
+    // 块和循环不能承接 var 声明
+    while (cur.parent && cur.kind !== 'function') cur = cur.parent;
+    // 返回函数或全局作用域
+    return cur;
+  };
+  // 在指定作用域登记一个解构模式里的全部名字
+  const declare = (pattern, scope) => addPattern(pattern, scope.names);
+  // 递归访问节点，并把当前词法作用域向下传递
+  const walk = (node, scope, parent, key) => {
     // 空节点 / 非节点直接跳过
     if (!node || typeof node.type !== 'string') return;
-    // 变量绑定
-    if (node.type === 'VariableDeclarator') addPattern(node.id, declared);
-    // 函数名与参数
+    // 当前节点对应的作用域，默认沿用父级
+    let cur = scope;
+    // 函数会建立独立作用域
     if (node.type === 'FunctionDeclaration' || node.type === 'FunctionExpression' || node.type === 'ArrowFunctionExpression') {
-      // 具名函数把自己也当绑定
-      if (node.id) declared.add(node.id.name);
-      // 参数逐个绑定
-      node.params.forEach(p => addPattern(p, declared));
+      // 函数声明名提升到外层函数或全局；函数表达式名只属于函数自身
+      if (node.id && node.type === 'FunctionDeclaration') declare(node.id, hoistScope(cur));
+      // 建立函数作用域
+      cur = { parent: scope, kind: 'function', names: new Set() };
+      // 具名函数在自身内部也可递归引用
+      if (node.id) declare(node.id, cur);
+      // 参数绑定在函数作用域
+      node.params.forEach(p => declare(p, cur));
+    // 普通语句块和 switch 建立块级作用域
+    } else if (node.type === 'BlockStatement' || node.type === 'SwitchStatement') {
+      cur = { parent: scope, kind: 'block', names: new Set() };
+    // for / for-in / for-of 的 let、const 属于整个循环，循环体是其子作用域
+    } else if (node.type === 'ForStatement' || node.type === 'ForInStatement' || node.type === 'ForOfStatement') {
+      cur = { parent: scope, kind: 'loop', names: new Set() };
+    // catch 参数只在 catch 块可见
+    } else if (node.type === 'CatchClause') {
+      cur = { parent: scope, kind: 'catch', names: new Set() };
+      if (node.param) declare(node.param, cur);
+    // 类声明名属于当前块级作用域
+    } else if (node.type === 'ClassDeclaration' && node.id) {
+      declare(node.id, cur);
+    // 变量声明按 var 提升、let/const 留当前词法作用域
+    } else if (node.type === 'VariableDeclarator' && parent && parent.type === 'VariableDeclaration') {
+      const target = parent.kind === 'var' ? hoistScope(cur) : cur;
+      declare(node.id, target);
     }
-    // 类名
-    if ((node.type === 'ClassDeclaration' || node.type === 'ClassExpression') && node.id) declared.add(node.id.name);
-    // catch 参数
-    if (node.type === 'CatchClause' && node.param) addPattern(node.param, declared);
-    // typeof 守卫：记下名字，任何位置出现过守卫都放行
+    // typeof 守卫：记下名字，不把它的参数当普通引用
     if (node.type === 'UnaryExpression' && node.operator === 'typeof' && node.argument && node.argument.type === 'Identifier') guarded.add(node.argument.name);
     // 遍历子节点
-    Object.keys(node).forEach(key => {
+    Object.keys(node).forEach(k => {
       // 跳过位置信息
-      if (key === 'type' || key === 'start' || key === 'end') return;
+      if (k === 'type' || k === 'start' || k === 'end') return;
       // 子值
-      const v = node[key];
+      const v = node[k];
       // 数组逐个
-      if (Array.isArray(v)) v.forEach(ch => child(ch, node, key));
+      if (Array.isArray(v)) v.forEach(ch => child(ch, node, k, cur));
       // 单个节点
-      else if (v && typeof v.type === 'string') child(v, node, key);
+      else if (v && typeof v.type === 'string') child(v, node, k, cur);
     });
   };
-  // 处理子节点：引用计数或继续递归
-  const child = (node, parent, key) => {
+  // 处理子节点：记录引用或继续递归
+  const child = (node, parent, key, scope) => {
     // 非 Identifier 继续递归
-    if (node.type !== 'Identifier') return walk(node);
+    if (node.type !== 'Identifier') return walk(node, scope, parent, key);
     // 不是引用位置就跳过
     if (!isRef(parent, key)) return;
-    // typeof 守卫说明这个全局本来就可能是可选的，不算未声明错误
+    // typeof 守卫的参数不计为未声明引用
     if (parent.type === 'UnaryExpression' && parent.operator === 'typeof') return;
-    // 计数
-    used.set(node.name, (used.get(node.name) || 0) + 1);
+    // 保存引用所在作用域，稍后沿作用域链解析
+    refs.push({ name: node.name, scope });
   };
   // 开始遍历
-  walk(ast);
-  // 未声明且不在白名单
-  const unknown = [];
-  // 逐个引用检查
-  used.forEach((n, name) => {
-    // 已声明
-    if (declared.has(name)) return;
-    // 运行时全局
-    if (RUNTIME_GLOBALS.has(name)) return;
-    // 出现过 typeof 守卫的可选全局
-    if (guarded.has(name)) return;
-    // 收进结果
-    unknown.push(`${name}×${n}`);
-  });
+  walk(ast, globalScope, null, '');
+  // 未声明名字及次数
+  const unknown = new Map();
+  // 逐个引用沿父作用域查找
+  for (const ref of refs) {
+    // 出现过 typeof 守卫的可选全局直接放行
+    if (guarded.has(ref.name) || RUNTIME_GLOBALS.has(ref.name)) continue;
+    // 从内层向外层查找绑定
+    let cur = ref.scope;
+    let found = false;
+    while (cur) {
+      if (cur.names.has(ref.name)) { found = true; break; }
+      cur = cur.parent;
+    }
+    // 找到声明就不是未声明标识符
+    if (found) continue;
+    // 累计未声明次数
+    unknown.set(ref.name, (unknown.get(ref.name) || 0) + 1);
+  }
+  // 转成输出列表
+  const list = [...unknown.entries()].map(([name, n]) => `${name}×${n}`);
   // 有未声明标识符就失败，并给出名字与次数
-  if (unknown.length) return fail(`源码里有未声明标识符：${unknown.join('、')}`);
+  if (list.length) return fail(`源码里有未声明标识符：${list.join('、')}`);
   // 输出通过项
-  console.log('  未声明标识符 0 个');
+  console.log('  未声明标识符 0 个（词法作用域检查）');
 }
 
 // 跑回归用例：炼妖批量循环 + 底子入口 + 秘境层数 + 毕业容量
 function checkRegressionTests() {
   // 逐个用例执行
-  [FUSE_TEST, BASE_TEST, RIFT_TEST, GRAD_TEST, PREVIEW_TEST, TEMPLATE_TEST].forEach(test => {
+  [FUSE_TEST, BASE_TEST, RIFT_TEST, GRAD_TEST, PREVIEW_TEST, TEMPLATE_TEST, REVIEW_TEST, FLOW_TEST].forEach(test => {
     // 用例缺失说明门禁不完整
     if (!fs.existsSync(test)) return fail(`缺少回归用例 ${path.relative(ROOT, test)}`);
     // 用子进程跑，失败时把输出带出来
@@ -314,8 +354,8 @@ function checkRegressionTests() {
   });
 }
 
-// dist 存在时核对产物：语法、版本、data-yp 数量
-function checkDist(srcMarks) {
+// dist 存在时核对产物：语法、版本、data-yp 数量与完整源码输入哈希
+function checkDist(srcMarks, expectedSourceHash) {
   // 干净 clone 没有 dist 属于正常情况
   if (!fs.existsSync(DIST_LATE)) {
     // 明确提示已跳过
@@ -353,8 +393,21 @@ function checkDist(srcMarks) {
   const outMarks = countOf(out, 'data-yp=');
   // 不一致说明产物不是由当前源码构建
   if (outMarks !== srcMarks) fail(`dist/late.js 的 data-yp= 数量 ${outMarks} 与源码 ${srcMarks} 不一致，产物过期`);
+  // 构建信息缺失时不能再凭弱标记认定产物新鲜
+  const infoPath = path.join(DIST_DIR, 'build-info.json');
+  // 旧版构建没有该文件：明确要求重建一次以建立哈希基线
+  if (!fs.existsSync(infoPath)) {
+    fail('dist/build-info.json 不存在，无法核对源码内容哈希，请重新构建');
+  } else {
+    // 读取并解析构建信息
+    let info = null;
+    // 损坏的 JSON 与过期产物同样处理
+    try { info = JSON.parse(fs.readFileSync(infoPath, 'utf8')); } catch (e) { fail('dist/build-info.json 不是有效 JSON，请重新构建'); }
+    // 哈希不一致说明任意 JS / HTML / CSS / mod.json 输入发生了变化
+    if (info && info.sourceHash !== expectedSourceHash) fail('dist/late.js 的源码内容哈希与当前输入不一致，请重新构建（同版本、同 data-yp 数量也不能跳过）');
+  }
   // 全部通过
-  console.log(`  dist/late.js 核对通过：语法、当前版本 ${expectedVer}、data-yp= ${outMarks} 处`);
+  console.log(`  dist/late.js 核对通过：语法、当前版本 ${expectedVer}、data-yp= ${outMarks} 处、源码哈希一致`);
 }
 
 // 主流程：拼装 → 语法 → 自检 → 回归 →（有 dist 时）产物核对
@@ -375,8 +428,8 @@ function main() {
   checkSelf(src);
   // 回归用例
   checkRegressionTests();
-  // 产物核对
-  checkDist(countOf(src, 'data-yp='));
+  // 产物核对：源码哈希覆盖模板、样式和清单
+  checkDist(countOf(src, 'data-yp='), sourceHash());
   // 有失败就非零退出
   if (fails.length) {
     // 汇总失败数

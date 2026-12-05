@@ -182,6 +182,63 @@ function ypBaseTier(s, T0) {
   // 带目标秘技且没有非目标秘技最优先
   return 0;
 }
+// 毕业候选统一比较：先区分是否可直接毕业，再比较有效命中与剩余缺口
+// 收藏只是保护标记，不参与优先级；问题底子按阻断类型与处理成本排序
+function ypBaseChoiceCompare(a, b) {
+  // 可毕业状态优先，避免有容量 / 残留冲突的对象压过可执行候选
+  if (a.rating.ok !== b.rating.ok) return a.rating.ok ? -1 : 1;
+  // 同为可毕业时，已满足的目标越多，后续残页 / 夺魂成本越低
+  if (a.rating.ok && b.rating.ok && b.hit !== a.hit) return b.hit - a.hit;
+  // 问题底子先按阻断类型排序，再比较要处理的问题数量
+  if (!a.rating.ok && !b.rating.ok) {
+    // rating.tier 表示容量、未选秘技、杂灵技等阻断等级
+    if (a.rating.tier !== b.rating.tier) return a.rating.tier - b.rating.tier;
+    // 同类问题中，残留 / 缺口少的优先
+    if ((a.rating.miss || 0) !== (b.rating.miss || 0)) return (a.rating.miss || 0) - (b.rating.miss || 0);
+  }
+  // 再统一按有效命中数排序，避免不同入口出现相反顺序
+  if (b.hit !== a.hit) return b.hit - a.hit;
+  // 命中相同时，目标成品种族优先；异族仍可选择，只是毕业不会改变其种族
+  const spRankA = ypBaseGoalSpRank(a.s);
+  const spRankB = ypBaseGoalSpRank(b.s);
+  if (spRankA !== spRankB) return spRankA - spRankB;
+  // 同族之后比较底子的秘技结构：带目标秘技 > 无秘技 > 非目标秘技
+  if (a.tier !== b.tier) return a.tier - b.tier;
+  // 命中相同时，未选秘技比杂灵技更影响夺魂格位，优先排除
+  if (a.junk.mi !== b.junk.mi) return a.junk.mi - b.junk.mi;
+  // 然后比较杂灵技数量
+  if (a.junk.ling !== b.junk.ling) return a.junk.ling - b.junk.ling;
+  // 最后保留词条更少、id 稳定的候选作为平手项
+  if ((a.s.sk || []).length !== (b.s.sk || []).length) return (a.s.sk || []).length - (b.s.sk || []).length;
+  // id 升序保证每次渲染顺序稳定
+  return a.s.id < b.s.id ? -1 : (a.s.id > b.s.id ? 1 : 0);
+}
+// 给候选附加一次评级与排序指标，避免比较函数里反复扫描词条和生成计划
+function ypBaseChoiceRows(list) {
+  // 去重集合：收藏与全壶推荐合并时同一只妖灵只出现一次
+  const seen = new Set();
+  // 装饰后的候选
+  const rows = [];
+  // 逐个候选计算
+  for (const s of list || []) {
+    // 无效或重复对象跳过
+    if (!s || seen.has(s.id)) continue;
+    // 标记已处理
+    seen.add(s.id);
+    // 统一毕业评级；旧测试环境缺少该函数时使用兼容的最小评级
+    const rating = typeof ypBaseGradRating === 'function'
+      ? ypBaseGradRating(s)
+      : { ok: true, tier: ypBaseTier(s), miss: 0, hit: ypMateHitN(s) };
+    // 有效命中必须尊重高级 / 普通档位，不能只比较词条 key
+    const hit = Number.isFinite(rating.hit) ? rating.hit : ypMateHitN(s);
+    // 加入排序数据
+    rows.push({ s, rating, hit, junk: ypBaseJunk(s), tier: ypBaseTier(s) });
+  }
+  // 使用统一比较器排序
+  rows.sort(ypBaseChoiceCompare);
+  // 返回装饰行，视图可直接复用 rating / hit
+  return rows;
+}
 // 底子能不能放下全部目标：把自带非目标秘技也计入槽位预算
 // 和 ypBookRatchet 的口径一致：诀可原地改写的不新增秘技格
 function ypBaseFits(s, T0) {
@@ -216,18 +273,18 @@ function ypBaseFits(s, T0) {
   // 放得下才进候选
   return miFinal <= miCap && slotNeed <= cap;
 }
-// 全部种族匹配且未绑定的底子：不过滤容量 / 杂词条，供下拉保留当前问题底子或按需查看
+// 手动材料种族 / 五行匹配且未绑定的底子：不过滤容量 / 杂词条，供按需查看问题对象
 function ypAllRaceBases() {
   // 壶未就绪时返回空
   if (typeof A === 'undefined' || !A || !A.yao || !Array.isArray(A.yao.pot)) return [];
-  // 只保留有效、未绑定、符合种族要求的对象
-  return A.yao.pot.filter(s => s && !s.bind && ypRaceOk(s));
+  // 只保留有效、未绑定、符合手动材料种族 / 五行的对象；不按 spGoal 排除异族
+  return A.yao.pot.filter(s => s && !s.bind && ypBaseRaceOk(s));
 }
 // 底子候选缓存键 / 结果：同一壶状态与目标下只排一次
 let ypBasesCk = '', ypBasesOut = null;
 // 候选 / 收藏 / 切换建议共用的失效键：壶指纹 + 目标 + 档位 + 选材口径
 function ypBasesKey() {
-  return ypPotSig() + '|' + ypTargetSig(YP.targets, YP.onlyHi, YP.loSet, YP.hiSet) + '|' + (YP.allowCoverLoss ? 1 : 0) + (YP.allowSoul ? 1 : 0) + '|' + YP.scoreMode + '|wx' + YP.wx + '|' + ypSpReq();
+  return ypPotSig() + '|' + ypTargetSig(YP.targets, YP.onlyHi, YP.loSet, YP.hiSet) + '|' + (YP.allowCoverLoss ? 1 : 0) + (YP.allowSoul ? 1 : 0) + '|' + YP.scoreMode + '|wx' + YP.wx + '|sp' + (YP.useSp ? YP.sp : '') + '|goal' + YP.spGoal;
 }
 // 底子候选：带目标秘技（且无非目标秘技）→ 无秘技 → 带非目标秘技，再比杂技 / 命中 / 数值
 // 放不下全部目标（含底子自带非目标秘技）的底子直接不进候选
@@ -243,16 +300,12 @@ function ypBases() {
   // 现在只排除已绑定；魂仍可当底子直接批命培养
   const list = A.yao.pot
     .filter(s => !s.bind)
-    .filter(s => ypRaceOk(s))
+    .filter(s => ypBaseRaceOk(s))
     .filter(s => ypBaseFits(s, T));
   // 每个底子的评分（decorate：只算 n 次）
   const score = s => {
-    // 已有 key
-    const set = new Set(s.sk.map(x => x.k));
-    // 命中数
-    let c = 0;
-    // 统计
-    for (const k of T) if (set.has(k)) c++;
+    // 命中数：与毕业评级一致，高级目标不能被普通版本冒充
+    const c = T.filter(k => ypHit(s, k, YP.onlyHi)).length;
     // 旧口径：期望成品数值系数（资质 × 成长折成词条值）
     const val = ypValF(s.apt, s.g, T);
     // 新口径：成长敏感度加权（封顶项降权）
@@ -261,10 +314,10 @@ function ypBases() {
     const junk = ypBaseJunk(s, T);
     // 档位：带目标秘技 > 无秘技 > 带非目标秘技
     const tier = ypBaseTier(s, T);
-    // 旧口径：档位 / 杂技优先，再比数值
-    if (!ypScoreNew()) return [-tier, -junk.mi, -junk.ling, val, c, -s.sk.length, s.kind, typeof yaoScore === 'function' ? yaoScore(s) : 0];
-    // 新口径：档位 / 杂技优先，再比命中与加权数值，旧系数只做平手键
-    return [-tier, -junk.mi, -junk.ling, ...ypRankKey(c, head), val, -s.sk.length, s.kind, typeof yaoScore === 'function' ? yaoScore(s) : 0];
+    // 旧口径：有效命中优先，再看档位 / 杂技与数值，避免 1 条秘技压过多条已写目标
+    if (!ypScoreNew()) return [c, -tier, -junk.mi, -junk.ling, val, -s.sk.length, s.kind, typeof yaoScore === 'function' ? yaoScore(s) : 0];
+    // 新口径：毕业底子始终以有效命中为先；成长只做同命中后的估值，不允许覆盖已写入进度
+    return [c, -tier, -junk.mi, -junk.ling, head, val, -s.sk.length, s.kind, typeof yaoScore === 'function' ? yaoScore(s) : 0];
   };
   // 先给每只算一次评分，排序时只比较现成的键
   const dec = list.map(s => ({ s, k: score(s) }));
@@ -290,15 +343,33 @@ function ypBaseValAdvice() {
   const list = ypBases();
   // 没底子 / 没候选
   if (!cur || !list.length) return null;
-  // 更优的那只（魂不能当主灵，跳过）
-  const best = list.find(s => !ypIsSoul(s));
-  // 已经是它
-  if (!best || best.id === cur.id) return null;
   // 目标
   const T = ypT();
+  // 当前有效命中：数值建议也不能鼓励放弃已写入的目标
+  const curHit = ypMateHitN(cur);
+  // 当前是否可毕业：可毕业对象不换成有阻断的候选
+  const curOk = ypBaseGradRating(cur).ok;
+  // 在命中不低于当前的候选里找估值最高的一只（魂不能当主灵，跳过）
+  let best = null;
+  let bestVal = -Infinity;
+  // 逐只比较
+  for (const s of list) {
+    // 跳过魂与当前对象
+    if (ypIsSoul(s) || s.id === cur.id) continue;
+    // 不接受有效命中下降
+    if (ypMateHitN(s) < curHit) continue;
+    // 当前可执行时，不推荐有毕业阻断的对象
+    if (curOk && !ypBaseGradRating(s).ok) continue;
+    // 候选估值
+    const v = ypScoreNew() ? ypValHead(s.apt, s.g, T) : ypValF(s.apt, s.g, T);
+    // 保留估值最高者
+    if (v > bestVal) { best = s; bestVal = v; }
+  }
+  // 没有可比较对象
+  if (!best) return null;
   // 两边系数
   const vc = ypScoreNew() ? ypValHead(cur.apt, cur.g, T) : ypValF(cur.apt, cur.g, T);
-  const vb = ypScoreNew() ? ypValHead(best.apt, best.g, T) : ypValF(best.apt, best.g, T);
+  const vb = bestVal;
   // 差距不到 2% 不值得提示
   if (!(vc > 0) || !(vb > vc * 1.02)) return null;
   // 返回
@@ -324,27 +395,33 @@ function ypBaseCleanAdviceCalc(cur) {
   const list = ypBases();
   // 没底子 / 没候选
   if (!cur || !list.length) return null;
-  // 找更优的：先看档位（带目标秘技 > 无秘技 > 带非目标秘技），同档再比杂技（魂不能当主灵，跳过）
+  // 当前有效命中数：不能为了更干净而丢掉已经写入的目标
+  const curHit = ypMateHitN(cur);
+  // 当前档位仅用于同命中时的辅助比较
   const ct = ypBaseTier(cur);
   // 当前杂技
   const cj2 = ypBaseJunk(cur);
-  // 候选
-  const best = list.filter(s => !ypIsSoul(s)).find(s => {
-    // 候选档位
-    const t = ypBaseTier(s);
-    // 档位更好
-    if (t < ct) return true;
-    // 档位更差就不换
-    if (t > ct) return false;
-    // 同档比杂技
-    const j = ypBaseJunk(s);
-    // 杂秘技更少，或杂秘技持平但杂灵技更少
-    return j.mi < cj2.mi || (j.mi === cj2.mi && j.ling < cj2.ling);
+  // 候选：先统一排序，再找命中不低于当前、且确实更干净的第一只
+  const rows = ypBaseChoiceRows(list.filter(s => !ypIsSoul(s)));
+  // 是否更优：命中不能下降；同命中时再比较毕业可行性、档位与杂词条
+  const bestRow = rows.find(row => {
+    // 排除当前对象自身
+    if (row.s.id === cur.id) return false;
+    // 高命中候选即使略有杂词条，也不主动建议换到低命中对象
+    if (row.hit < curHit) return false;
+    // 当前对象可毕业时，不主动建议换成有阻断的对象
+    if (ypBaseGradRating(cur).ok && !row.rating.ok) return false;
+    // 同命中且可执行状态相同时，只有档位或杂词条更好才提示切换
+    return row.tier < ct
+      || row.junk.mi < cj2.mi
+      || (row.junk.mi === cj2.mi && row.junk.ling < cj2.ling);
   });
   // 没有更优的
-  if (!best || best.id === cur.id) return null;
-  // 返回（带上双方档位，界面文案才说得准）
-  return { cur, best, curJunk: cj2, bestJunk: ypBaseJunk(best), curTier: ct, bestTier: ypBaseTier(best) };
+  if (!bestRow) return null;
+  // 取出候选妖灵
+  const best = bestRow.s;
+  // 返回（带上双方档位与命中，界面文案才说得准）
+  return { cur, best, curHit, bestHit: bestRow.hit, curJunk: cj2, bestJunk: bestRow.junk, curTier: ct, bestTier: bestRow.tier };
 }
 // 底子是否带「非目标秘技」：续跑自动选底子时排除，和选材口径保持一致
 function ypBaseForeignMi(s, T0) {
@@ -364,32 +441,10 @@ function ypFavBases() {
   const ck = ypBasesKey();
   // 命中缓存
   if (ck === ypFavCk && ypFavOut) return ypFavOut;
-  // 当前目标
-  const T = ypT();
   // 收藏里的非绑定底子
-  const list = A.yao.pot.filter(s => s && s.keep && !s.bind && !ypIsSoul(s)).filter(s => ypRaceOk(s));
-  // 命中数与可执行评级只算一次
-  const dec = list.map(s => {
-    // 命中数
-    let hit = 0;
-    // 统计
-    for (const k of T) if (ypHit(s, k, YP.onlyHi)) hit++;
-    // 统一毕业评级；旧测试环境没有该函数时退化为仅按命中排序
-    const rating = typeof ypBaseGradRating === 'function' ? ypBaseGradRating(s) : { ok: true, tier: 0, miss: 0 };
-    // 返回
-    return { s, hit, rating };
-  });
-  // 可执行优先，其次问题类型，再按还需补的词条数与命中数排序
-  dec.sort((a, b) => {
-    // 可执行状态优先
-    if (a.rating.ok !== b.rating.ok) return a.rating.ok ? -1 : 1;
-    // 都是不可执行时，问题等级低的在前
-    if (a.rating.tier !== b.rating.tier) return a.rating.tier - b.rating.tier;
-    // 还需补的灵技 / 冲突数量少的在前
-    if ((a.rating.miss || 0) !== (b.rating.miss || 0)) return (a.rating.miss || 0) - (b.rating.miss || 0);
-    // 最后比较命中数
-    return b.hit - a.hit;
-  });
+  const list = A.yao.pot.filter(s => s && s.keep && !s.bind && !ypIsSoul(s)).filter(s => ypBaseRaceOk(s));
+  // 与全壶候选使用同一套有效命中 / 毕业可行性排序，收藏不额外加权
+  const dec = ypBaseChoiceRows(list);
   // 写缓存
   ypFavOut = dec.map(x => x.s); ypFavCk = ck;
   // 返回
@@ -405,8 +460,8 @@ function ypRecommendBases(limit0) {
   const rows = [];
   // 先全量做低成本过滤，再对少量高命中候选算详细计划
   for (const s of A.yao.pot) {
-    // 排除无效 / 魂 / 绑定 / 种族不符
-    if (!s || s.bind || ypIsSoul(s) || !ypRaceOk(s)) continue;
+    // 排除无效 / 魂 / 绑定 / 手动材料种族不符；spGoal 只影响同族优先排序
+    if (!s || s.bind || ypIsSoul(s) || !ypBaseRaceOk(s)) continue;
     // 已有未选秘技的直接排除：它们会占掉鸣位并可能残留
     if (ypBaseForeignMi(s)) continue;
     // 目标命中数
@@ -433,10 +488,10 @@ function ypRecommendBases(limit0) {
     // 加入结果
     out.push({ s, rating });
   }
-  // 按“还需写的灵技少 → 已带鸣多 → 总词条少”排序
-  out.sort((a, b) => (a.rating.miss - b.rating.miss) || ((b.rating.hitMing || 0) - (a.rating.hitMing || 0)) || ((a.s.sk || []).length - (b.s.sk || []).length));
-  // 返回前 limit 只
-  return out.slice(0, limit);
+  // 复用统一排序：可毕业状态相同，因此先比有效命中，再比剩余缺口与干净度
+  const ranked = ypBaseChoiceRows(out.map(x => x.s));
+  // 返回前 limit 只，并保留视图需要的 rating
+  return ranked.slice(0, limit).map(row => ({ s: row.s, rating: row.rating, hit: row.hit }));
 }
 // 当前底子：只认玩家明确选择、正在执行的对象或本轮产物，不再自动选收藏 / 半成品
 function ypBase() {

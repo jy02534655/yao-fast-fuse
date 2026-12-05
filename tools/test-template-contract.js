@@ -67,6 +67,18 @@ const expectedEvents = [
 for (const name of expectedEvents) {
   check(new RegExp(`data-yp=["']${name}["']`).test(allHtml), `关键事件标记保留：${name}`);
 }
+// 2.11.0 配置与无宿主流程的关键控件不能在后续模板调整中丢失
+for (const name of ['gmin', 'ghard', 'spq', 'spgoalq', 'gradequip']) {
+  check(new RegExp(`data-yp=["']${name}["']`).test(allHtml), `配置 / 宿主事件标记保留：${name}`);
+}
+// 目标上限必须是只读输入，不能重新变成可编辑的 tgtmaxbasic / tgtmaxmi
+check(/目标上限（只读）/.test(allHtml) && !/data-yp=["']tgtmaxbasic/.test(allHtml), '目标上限显示为只读规则值');
+// 资质框使用统一加宽样式，避免大数值显示不全
+check(/ypnum ypnum-apt/.test(allHtml), '资质输入框使用加宽数字样式');
+// 宿主准备按钮必须使用装备事件，不能被当成 farm 副本动作
+check(/it\.id === 'host'[\s\S]{0,180}data-yp="gradequip"/.test(allHtml), '无宿主卡片提供装备 / 背包入口');
+// 目标成品种族不能再被描述为一键毕业底子的硬过滤
+check(/不会硬排除一键毕业的底子/.test(allHtml), '目标种族说明明确不排除毕业底子');
 
 const ctx = {
   console, setTimeout, clearTimeout, setInterval: () => 1, clearInterval: () => {},

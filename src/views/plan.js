@@ -34,8 +34,8 @@ function ypGoalBox() {
 function ypStepResult(d0) {
   // 结果
   const res = YP.result;
-  // 毕业汇总（有就先放最上面）
-  const grad = ypGradResultBox();
+  // 毕业汇总（仅在它仍属于当前结果页时显示，避免串到后续普通炼妖 / 合成结果）
+  const grad = ypGradResultCurrent() ? ypGradResultBox() : '';
   // 没有产出
   if (!res) return __YP_HTML__('plan/ypStepResult-1');
   // 活着的孩子
@@ -160,10 +160,8 @@ function ypStepPlan(d0) {
   // 底子已带几条目标
   const hitN = base ? ypMateHitN(base) : 0;
   // 底子选项
-  // 底子候选：已按目标种族 + 无杂技优先排序；多给一些选项，方便手动挑同族基材
+  // 底子候选：已按目标种族、有效命中与毕业成本排序
   const baseList = ypBases();
-  // 已通过「放得下全部目标」的 id 集合：选项文案直接查表，不再逐只重算 ypBaseFits
-  const fitIds = new Set(baseList.map(s => s.id));
   // 单只选项（带毕业评级 / 收藏 / 杂词条标注）
   const baseOne = s => {
     // 统一毕业评级
@@ -180,38 +178,71 @@ function ypStepPlan(d0) {
     const soulTag = ypIsSoul(s) ? ' · 魂（不能当主灵）' : '';
     // 收藏标注：告诉玩家这只在收藏里，选中不会被炼妖吃掉
     const favTag = s.keep ? ' · 收藏' : '';
+    // 异族标注：目标成品种族只影响炼妖，一键毕业不会改变底子种族
+    const goalSpTag = YP.spGoal && s.sp !== YP.spGoal ? ' · 仅毕业(异族)' : '';
     // 下拉只保留短状态，详细阻断原因放到 select 的 data-tip，避免超长 option 撑出横向滚动条
     const gradTag = rating.ok ? ' · 可毕业' : ' · 有冲突';
-    // 完整悬浮说明：名称 + 命中 / 杂词条 + 毕业阻断原因
-    const fullTip = `${yaoName(s)} · 命中 ${rating.hit}/${ypT().length} · ${rating.reason}${tierTag}${tag}`;
+    // 完整悬浮说明：名称 + 命中 / 杂词条 / 种族 + 毕业阻断原因
+    const fullTip = `${yaoName(s)} · 命中 ${rating.hit}/${ypT().length}${goalSpTag} · ${rating.reason}${tierTag}${tag}`;
     // 返回：option 不支持可靠的逐行 title，把原因同步给外层 select 的当前项提示由事件层读取
     return __YP_HTML__('plan/baseOne-1');
+    // favTag / goalSpTag / gradTag 由模板拼入选项文本
   };
   // 收藏只代表保护状态，不代表适合毕业；默认只显示可毕业项与当前已选问题底子
   const favAll = ypFavBases();
   // 当前底子即使有冲突也必须保留，避免正在培养的对象从下拉中凭空消失
   const curBase = base || (YP.baseId ? yaoFind(YP.baseId) : null);
   // 判断某只是否默认展示：可毕业、当前对象，或玩家明确要求查看全部问题底子
-  const baseVisible = s => YP.showUnfitBases || (curBase && s.id === curBase.id) || ypBaseGradRating(s).ok;
-  // 收藏过滤后的候选
-  const baseFav = favAll.filter(baseVisible);
-  // 普通候选：可毕业优先；显示全部时也只取前 60 只，避免下拉过长
-  const baseRestAll = (YP.showUnfitBases ? ypAllRaceBases() : baseList).filter(s => !s.keep && baseVisible(s));
-  // 普通候选限制数量
-  const baseRest = baseRestAll.slice(0, 60);
-  // 已通过容量初筛但被毕业评级隐藏的数量；不额外扫描全壶做昂贵评级
-  const hiddenN = favAll.filter(s => !baseVisible(s)).length + baseList.filter(s => !s.keep && !baseVisible(s)).length;
-  // 选项：当前问题底子单独置顶，其余收藏与普通候选分组展示
+  const baseVisible = row => YP.showUnfitBases || (curBase && row.s.id === curBase.id) || row.rating.ok;
+  // 显示全部时保留未通过容量初筛的种族候选；默认只合并收藏与可放得下目标的底子
+  const raceList = YP.showUnfitBases ? ypAllRaceBases() : baseList;
+  // 合并收藏与普通底子，统一排序并按 id 去重
+  const choiceRows = ypBaseChoiceRows(favAll.concat(raceList));
+  // 可毕业候选数量：为 0 时不能让下拉彻底空白，否则玩家无法选择并处理现有问题底子
+  const readyN = choiceRows.filter(row => row.rating.ok).length;
+  // 没有可毕业候选时自动展示问题项（仍按问题严重程度排序），但最多 60 只
+  const fallbackUnfit = readyN === 0 && choiceRows.length > 0;
+  // 默认只展示可毕业候选；兜底或显示全部时保留前 60 只，避免下拉过长
+  const visibleRows = choiceRows
+    .filter(row => fallbackUnfit || baseVisible(row))
+    .slice(0, (YP.showUnfitBases || fallbackUnfit) ? 60 : 120);
+  // 被毕业评级隐藏的数量；兜底展示时不再把这些算作隐藏项
+  const hiddenN = fallbackUnfit ? 0 : choiceRows.filter(row => !baseVisible(row)).length;
+  // 当前未选底子时，直接显示首位候选的完整阻断原因，不依赖鼠标悬浮
+  const firstRow = visibleRows[0] || null;
+  // 当前已选对象优先显示它的状态；否则显示首位候选
+  const reasonRow = curBase || firstRow;
+  // 生成可见原因行所需的数据，HTML 结构统一放在 plan/baseReason 模板
+  let baseReason = '';
+  // 有当前对象或候选时显示其状态
+  if (reasonRow) {
+    // 统一评级与候选对象
+    const rr = ypBaseGradRating(reasonRow.s || reasonRow);
+    const rs = reasonRow.s || reasonRow;
+    // 模板需要的字段
+    const reasonOk = rr.ok;
+    const reasonLabel = curBase ? '当前底子' : '首位候选';
+    const reasonName = ypEsc(yaoName(rs));
+    const reasonHit = rr.hit;
+    const reasonTotal = ypT().length;
+    const reasonSp = YP.spGoal && rs.sp !== YP.spGoal ? ' · 异族仅用于毕业' : '';
+    const reasonText = ypEsc(rr.reason);
+    // 渲染原因行
+    baseReason = __YP_HTML__('plan/baseReason-1');
+  } else {
+    // 没有任何候选时使用独立空状态模板
+    baseReason = __YP_HTML__('plan/baseReasonEmpty-1');
+  }
+  // 当前问题底子单独置顶，避免正在使用的对象淹没在候选列表中
   const curBad = curBase && !ypBaseGradRating(curBase).ok ? `<optgroup label="当前底子（有冲突，请处理或更换）">${baseOne(curBase)}</optgroup>` : '';
-  // 当前问题底子不在其他分组重复出现
-  const withoutCur = s => !curBase || s.id !== curBase.id;
-  // 选项拼接
+  // 当前对象不在其他分组重复出现；其余候选不再按收藏状态拆组
+  const otherRows = visibleRows.filter(row => !curBase || row.s.id !== curBase.id);
+  // 选项拼接：统一按有效命中与毕业成本排序，收藏仅作为行内标记
   const baseOpt = curBad
-    + (baseFav.filter(withoutCur).length ? `<optgroup label="收藏（仅可毕业 / 当前）">${baseFav.filter(withoutCur).map(baseOne).join('')}</optgroup>` : '')
-    + (baseRest.filter(withoutCur).length ? `<optgroup label="其他底子">${baseRest.filter(withoutCur).map(baseOne).join('')}</optgroup>` : '');
+    + (otherRows.length ? `<optgroup label="候选（可毕业优先 · 再按有效命中排序）">${otherRows.map(row => baseOne(row.s)).join('')}</optgroup>` : '');
   // 合成说明
   const synDesc = d.syn.ok
-    ? `必定命中（100%）：自动必带 ${d.syn.best.auto.length} 条 + 手选 ${d.syn.best.manual.length} 条；成品资质 攻${d.syn.best.exApt[0]} 御${d.syn.best.exApt[1]} 灵${d.syn.best.exApt[2]} · 成长 ${d.syn.best.exG.toFixed(3)}；${ypNum(d.scost.jade)} 魂玉 + ${ypNum(d.scost.gold)} 金币；画押会丢`
+    ? `${d.syn.best.metaOk ? '可覆盖完整目标' : '目标词条必定继承（不保证最终完整达标）'}：自动必带 ${d.syn.best.auto.length} 条 + 手选 ${d.syn.best.manual.length} 条；成品资质 攻${d.syn.best.exApt[0]} 御${d.syn.best.exApt[1]} 灵${d.syn.best.exApt[2]} · 成长 ${d.syn.best.exG.toFixed(3)}；${ypNum(d.scost.jade)} 魂玉 + ${ypNum(d.scost.gold)} 金币；画押会丢`
     : `不可行：${d.syn.reason}`;
   // 批命候选
   const able = d.book.filter(x => x.has);

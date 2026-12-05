@@ -578,9 +578,9 @@ function ypBestMate(c) {
     const exApt = ypFuseApt(base.apt, s.apt);
     // 期望成长
     const exG = ypFuseG(base.g, s.g);
-    // 成长口径：概率 → 补缺口 → 综合分 → 加权数值 → 池小
+    // 成长口径：概率 → 补缺口 → 成长建议线 → 综合分 → 加权数值 → 池小
     const key = ypScoreNew(c)
-      ? [p, g, ypMateScore(base, s, T, c), ypValHead(exApt, exG, T, c), -u]
+      ? [p, g, -ypGrowthPen(s, c), ypMateScore(base, s, T, c), ypValHead(exApt, exG, T, c), -u]
       : [p, g, -ypGrowthPen(s, c), ypValF(exApt, exG, T), -u];
     // 更优就换
     if (!bk || ypKeyGt(key, bk)) { bk = key; best = s; }

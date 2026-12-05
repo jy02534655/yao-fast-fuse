@@ -5,12 +5,12 @@ let ypSynthCk = '', ypSynthVal = null;
 function ypSynthKey() {
   // 资质下限
   const apt = YP.aptMin.join('.');
-  // 种族 / 五行
-  const race = (YP.useSp ? 1 : 0) + ':' + (YP.sp || '') + ':' + YP.wx;
+  // 种族 / 五行：目标成品种族优先，必须写入缓存键
+  const race = (YP.useSp ? 1 : 0) + ':' + (YP.sp || '') + ':' + YP.wx + ':' + (YP.spGoal || '');
   // 成长硬门槛
   const g = (YP.gHard ? 1 : 0) + ':' + YP.gMin;
-  // 拼起来
-  return `${ypPotSig()}|${ypTargetSig(YP.targets, YP.onlyHi, YP.loSet, YP.hiSet)}|${apt}|${race}|${g}|${YP.scoreMode}`;
+  // 拼起来：品阶也是合成结果的最终目标条件
+  return `${ypPotSig()}|${ypTargetSig(YP.targets, YP.onlyHi, YP.loSet, YP.hiSet)}|${apt}|${race}|${g}|${YP.scoreMode}|${YP.kindMin}`;
 }
 // 写定向合成缓存并返回
 function ypSynthSave(ck, val) {
@@ -85,6 +85,12 @@ function ypSynthPlan() {
         const exApt = ypSynthApt(trio);
         // 合成后的期望成长：三只最大
         const exG = ypSynthG(trio);
+        // 需要高级的目标在当前三只里有没有高级来源；没有时不能宣称最终达标
+        const hiMiss = T.filter(k => ypHiReq(k) && !trio.some(m => (m.sk || []).some(x => x.k === k && x.hi)));
+        // 品阶下限：记录当前三只的最高品阶是否覆盖要求
+        const kindOk = YP.kindMin < 0 || Math.max(...trio.map(m => m.kind || 0)) >= YP.kindMin;
+        // 高级来源与品阶的综合标记，只用于优先推荐和风险提示，不阻断补词条路线
+        const metaOk = !hiMiss.length && kindOk;
         // 用户设的资质下限：这一组做不出达标成品就跳过
         if (!ypAptGate(null, exApt)) { if (gateWhy !== 'apt') gateWhy = 'apt'; continue; }
         // 用户设了成长硬门槛：三只最高都不到线就跳过
@@ -93,10 +99,10 @@ function ypSynthPlan() {
         const val = ypScoreNew() ? ypValHead(exApt, exG, T) : ypValF(exApt, exG, T);
         // 数值偏移夹到 ±0.5，只在基础分相近时微调，不能翻转「自动必带 / 手选余量」的主导地位
         const vbias = Math.max(-0.5, Math.min(0.5, (val - 1) * 5));
-        // 打分：自动必带越多越好，期望数值越高越好，材料越干净越好
-        const sc = auto.size * 10 + (3 - manual.length) * 4 + vbias - trio.reduce((n, m) => n + m.sk.length, 0) * .01;
-        // 更优
-        if (!best || sc > best.sc) best = { trio, auto: [...auto], manual, spId, sc, near: false, exApt, exG };
+        // 打分：能同时覆盖高级来源和品阶下限的组合优先，其次看自动必带与数值
+        const sc = (metaOk ? 1000 : 0) + auto.size * 10 + (3 - manual.length) * 4 + vbias - trio.reduce((n, m) => n + m.sk.length, 0) * .01;
+        // 更优：保留最终命中风险信息，供界面区分“词条必带”和“完整目标可收尾”
+        if (!best || sc > best.sc) best = { trio, auto: [...auto], manual, spId, sc, near: false, exApt, exG, metaOk, hiMiss, kindOk };
       }
     }
   }
@@ -285,7 +291,7 @@ function ypGaps(base, mate, p, rat0) {
   // 没底子
   if (!base) {
     // 提示
-    out.push('壶里没有可当主灵的妖灵');
+    out.push('当前筛选下没有可用主灵底子：检查手动材料种族 / 五行、目标容量与杂词条；收藏本身可以当主灵');
     // 返回
     return out;
   }

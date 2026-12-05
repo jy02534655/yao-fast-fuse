@@ -76,7 +76,7 @@ function ypCombo(d) {
     return { ok: false, why: `魂不能当主灵炼妖（yao.js:280 直接拒绝），炼妖/合成对这只无效；还缺 ${need.length} 条，${pgOk ? '只能用批命逐条补，失败会顶掉未画押词条' : '其中一部分没有残页，补不齐，换底子或减目标'}` };
   }
   // 合成确定性
-  if (on('synth') && d.syn.ok) return { ok: true, how: '定向合成必定带上全部目标（100%）' };
+  if (on('synth') && d.syn.ok && d.syn.best && d.syn.best.metaOk) return { ok: true, how: '定向合成可覆盖全部目标词条，并提供所需高级来源与品阶（100%）' };
   // 批命直写：条数只增不减（失败只顶掉一条，条数不变），所以按「期望残页」判，不按连乘概率判
   const rat = d.ratchet;
   if (on('book') && rat && rat.ok && ypPageStock() >= rat.pages) {
@@ -182,7 +182,7 @@ function ypReasons(d) {
   // 没勾目标
   if (!YP.targets.size) out.push({ t: '还没勾选任何目标词条', s: '在「1 目标」页点词条芯片，或粘贴装备文本导入' });
   // 没底子
-  if (!base) out.push({ t: '壶里没有可当主灵的妖灵', s: '先留一只没收藏、没誓约的妖灵当主灵' });
+  if (!base) out.push({ t: '当前筛选下没有可用主灵底子', s: '收藏可以当主灵；请检查手动材料种族 / 五行、目标容量和杂词条。目标成品种族不会排除毕业底子，可点「显示问题底子」查看原因' });
   // 没材料
   if (base && !D.mats) out.push({ t: '没有可用材料', s: '收藏 / 誓约 / 魂 / 画押 的妖灵都不参与炼妖；解掉其中一只的限制，或取消种族过滤' });
   // 逐条目标
@@ -285,7 +285,7 @@ function ypReasons(d) {
   const trims = ypTrimSuggest(base).slice(0, 2);
   for (const g of trims) out.push({ t: `把目标压到 ${g.n} 条后单次约 ${ypPct(g.p)}`, s: `建议保留：${g.keys.map(k => ypKn(k)).join('、')}；期望约 ${(1 / g.p).toFixed(1)} 次` });
   // 合成可行时给出具体三只
-  if (D.syn.ok) out.push({ t: '定向合成可以 100% 收尾', s: `用 ${D.syn.best.trio.map(s => yaoName(s)).join(' / ')} 三只，自动必带 ${D.syn.best.auto.length} 条 + 手选 ${D.syn.best.manual.length} 条` });
+  if (D.syn.ok) out.push({ t: D.syn.best.metaOk ? '定向合成可覆盖完整目标' : '定向合成可必定带上目标词条', s: `用 ${D.syn.best.trio.map(s => yaoName(s)).join(' / ')} 三只，自动必带 ${D.syn.best.auto.length} 条 + 手选 ${D.syn.best.manual.length} 条${D.syn.best.metaOk ? '' : '；高级来源或品阶仍有缺口，合成后必须重新核对完整目标'}` });
   // 魂玉不够单次
   if (D.cost && A.yao.jade < D.cost.jade) out.push({ t: `魂玉不够一次炼妖：${A.yao.jade}/${D.cost.jade}`, s: `先攒到至少 ${D.cost.jade} 魂玉` });
   // 没有任何具体原因
@@ -489,6 +489,20 @@ function ypDiag() {
       progressGainMax: progTop.length ? progTop[0].gain : 0,
       trim: trims,
     },
+    // 凑资源独立状态：定位“按钮无反应”时必须能区分运行锁、定时器与旧报告
+    mi: {
+      on: YP.mi.on,
+      mini: !!YP.mi.mini,
+      timer: !!YP.mi.timer,
+      mode: YP.mi.mode,
+      status: YP.mi.status,
+      runs: YP.mi.runs,
+      cap: YP.mi.cap,
+      baseId: YP.mi.baseId || '',
+      busyClose: !!YP.mi.busyClose,
+      startedUltra: !!YP.mi.startedUltra,
+      report: YP.mi.report ? { reason: YP.mi.report.reason, met: !!YP.mi.report.met, runs: YP.mi.report.runs } : null,
+    },
     runState: {
       // 炼妖是否在跑
       running: YP.running,
@@ -585,6 +599,8 @@ function ypDiag() {
     reasons: ypReasons(d),
     history: YP.trace.slice(-20),
     lastResult: YP.result ? { id: YP.result.child.id, matched: YP.result.matched, reason: YP.result.reason, attempts: YP.result.attempts, missing: YP.result.missing } : null,
+    // 最近一次毕业：用于区分“游戏返回成功”和“已在装备栏 / 背包核对到”
+    grad: { phase: YP.grad.phase, stop: YP.grad.stop, hostId: YP.grad.hostId, hostSlot: YP.grad.hostSlot, imbued: YP.grad.imbued, imbueWhere: YP.grad.imbueWhere, soulTry: YP.grad.soulTry, soulOk: YP.grad.soulOk, soulFail: YP.grad.soulFail, mingGain: YP.grad.mingGain, mingFail: YP.grad.mingFail },
     rootCause: 'v2.2.0–v2.4.1 的六处判定修正（单步 p=0 短路、并集覆盖只是必要条件、平手按池最小、批命优先、modVersion 硬编码、话术与 near 标记）已移入 docs/炼妖方案说明 的版本历史，本字段不再重复长文。',
   };
 }

@@ -105,14 +105,19 @@
 <div class="hint">${has ? '✓' : '·'} ${ypEsc(ypKn(k))}：${has ? '残页已备，可直接写' : '缺秘技页 · 幽冥逢十层区域首领 100% 掉本区随机秘技页'}</div>
 <!-- @endtemplate ypMiBox-2 -->
 
+<!-- @template miDoneTag-1 -->
+<span class="tag ok" style="color:#8fd6a4;border-color:#4d7a5d;background:#1b2a21">✓ 秘技与鸣已齐</span>
+<!-- @endtemplate miDoneTag-1 -->
+
 <!-- @template ypMiBox-3 -->
 <div class="box" id="yp-mi">
     <div class="t">自动凑齐秘技${M.on ? ' · 运行中' : ''}</div>
     <div class="hint">只补目标里缺的秘技（秘技页 / 带鸣的魂）；普通残页、高级残页、入器魂玉一律不碰。自动秘境 / 自动幽冥会临时关掉，结束恢复；凑到带鸣的魂只提示，不自动夺魂。</div>
     <div class="row"><span class="nm">缺口</span><span class="hint">${p.lack.length} 条</span>
-      <button class="btn pri" data-yp="mifarmstart"${M.on || !p.farmN ? ' disabled' : ''}>${btnTx}</button>
+      ${doneTag}
+      ${(!done || M.on) ? `<button class="btn pri" data-yp="mifarmstart"${M.on ? ' disabled' : ''} title="${!p.base ? '点击查看如何选择底子' : (!p.farmN ? '点击查看当前不能自动执行的原因' : '开始自动凑资源')}">${btnTx}</button>` : ''}
       <button class="btn danger" data-yp="mifarmstop"${M.on ? '' : ' disabled'}>停止</button></div>
-    ${done ? '<div class="hint" style="color:#8fd6a4">当前目标秘技已齐：不用再刷，直接回底部点「下一步：执行」。</div>' : ''}
+    ${done ? `<div class="hint" style="color:#8fd6a4">当前目标秘技已齐：不用再刷。${YP.grad.paused ? '到过程页点「继续毕业」完成后续入器。' : '直接回底部点「下一步：执行」。'}</div>` : ''}
     ${rows.join('')}${pageLine}${keyLine}
     <div class="hint">${M.on ? ypEsc(M.status || '运行中') : (!p.base ? '先选一只底子，再按目标补秘技' : (p.farmN ? `当前可自动补：${p.farmN} 项` : '当前没有可自动补的缺口'))}${M.on ? ` · 已尝试 ${M.runs}/${M.cap} 次` : ''}</div>
     ${p.manual.length ? `<div class="hint">只能手动：${p.manual.map(k => ypEsc(ypKn(k))).join('、')}</div>` : ''}

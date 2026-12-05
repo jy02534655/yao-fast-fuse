@@ -179,6 +179,35 @@ const fitWithExtra = vm.runInContext(`(() => {
 // 容量够但 main 未选：仍应硬拦截
 check(fitWithExtra.foreign.length === 1 && fitWithExtra.short === 0 && !fitWithExtra.ok && fitWithExtra.blocked, '未选灵技即使不超格也会在开跑前拦截');
 
+// 第五个场景：四条鸣都已夺魂到位时，不应再显示凑资源按钮或把它们列入剩余成功率
+const allMingsDone = vm.runInContext(`(() => {
+  // 恢复四个鸣目标
+  YP.targets = new Set([...LING, ...MING]);
+  // 底子：12 灵技 + 4 鸣，与用户诊断一致
+  base.sk = [...LING.map(k => ({ k, hi: 1 })), ...MING.map(k => ({ k, hi: 0 }))];
+  // 毕业未运行，允许 ypGradBox 渲染
+  YP.grad.on = false;
+  YP.grad.paused = false;
+  YP.grad.phase = 'imbue';
+  // 视图需要游戏名称函数；测试只关心按钮与鸣文案
+  yaoName = () => '测试底子';
+  // 本用例只验证鸣状态：所有普通 / 高级残页都设为充足，避免进入缺页硬卡点分支
+  const pages = ypPages();
+  for (const k of LING) pages[k] = [999, 999];
+  // 体检与视图
+  const ready = ypGradReady(base);
+  const html = ypGradBox();
+  // 返回剩余鸣成功率行数与按钮情况
+  return {
+    oddsRows: ready.odds.rows.length,
+    hardSoul: ready.items.filter(x => x.phase === 'soul' && x.hard).length,
+    hasFarmButton: html.includes('data-yp="miresource"'),
+    hasDoneText: html.includes('已夺魂 / 已拥有'),
+  };
+})()`, ctx);
+check(allMingsDone.oddsRows === 0 && allMingsDone.hardSoul === 0, '已拥有的四条鸣不再计入剩余夺魂需求');
+check(!allMingsDone.hasFarmButton && allMingsDone.hasDoneText, '鸣全部到位后不再显示继续凑资源，并标记已拥有');
+
 // 有失败时设置退出码
 if (failures.length) {
   // 输出失败数量

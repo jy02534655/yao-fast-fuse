@@ -351,6 +351,10 @@ function ypOpen() {
     // 挂到 body
     document.body.appendChild(root);
   }
+  // 从浮层重新展开完整面板：清除浮层标记，任务本身继续运行
+  YP.mi.mini = false;
+  // 展开后保留“上次”报告供查看，只标记已读；以后关闭面板不再被旧报告强制拉回方案页
+  if (!YP.mi.on && YP.mi.report) YP.mi.reportSeen = true;
   // 打开
   YP.open = true;
   // 显示
@@ -374,8 +378,9 @@ function ypClose(keepGrad) {
   if (YP.running) ypPauseNow();
   // 一键毕业默认随面板暂停；keepGrad=true 时（开终焉循环）保留后台继续跑
   if (YP.grad.on && !keepGrad) ypGradPause('关闭面板');
-  // 自动凑秘技随面板关闭停止（内部启动终焉时用 busyClose 跳过）
-  if (YP.mi.on && !YP.mi.busyClose) ypMiStop('面板已关闭', false, true);
+  // 凑资源运行中关闭面板：收为独立浮层并继续执行；只有内部启动终焉的 busyClose 才直接关窗且不显示浮层
+  const miKeepRunning = YP.mi.on && !YP.mi.busyClose;
+  if (miKeepRunning) YP.mi.mini = true;
   // 取消还没执行的搜索防抖，避免关面板后又重画
   if (ypQTimer) { clearTimeout(ypQTimer); ypQTimer = 0; }
   // 取消排队中的档位合并重画
@@ -403,13 +408,15 @@ function ypClose(keepGrad) {
   YP.step = 1;
   // 一键毕业暂停中：重开直接落到过程页，方便点「继续毕业」
   if (YP.grad.paused) YP.step = 3;
+  // 凑资源运行中，或还有未读结束报告：重开回到方案页；已读的旧报告不再改变落点
+  if (YP.mi.mini || YP.mi.on || (YP.mi.report && !YP.mi.reportSeen)) YP.step = 2;
   // 退出拓印模式，下次打开回到炼妖
   YP.tuoMode = false;
   // 清拓印选中、待确认与提示
   YP.tuoPick = ''; YP.tuoArm = ''; YP.tuoNote = '';
   // 状态
   YP.open = false;
-  // 悬浮关掉
+  // 普通炼妖悬浮标记关掉；凑资源自己的 mi.mini 保留，用于后台进度与结果入口
   YP.mini = false;
   // 批命直写进度兜底归零：关面板即停止写入，重开后不该再有进度条
   YP.bw = 0; YP.bwN = 0;
@@ -421,10 +428,10 @@ function ypClose(keepGrad) {
   ypArmClear();
   // 根节点
   const root = document.getElementById('yfp');
-  // 隐藏
-  if (root) root.classList.remove('on');
-  // 悬浮条标记一并清掉，避免下次打开残留点击穿透
-  if (root) root.classList.remove('mini');
+  // 普通关闭隐藏；保留凑资源浮层时继续显示根节点
+  if (root && !YP.mi.mini) root.classList.remove('on');
+  // 普通关闭移除点击穿透；保留凑资源浮层时维持 mini 类
+  if (root) root.classList.toggle('mini', !!YP.mi.mini);
   // 面板关闭：终焉浮动条恢复高于游戏 UI
   if (typeof ypUltraFloatZ === 'function') ypUltraFloatZ();
   // 重画（停止后的说明要落下来）
@@ -481,6 +488,8 @@ function ypStepOnce() {
   const cost = ypFuseCostSafe();
   // 不够
   if (A.yao.jade < cost.jade || S.gold < cost.gold) { YP.note = '魂玉或金币不够'; YP.noteKind = 'bad'; ypRender(); return; }
+  // 即将执行单步炼妖：旧毕业汇总退出本次结果页
+  ypGradInvalidateResult();
   // 首次单步要建基线
   if (!YP.attempts) { YP.jade0 = A.yao.jade; YP.gold0 = S.gold; YP.baseId = base.id; YP.serial = 0; }
   // 炼

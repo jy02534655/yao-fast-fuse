@@ -8,7 +8,9 @@
 <div class="row" style="align-items:flex-start;gap:6px;padding:2px 0">
     <span class="tag${it.hard ? ' miss' : ''}">${ypEsc(ph[it.phase] || '准备')}</span>
     <span style="flex:1"><b>${ypEsc(it.title)}</b><br><small class="hint">${ypEsc(it.detail || '')}</small></span>
-    ${it.act ? `<button class="btn" data-yp="farm" data-v="${ypEsc(it.act)}">${ypEsc(it.actLabel || '去刷')}</button>` : ''}
+    ${it.act && it.act !== 'gradequip' ? `<button class="btn" data-yp="farm" data-v="${ypEsc(it.act)}">${ypEsc(it.actLabel || '去刷')}</button>` : ''}
+    ${(it.phase === 'soul' || it.id === 'odds') && soulMissing.length ? `<button class="btn pri" data-yp="miresource">继续凑资源</button>` : ''}
+    ${it.id === 'host' ? `<button class="btn" data-yp="gradequip">${ypEsc(it.actLabel || '打开装备 / 背包')}</button>` : ''}
   </div>
 <!-- @endtemplate row-1 -->
 
@@ -45,10 +47,10 @@
     <div class="hint">鸣：${mingTx}</div>
     ${capTx ? `<div class="hint" style="color:#f0d070">${ypEsc(capTx)}</div>` : ''}
     ${cleanHint}
-    ${odds.rows.length ? `<div class="hint"${odds.all < .9 ? ' style="color:#f0d070"' : ''}>夺魂成功率约 ${Math.round(odds.all * 100)}%：${odds.rows.map(x => `${ypEsc(ypKn(x.k))} ${Math.round(x.ok * 100)}%（${x.n} 只）`).join(' · ')}</div>` : ''}
+    ${odds.rows.length ? `<div class="hint"${odds.all < .9 ? ' style="color:#f0d070"' : ''}>当前剩余鸣的夺魂整体成功率约 ${Math.round(odds.all * 100)}%：${odds.rows.map(x => `${ypEsc(ypKn(x.k))} ${Math.round(x.ok * 100)}%（${x.n} 只）`).join(' · ')}。资源目标：剩余鸣整体 ≥90%。${soulMissing.length ? '<button class="btn" data-yp="miresource">继续凑资源</button>' : '<span style="color:#8fd6a4">魂资源已足，无需继续刷；点底部下一步执行。</span>'}</div>` : `<div class="hint" style="color:#8fd6a4">目标鸣均已在底子上，无需再准备夺魂魂。</div>`}
     ${plan.foreignMi.length ? `<div class="hint" style="color:#f0d070">未选旧秘技仍会占格：${plan.foreignMi.map(ypKn).join('、')}；夺魂不会顶替它们</div>` : ''}
     ${soft.map(row).join('')}
-    <div class="hint">点底部「下一步：执行」开始；按顺序自动跑，可随时停止</div>
+    <div class="hint">${YP.grad.paused ? '毕业当前已暂停：到「3 过程」页点「继续毕业」；若停在入器前，先准备白装宿主再继续。' : '点底部「下一步：执行」开始；按顺序自动跑，可随时停止'}</div>
   </div>
 <!-- @endtemplate ypGradBox-2 -->
 
@@ -56,6 +58,7 @@
 <div class="box ${G.phase === 'done' ? (G.stop ? 'bad' : 'good') : ''}" id="yp-grad">
     <div class="t">一键毕业 · ${ypGradStateTx()}</div>
     <div class="d">阶段 ${YP_GRAD_PHASE[G.phase] || '—'}；底子 ${ypEsc(G.name || (base ? yaoName(base) : '—'))}</div>
+    <div class="hint">离开本页、切换拓印模式或关闭面板会立即暂停毕业，不会在后台继续消耗；回来后点「继续毕业」。凑资源浮层可以后台继续。</div>
     <div class="kv"><span>灵技</span><b>${lingDone} / ${G.ling.length}${G.ling.length ? `（高级 ${hiN}）` : ''}</b></div>
     <div class="kv"><span>契</span><b>${G.qi ? (qiOk ? '已写入' : '待写入') : '未配置'}</b></div>
     <div class="kv"><span>鸣</span><b>${mingOk} / ${G.mings.length}</b></div>
@@ -67,6 +70,7 @@
     <div class="row">
       ${(G.on || G.paused) ? `<button class="btn danger" data-yp="gradstop">停止毕业</button>` : ''}
       ${G.paused ? `<button class="btn pri" data-yp="gradresume">继续毕业</button>` : ''}
+      ${G.paused && G.phase === 'imbue' ? `<button class="btn" data-yp="gradequip">打开装备 / 背包</button>` : ''}
       ${(G.phase === 'done' && G.result) ? `<button class="btn" data-yp="go" data-v="4">看汇总</button>` : ''}
     </div>
   </div>
@@ -78,11 +82,13 @@
     <div class="d">底子 ${ypEsc(r.name || '—')}；最终 ${r.total} 条 = 灵技 ${r.lingN}（高级 ${r.lingHi}）+ 契 ${r.qiN} + 鸣 ${r.mingN}</div>
     <div class="kv"><span>夺魂</span><b>${r.soulTry} 次 · 成功 ${r.soulOk} / 失败 ${r.soulFail} · 消耗魂 ${r.soulUsed} 只</b></div>
     <div class="kv"><span>残页 / 资源</span><b>残页 ${r.pages} 张${r.pagesHi ? `（高级 ${r.pagesHi}）` : ''} · 魂玉 ${ypNum(r.jade)} · 金币 ${ypNum(r.gold)}</b></div>
-    <div class="kv"><span>鸣</span><b>${r.mings.length ? ypEsc(r.mings.join('、')) : '无'}</b></div>
+    <div class="kv"><span>最终鸣</span><b>${r.mings.length ? ypEsc(r.mings.join('、')) : '无（目标鸣不一定已夺魂成功）'}</b></div>
+    ${r.mingGain && r.mingGain.length ? `<div class="kv"><span>本次新夺魂</span><b>${ypEsc(r.mingGain.map(ypKn).join('、'))}</b></div>` : ''}
     ${r.mingFail.length ? `<div class="kv"><span>未拿到</span><b>${r.mingFail.map(x => `${ypEsc(ypKn(x.k))}（${ypEsc(x.why)}）`).join('；')}</b></div>` : ''}
-    <div class="kv"><span>入器</span><b>${r.imbued ? '已入器：' + ypEsc(r.imbued) : (r.finalOnly ? '未入器（仅记录最终词条，可手动入器）' : '未入器')}</b></div>
-    <div class="kv"><span>产物</span><b>${r.baseAlive ? `${ypEsc(r.baseName || '底子')} · ${r.kept ? '已收藏（炼妖壶 → 壶中 → 筛选「收藏」）' : '未收藏（批量超度 / 自动超度可能会清掉）'}` : (r.imbued ? '已入器，底子已消耗' : '不在壶里（可能已被消耗）')}</b></div>
-    ${r.baseAlive && !r.kept ? `<div class="row"><button class="btn" data-yp="gradkeep" data-v="${ypEsc(r.baseId || '')}">收藏产物（方便找到）</button><button class="btn" data-yp="yaopen">打开炼妖壶</button></div>` : `<div class="row"><button class="btn" data-yp="yaopen">打开炼妖壶（壶中 → 筛选「收藏」）</button></div>`}
+    <div class="kv"><span>入器</span><b>${r.imbued ? (r.imbueWhere === 'unknown' ? `游戏返回成功：${ypEsc(r.imbued)}，但未在装备栏 / 背包核对到，请在对应装备或背包中确认` : `已核对：${ypEsc(r.imbued)} · ${r.imbueWhere === 'bag' ? '在背包中' : `在装备栏 ${ypEsc(r.hostSlot || '')} 槽位`}`) : (r.finalOnly ? '未入器（仅记录最终词条，可手动入器）' : '未入器')}</b></div>
+    <div class="kv"><span>产物位置</span><b>${r.baseAlive ? `${ypEsc(r.baseName || '底子')} · ${r.kept ? '已收藏（炼妖壶 → 壶中 → 筛选「收藏」）' : '未收藏（批量超度 / 自动超度可能会清掉）'}` : (r.imbueWhere && r.imbueWhere !== 'unknown' ? (r.imbueWhere === 'bag' ? '在背包的对应装备上，不在炼妖壶中' : '已穿在对应装备槽位，请打开角色装备界面查看，不在炼妖壶收藏中') : (r.imbued ? '底子已消耗；请按上方装备名与部位查找' : '不在壶里（可能已被消耗）'))}</b></div>
+    ${r.baseAlive ? `<div class="row"><button class="btn" data-yp="gradresources">继续凑秘技 / 魂资源</button></div>` : ''}
+    ${r.baseAlive && !r.kept ? `<div class="row"><button class="btn" data-yp="gradkeep" data-v="${ypEsc(r.baseId || '')}">收藏产物（方便找到）</button><button class="btn" data-yp="yaopen">打开炼妖壶</button></div>` : (r.imbued ? `<div class="row"><button class="btn" data-yp="gradequip">查看入器装备</button></div>` : `<div class="row"><button class="btn" data-yp="yaopen">打开炼妖壶（壶中 → 筛选「收藏」）</button></div>`)}
     ${r.stop ? `<div class="hint" style="color:#ffb0b0">停止原因：${ypEsc(r.stop)}</div>` : ''}
   </div>
 <!-- @endtemplate ypGradResultBox-1 -->
@@ -95,7 +101,7 @@
     <div class="hint">建议层取整规则：${recRuleTx}；手填其他层按普通层 8% 生效，不会被自动改写。</div>
     <div class="hint">普通掉落（装备 ilvl / 宝石 / 魂玉 / 稀有率）在 <b>${info.cap}</b> 层封顶；再高只增加深渊结晶 / 巅峰经验（王庭碎片到 85 层封顶）。想刷这些再手填更高层（当前可填 ${info.max}）。</div>
     ${low ? `<div class="hint" style="color:#ff8a8a">目标界要 ${info.gate} 层，当前最高只能进 ${info.max} 层；先把秘境纪录推上去</div>` : ''}
-    <div class="row"><span class="nm">默认层数</span><input data-yp="riftfloor" type="number" min="0" max="999" step="10" style="width:5em" value="${YP.riftFloor}" title="逢十层神兽刷新率 25%、普通层 8%；可手填任意层，不会自动改成别的值"><span class="hint">0 = 自动推荐</span></div>
+    <div class="row"><span class="nm">默认层数</span><input class="ypnum ypnum-mid" data-yp="riftfloor" type="number" min="0" max="999" step="10" value="${YP.riftFloor}" title="逢十层神兽刷新率 25%、普通层 8%；可手填任意层，不会自动改成别的值"><span class="hint">0 = 自动推荐</span></div>
     <div class="hint">${curTx}</div>
     ${offGate ? `<div class="hint" style="color:#ffcf6a">${cur} 层不是逢十层：随机神兽刷新率 8%（逢十 25%）。但心愿满后，任意 ≥ 目标界起始层的守护者仍必出心愿神兽，不影响定向许愿；最近的逢十层 ${gateNear}${gateHi > info.max ? `（${gateHi} 层还进不去，当前可挑战 ${info.max} 层）` : ''}。</div>` : ''}
     <div class="hint">手填 = 手动覆盖：高于推荐层就按手填；低于目标界起始层会被抬到起始层，避免神兽根本不出现；超过可挑战上限按上限算；非逢十层保留原值，不会自动取整。</div>
@@ -109,7 +115,7 @@
 <div class="box" id="yp-ultra">
     <div class="t">终焉本自动循环</div>
     <div class="d">自动选最高战力友军：${team}</div>
-    <div class="row"><span class="nm">轮数</span><input data-yp="ultracount" type="number" min="0" max="999" style="width:5em" value="${U.count}"><span class="hint">0 = 持续到手动停</span></div>
+    <div class="row"><span class="nm">轮数</span><input class="ypnum ypnum-mid" data-yp="ultracount" type="number" min="0" max="999" value="${U.count}"><span class="hint">0 = 持续到手动停</span></div>
     <div class="row"><label class="sw"><input type="checkbox" data-yp="ultracontfail"${U.contFail ? ' checked' : ''}>失败也继续（连续 3 轮失败自动停）</label></div>
     <div class="row"><label class="sw"><input type="checkbox" data-yp="ultraskip"${U.skipStory ? ' checked' : ''}>自动跳过剧情（首通结局保留）</label><span class="hint">关掉后循环遇剧情会等，30 秒不动自动停</span></div>
     <div class="row" style="flex-wrap:wrap">

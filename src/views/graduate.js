@@ -79,8 +79,15 @@ function ypGradBox() {
     : '';
   // 更干净的底子建议（只给一次，两个分支复用）
   const cleanHint = ca ? __YP_HTML__('graduate/cleanHint-1') : '';
-  // 每条鸣对应的魂数
-  const ms = plan.mings.map(k => ({ k, n: ypMingSouls(k, base).length }));
+  // 每条鸣对应的可用魂数与整体 90% 目标；已在底子上的鸣标记 done，不再要求补魂
+  const ms = plan.mings.map(k => {
+    // 已拥有该鸣：无需再准备魂
+    const done = base.sk.some(x => x.k === k);
+    // 返回展示与按钮共用状态
+    return { k, done, n: done ? 0 : ypMingSouls(k, base).length, need: done ? 0 : ypMiSoulNeed(k), short: done ? 0 : ypMiSoulShort(k) };
+  });
+  // 仍缺少、需要继续准备魂的鸣；全部已拥有时不显示凑资源按钮
+  const soulMissing = ms.filter(x => !x.done && x.short > 0);
   // 卡点阶段名
   const ph = { ling: '写灵技', qi: '写契', up: '升高级', soul: '夺魂', imbue: '入器' };
   // 一条卡点：阶段 + 缺什么 + 来源 + 一键开刷
@@ -88,7 +95,9 @@ function ypGradBox() {
   // 灵技摘要
   const lingTx = plan.ling.map(k => ypKn(k)).join('、');
   // 鸣摘要
-  const mingTx = ms.length ? ms.map(x => `${ypEsc(ypKn(x.k))}${x.n ? `（魂 ${x.n} 只）` : '（缺魂）'}`).join(' · ') : '未配置';
+  const mingTx = ms.length ? ms.map(x => x.done
+    ? `${ypEsc(ypKn(x.k))}（已夺魂 / 已拥有）`
+    : `${ypEsc(ypKn(x.k))}（可用 ${x.n} / 目标 ${x.need} 只${x.short ? `，还差 ${x.short}` : ''}）`).join(' · ') : '未配置';
   // 有硬卡点：只列卡点，底部「下一步」不可点
   if (hard.length) return __YP_HTML__('graduate/ypGradBox-1');
   // 条件齐：唯一主入口（按钮在底部操作行）

@@ -78,6 +78,20 @@
 #yfp .sp{display:flex;gap:4px;align-items:center;font-size:.92em;color:#b7b2c6}
 #yfp select,#yfp input{min-width:0;max-width:100%;background:#211f2b;border:1px solid #4b4550;color:#ddd9e8;border-radius:2px;padding:1px 5px;font-size:.92em;outline:none}
 #yfp select{width:auto;text-overflow:ellipsis}
+/* 数字框按内容留足宽度，避免 6 位资质 / 9 位资源被步进按钮遮住 */
+#yfp input.ypnum{flex:0 0 auto;min-width:0;padding-right:3px;font-variant-numeric:tabular-nums;text-align:right}
+#yfp input.ypnum-sm{width:5.2em}
+#yfp input.ypnum-apt{width:8.4em}
+#yfp input.ypnum-g{width:6.2em}
+#yfp input.ypnum-res{width:10.5em}
+#yfp input.ypnum-mid{width:7.2em}
+#yfp input.ypnum[readonly]{color:#a9a4bb;background:#1a1922;border-color:#34313f;cursor:default}
+#yfp .yp-config-row{flex-wrap:wrap}
+#yfp .yp-config-row .nm{flex:0 1 7em}
+/* 种族搜索与下拉同一行，窄屏自动换行；搜索只过滤选项，不触发目标重算 */
+#yfp .yp-race-row{flex-wrap:wrap}
+#yfp .yp-race-q{flex:1 1 13em;width:13em;min-width:9em}
+#yfp .yp-race-select{flex:2 1 20em;min-width:12em;max-width:100%}
 #yfp #ypfix-base select{flex:1 1 160px;width:100%;max-width:560px}
 #yfp .hist{width:100%;border-collapse:collapse;font-size:.8em}
 #yfp .hist td,#yfp .hist th{border-bottom:1px solid #2a2837;padding:2px 4px;text-align:left;color:#b0abbd}

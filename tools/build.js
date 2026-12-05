@@ -6,6 +6,7 @@ const path = require('path');
 const crypto = require('crypto');
 const { execFileSync } = require('child_process');
 const { injectTemplates } = require('./template-store');
+const { sourceHash } = require('./load-source');
 
 // 仓库根目录
 const ROOT = path.resolve(__dirname, '..');
@@ -19,10 +20,10 @@ const OUT_DIR = path.join(ROOT, 'dist');
 const OUT = path.join(OUT_DIR, 'late.js');
 // 游戏模组清单，用来核对版本号（源文件）
 const MOD_JSON = path.join(ROOT, 'mod.json');
-// 随构建一起复制的静态文件（使用者文档一并进发布包）
-const STATIC_FILES = ['mod.json', 'README.md', '使用说明.md', '功能差异说明_2.8.60至今.md', 'preview.png', 'LICENSE'];
-// 随构建一起复制的目录
-const STATIC_DIRS = ['docs'];
+// 发布包只保留一份简明 README；开发文档和更新日志不进入产物
+const STATIC_FILES = ['mod.json', 'README.md', 'preview.png', 'LICENSE'];
+// 不再复制 docs 或其他多份使用说明
+const STATIC_DIRS = [];
 // 文档目录：构建时核对技术档案里引用的相对链接是否都存在
 const DOCS_DIR = path.join(ROOT, 'docs');
 // 是否压缩：默认压缩，带 --no-minify 时输出可读代码
@@ -157,6 +158,8 @@ function emit(output, srcLen, srcLines, srcVer, srcMarks) {
   const docRefs = checkDocRefs();
   // 摘要哈希，用于比对两次构建是否一致
   const hash = crypto.createHash('sha256').update(finalText).digest('hex');
+  // 写入构建输入哈希，供 check/deploy 识别同版本、同标记数的过期产物
+  fs.writeFileSync(path.join(OUT_DIR, 'build-info.json'), JSON.stringify({ sourceHash: sourceHash() }, null, 2) + '\n', 'utf8');
   // 复制静态文件，凑成完整可部署目录
   copyStatic();
   // 体积变化百分比

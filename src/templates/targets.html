@@ -40,14 +40,6 @@
 <option value="${i}"${String(YP.presetSel) === String(i) ? ' selected' : ''}>${ypEsc(p.name)}（${p.targets ? p.targets.length : 0}条）</option>
 <!-- @endtemplate preOpt-1 -->
 
-<!-- @template recRows-1 -->
-<button class="favpickrow ok" data-yp="favpickone" data-v="${ypEsc(s.id)}">
-      <span class="favpickname">${ypEsc(yaoName(s))} · ${s.sk.length} 条${s.keep ? ' · 收藏' : ''}</span>
-      <span class="favpickmeta">命中 ${r.hit}/${total} · ${ypEsc(r.reason)}</span>
-      <b>选用</b>
-    </button>
-<!-- @endtemplate recRows-1 -->
-
 <!-- @template rows-1 -->
 <button class="favpickrow${cur ? ' on' : ''}${rating.ok ? ' ok' : ' bad'}" data-yp="favpickone" data-v="${ypEsc(s.id)}">
       <span class="favpickname">${ypEsc(yaoName(s))} · ${s.sk.length} 条</span>
@@ -115,13 +107,12 @@ ${lead}「${ypEsc(yaoName(best.s))}」${favTag}：已带 <b>${best.hit}</b>/${be
     <div class="ypmodal favpickmodal" data-yp="pickstop">
       <div class="pickhead">
         <div class="ttl"><b>选择底子：可毕业的排在前面</b></div>
-        <span class="sel">收藏 ${list.length} 只 · 点击具体条目后仍停留在原位置</span>
+        <span class="sel">候选 ${list.length} 只 · 按有效命中与毕业成本排序</span>
         <button class="btn icon" data-yp="favpickclose" title="关闭">×</button>
       </div>
       <div class="picklist favpicklist">
-        <div class="favpickgroup">收藏候选（默认仅可毕业与当前；其余问题底子已隐藏）</div>
+        <div class="favpickgroup">收藏与全壶候选合并排序（默认仅可毕业与当前；其余问题底子已隐藏）</div>
         ${rows || empty}
-        ${recRows ? '<div class="favpickgroup">全壶可直接执行的候选（最多 6 只，点击选用）</div>' + recRows : '<div class="favpickgroup">全壶暂未找到无需先洗词条、且容量足够的候选</div>'}
       </div>
       <footer><button class="pill${showBad ? ' on' : ''}" data-yp="showunfit">${showBad ? '隐藏问题底子' : '显示全部问题底子'}</button><span class="hint">「可毕业」表示容量与未选词条检查通过；残页、魂和画押仍需满足。</span><span class="sp" style="margin-left:auto"></span><button class="btn" data-yp="favpickclose">取消</button></footer>
     </div>
@@ -236,7 +227,7 @@ ${lead}「${ypEsc(yaoName(best.s))}」${favTag}：已带 <b>${best.hit}</b>/${be
 <div class="box warn" style="margin:6px 8px 0">
       <div class="row" style="align-items:center"><span style="flex:1">${tx}</span>
         <button class="btn pri" data-yp="resume">选这只并继续</button></div>
-      <div class="hint">这里只是候选建议，不会自动选底或开跑；同档比已命中目标数，自带非目标秘技的底子不会出现在建议中。收藏只保护不被当材料，仍可当主灵批命 / 入器。</div>
+      <div class="hint">这里只是候选建议，不会自动选底或开跑；仅主动推荐已完成至少一半目标的底子，并按有效命中数排序。上次中断的低进度对象仍会通过续跑记录单独询问；收藏不额外置顶，只保护不被当材料。</div>
     </div>
 <!-- @endtemplate ypResumeBar-2 -->
 
@@ -302,10 +293,10 @@ ${lead}「${ypEsc(yaoName(best.s))}」${favTag}：已带 <b>${best.hit}</b>/${be
   </div>
   <div>
     <h3>已选目标 <span class="cnt">${sel.length}</span> <span class="hint">基础 ${selBasic.length} · 特殊 ${selSpecial.length}</span></h3>
-    <div class="row"><span class="nm">目标上限</span>
-      <span class="hint">普通</span><input data-yp="tgtmaxbasic" type="number" min="1" max="12" style="width:4.2em" value="${L.basic}">
-      <span class="hint">秘技</span><input data-yp="tgtmaxmi" type="number" min="1" max="4" style="width:4.2em" value="${L.mi}">
-      <span class="hint">当前 ${sn.basic}/${L.basic} · ${sn.mi}/${L.mi}；超出后选择器里的项会灰掉</span></div>
+    <div class="row"><span class="nm">目标上限（只读）</span>
+      <span class="hint">普通</span><input class="ypnum ypnum-sm" type="number" value="${L.basic}" readonly tabindex="-1" aria-label="普通目标上限 12">
+      <span class="hint">秘技</span><input class="ypnum ypnum-sm" type="number" value="${L.mi}" readonly tabindex="-1" aria-label="秘技目标上限 4">
+      <span class="hint">已选 ${sn.basic}/${L.basic} · ${sn.mi}/${L.mi}；这里是选择器上限，当前底子能承载多少条请看下方容量提醒</span></div>
     <div class="addrow">
       <button class="btn pri addbtn" data-yp="pickopen" data-v="basic">+ 基础词条${pool.basic.length ? `<small>${pool.basic.length}</small>` : ''}</button>
       <button class="btn addbtn" data-yp="pickopen" data-v="special">+ 特殊词条${spOk ? `<small>可写 ${spOk}</small>` : ''}</button>
@@ -326,24 +317,31 @@ ${lead}「${ypEsc(yaoName(best.s))}」${favTag}：已带 <b>${best.hit}</b>/${be
         <option value="1"${YP.kindMin === 1 ? ' selected' : ''}>幼灵以上</option>
         <option value="2"${YP.kindMin === 2 ? ' selected' : ''}>异色</option>
       </select></div>
-    <div class="row"><span class="nm">资质 ≥</span>
-      <input data-yp="apt" data-i="0" type="number" style="width:4.5em" value="${YP.aptMin[0] || ''}" placeholder="攻">
-      <input data-yp="apt" data-i="1" type="number" style="width:4.5em" value="${YP.aptMin[1] || ''}" placeholder="御">
-      <input data-yp="apt" data-i="2" type="number" style="width:4.5em" value="${YP.aptMin[2] || ''}" placeholder="灵"></div>
-    <div class="hint">只校验目标词条用到的维度：进攻类看攻资、生存类看御资、其余看灵资；没填的维度不参与。</div>
+    <div class="row yp-config-row"><span class="nm">资质 ≥</span>
+      <input class="ypnum ypnum-apt" data-yp="apt" data-i="0" type="number" min="0" step="10" value="${YP.aptMin[0] || ''}" placeholder="攻，如 1300" title="攻击资质下限；0 或留空表示不限">
+      <input class="ypnum ypnum-apt" data-yp="apt" data-i="1" type="number" min="0" step="10" value="${YP.aptMin[1] || ''}" placeholder="御，如 1300" title="防御资质下限；0 或留空表示不限">
+      <input class="ypnum ypnum-apt" data-yp="apt" data-i="2" type="number" min="0" step="10" value="${YP.aptMin[2] || ''}" placeholder="灵，如 1300" title="灵力资质下限；0 或留空表示不限"></div>
+    <div class="hint">默认三项均为 0（不限），避免没有合适材料时被卡硬门槛。只校验目标词条用到的维度：进攻类看攻资、生存类看御资、其余看灵资。</div>
+    <div class="row yp-config-row"><span class="nm">成长 ≥</span>
+      <input class="ypnum ypnum-g" data-yp="gmin" type="number" min="0" max="1.5" step="0.01" value="${YP.gMin}" title="成长建议线，默认 1.10；0 表示不限">
+      <label class="sw"><input type="checkbox" data-yp="ghard"${YP.gHard ? ' checked' : ''}>低于下限直接排除</label></div>
+    <div class="hint">作用于炼妖材料：默认成长建议线 1.10，低于建议线的材料在同等补缺口能力下后排，但不会直接排除；勾选“低于下限直接排除”后才会过滤。毕业底子的有效命中进度仍优先排序。</div>
     <div class="row"><label class="sw"><input type="checkbox" data-yp="usesp"${YP.useSp ? ' checked' : ''}>限制种族（未指定目标成品种族时生效）</label></div>
-    ${YP.useSp ? `<div class="row"><select data-yp="sp" style="flex:1"><option value="">选择种族…</option>${spOpt}</select></div>` : ''}
-    <div class="row"><span class="nm">目标成品种族</span><select data-yp="spgoal" style="flex:1"><option value="">不指定（按限制种族 / 五行筛）</option>${spGoalOpt}</select></div>
-    <div class="hint">指定后，底子 / 材料 / 定向合成 / 妖魄兑换都只认这个种族，保证成品种族与五行正确；粘贴装备文本会自动从这里识别种族。</div>
+    ${YP.useSp ? `<div class="row yp-race-row"><span class="nm">材料种族</span><input class="yp-race-q" data-yp="spq" type="search" maxlength="40" value="${ypEsc(YP.spQ)}" placeholder="搜索种族名 / 五行…" aria-label="过滤材料种族"><select class="yp-race-select" data-yp="sp"><option value="">选择种族…</option>${spOpt}</select></div>` : ''}
+    <div class="row yp-race-row"><span class="nm">目标成品种族（炼妖）</span><input class="yp-race-q" data-yp="spgoalq" type="search" maxlength="40" value="${ypEsc(YP.spGoalQ)}" placeholder="搜索种族名 / 五行…" aria-label="过滤目标成品种族"><select class="yp-race-select" data-yp="spgoal"><option value="">不指定（按限制种族 / 五行筛）</option>${spGoalOpt}</select></div>
+    <div class="hint">这里决定炼妖 / 合成要追求的成品种族，不会硬排除一键毕业的底子；毕业不改变种族，异族底子仅用于写词条 / 夺魂 / 入器。</div>
+    <div class="hint">指定后，炼妖材料 / 定向合成 / 妖魄兑换只认这个种族；粘贴装备文本会自动识别。一键毕业选底不按它硬过滤，但会把同族排在前面。</div>
     ${YP.spGoal ? (() => {
-      // 目标种族的底子候选
+      // 全部可毕业候选与同族候选分别计数，避免把异族误报成不可用
       const bs = ypBases();
+      // 目标同族数量
+      const sameSp = bs.filter(s => s.sp === YP.spGoal).length;
       // 无杂技的候选数
       const clean = bs.filter(s => ypBaseJunk(s).clean).length;
       // 首领种族必带天生秘技
       const boss = String(YP.spGoal).indexOf('首领·') === 0;
       // 说明
-      return `<div class="hint"${clean ? '' : ' style="color:#f0d070"'}>目标种族「${ypEsc(yaoSilentName(YP.spGoal))}」候选底子 ${bs.length} 只，其中无杂技 ${clean} 只${bs.length && !clean ? `：自带非目标词条的底子会被一键毕业拦下，需先把保留项加入目标或换干净底子${boss ? '（首领种通常自带天生秘技）' : ''}` : ''}</div>`;
+      return `<div class="hint"${clean ? '' : ' style="color:#f0d070"'}>当前容量下可选底子 ${bs.length} 只，其中目标同族 ${sameSp} 只、无杂技 ${clean} 只${bs.length && !clean ? `：自带非目标词条的底子会被一键毕业拦下，需先把保留项加入目标或换干净底子${boss ? '（首领种通常自带天生秘技）' : ''}` : ''}</div>`;
     })() : ''}
     <div class="row"><span class="nm">五行</span><select data-yp="wx" style="flex:1"><option value="-1"${YP.wx < 0 ? ' selected' : ''}>不限</option>${[0, 1, 2, 3, 4].map(w => `<option value="${w}"${YP.wx === w ? ' selected' : ''}>${ypWxName(w)}行</option>`).join('')}</select></div>
     <div class="hint">五行由种族固定（种族下拉里已标出，如「骸骨君王 · 金」）；它只影响入器后的灵器五行环，<b>不改变炼妖结果</b>。筛选会同时限制底子候选、材料与定向合成。</div>

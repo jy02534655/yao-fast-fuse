@@ -1,8 +1,16 @@
 <!-- plan：按视图模块维护；@template 是构建分区标记，不会进入运行时 HTML。 -->
 
 <!-- @template baseOne-1 -->
-<option value="${ypEsc(s.id)}" data-tip="${ypEsc(fullTip)}"${base && base.id === s.id ? ' selected' : ''}>${ypEsc(yaoName(s))} · ${s.sk.length}条${favTag}${gradTag}${soulTag}</option>
+<option value="${ypEsc(s.id)}" data-tip="${ypEsc(fullTip)}"${base && base.id === s.id ? ' selected' : ''}>${ypEsc(yaoName(s))} · ${s.sk.length}条${favTag}${goalSpTag}${gradTag}${soulTag}</option>
 <!-- @endtemplate baseOne-1 -->
+
+<!-- @template baseReason-1 -->
+<div class="hint" style="color:${reasonOk ? '#8fd6a4' : '#f0d070'}">${reasonLabel}：${reasonName} · 命中 ${reasonHit}/${reasonTotal}${reasonSp} · ${reasonText}</div>
+<!-- @endtemplate baseReason-1 -->
+
+<!-- @template baseReasonEmpty-1 -->
+<div class="hint" style="color:#f0d070">没有符合手动材料种族 / 五行与容量初筛的对象；可展开“显示问题底子”，或调整目标与筛选。</div>
+<!-- @endtemplate baseReasonEmpty-1 -->
 
 <!-- @template cmpBox-1 -->
 <div class="box"><div class="t">入器预览</div>
@@ -50,7 +58,7 @@
 <!-- @endtemplate plans-3 -->
 
 <!-- @template plans-4 -->
-<span class="hint">${d.syn.ok ? '100% ✓' : '不可行'}</span>
+<span class="hint">${d.syn.ok ? (d.syn.best && d.syn.best.metaOk ? '100% ✓' : '词条可行') : '不可行'}</span>
 <!-- @endtemplate plans-4 -->
 
 <!-- @template plans-5 -->
@@ -91,12 +99,13 @@
     <div class="row" id="ypfix-base"><span class="nm">底子</span><select data-yp="base" style="flex:1">${(!base && !curBase ? '<option value="">请先选择底子（不会自动选择）</option>' : '') + (baseOpt || '<option value="">没有可毕业候选</option>')}</select>
       <button class="btn" data-yp="favpick" title="展开候选列表，由你明确选择一只底子；不会自动选择或滚走页面">从收藏 / 推荐中选择</button>
       <button class="pill${YP.showUnfitBases ? ' on' : ''}" data-yp="showunfit" title="默认隐藏有未选秘技、杂灵技或容量冲突的其他底子；当前已选的问题底子始终保留">${YP.showUnfitBases ? '隐藏问题底子' : `显示问题底子${hiddenN ? `（${hiddenN}）` : ''}`}</button></div>
-    <div class="hint">先定目标，再选底子。默认只列出可直接毕业的候选；收藏不再等于优先可用，当前已选的问题底子会保留并标明冲突。${!base ? '尚未选择底子，方案与执行按钮会保持不可用。' : ''}</div>
+    <div class="hint">先定目标，再选底子。默认只列出可直接毕业的候选；若一个都没有，会自动列出容量 / 杂词条问题较轻的候选并标明原因。目标成品种族只用于炼妖，不会排除毕业底子；异族会标注“仅毕业”。${!base ? '尚未选择底子，方案与执行按钮会保持不可用。' : ''}</div>
+    ${baseReason}
     ${base && base.keep && !ypBaseFits(base, ypT()) ? '<div class="hint" style="color:#f0d070">当前是收藏底子，但放不下全部目标：请减少秘技 / 鸣目标，或换一只更干净的底子；不要指望夺魂顶掉旧秘技。</div>' : ''}
     ${YP.replan ? `<div class="hint" style="color:#8fd6a4">已按新底子重算：推荐 ${ypEsc(((ypRecommend(d) || {}).pick || {}).name || '—')}</div>` : ''}
     ${base ? `<div class="hint">底子 ${ypAptSpans(ypAptExpParts(base.apt, mate ? mate.apt : null))}<span style="display:inline-block;white-space:nowrap">；成长 ${(+base.g || 0).toFixed(3)}</span>${base && mate ? `<span class="help" data-tip="这对父母：${ypEsc(ypScoreLine(base, mate))}">?</span>` : ''}</div>` : ''}
     ${base && YP.spGoal && base.sp !== YP.spGoal ? `<div class="hint" style="color:#f0d070">底子种族「${ypEsc(yaoSilentName(base.sp))}」≠ 目标成品种族「${ypEsc(yaoSilentName(YP.spGoal))}」：毕业流程不含炼妖，成品种族不会改变；炼妖时孩子种族为父母各 50%，双亲都为目标种族才是 100%。</div>` : ''}
-    ${!baseList.length ? `<div class="hint" style="color:#f0d070">壶里没有能放下当前目标的${YP.spGoal ? `「${ypEsc(yaoSilentName(YP.spGoal))}」种族` : ''}底子：候选可能都自带非目标秘技，或目标超过格位。先去抓捕 / 用妖魄兑换同族，或减少秘技目标 / 清掉「目标成品种族」。</div>` : ''}
+    ${!baseList.length ? `<div class="hint" style="color:#f0d070">当前手动材料种族 / 五行与容量条件下没有底子：可能是目标超过格位。可点「显示问题底子」查看未通过容量初筛的对象，或减少秘技 / 鸣目标、取消手动材料种族与五行限制。</div>` : ''}
     ${(() => {
       // 更干净的底子建议
       const ca = ypBaseCleanAdvice();
@@ -122,10 +131,10 @@
     ${ypUltraBox()}
     <h3 style="margin-top:8px">资源安全阀</h3>
     <div class="row"><label class="sw"><input type="checkbox" data-yp="guardon"${gd.on ? ' checked' : ''}>低于下限自动停止</label></div>
-    <div class="row"><span class="nm">魂玉 ≥</span><input data-yp="guard" data-k="jade" type="number" style="width:5em" value="${gd.jade}"></div>
-    <div class="row"><span class="nm">金币 ≥</span><input data-yp="guard" data-k="gold" type="number" style="width:6em" value="${gd.gold}"></div>
-    <div class="row"><span class="nm">朱砂 ≥</span><input data-yp="guard" data-k="cinnabar" type="number" style="width:4em" value="${gd.cinnabar}"></div>
-    <div class="row"><span class="nm">连续无进展</span><input data-yp="guard" data-k="stall" type="number" style="width:4em" value="${gd.stall}"><span class="hint">次后停止</span></div>
+    <div class="row"><span class="nm">魂玉 ≥</span><input class="ypnum ypnum-res" data-yp="guard" data-k="jade" type="number" value="${gd.jade}"></div>
+    <div class="row"><span class="nm">金币 ≥</span><input class="ypnum ypnum-res" data-yp="guard" data-k="gold" type="number" value="${gd.gold}"></div>
+    <div class="row"><span class="nm">朱砂 ≥</span><input class="ypnum ypnum-mid" data-yp="guard" data-k="cinnabar" type="number" value="${gd.cinnabar}"></div>
+    <div class="row"><span class="nm">连续无进展</span><input class="ypnum ypnum-mid" data-yp="guard" data-k="stall" type="number" value="${gd.stall}"><span class="hint">次后停止</span></div>
     <div class="hint">达到任一条件就停下并进结果页说明<span class="help" data-tip="默认：魂玉 120、金币 6000、朱砂不检查、40 次无新增目标词条。">?</span></div>
     <h3 style="margin-top:8px">诊断</h3>
     <div class="row"><button class="btn" data-yp="diag">保存日志</button><span class="hint">导出目标 / 概率中间量 / 不可行原因链</span></div>
@@ -168,7 +177,7 @@ ${grad}<div class="grid">
     <h3>缺口与下一步</h3>
     ${gaps.length ? `<div class="box warn">${gaps.map(g => `<div class="row" style="align-items:flex-start"><span class="d" style="flex:1">· ${ypEsc(g)}</span>${ypGapBtn(g)}</div>`).join('')}</div>` : '<div class="hint">没有明显缺口。</div>'}
     <div class="box"><div class="t">下一轮建议</div><div class="d">
-      ${d.syn.ok ? '· 定向合成可 100% 收尾<br>' : `· 合成：${d.syn.reason}<br>`}
+      ${d.syn.ok ? (d.syn.best && d.syn.best.metaOk ? '· 定向合成可覆盖完整目标<br>' : `· 合成可必定带上目标词条，但${[d.syn.best.hiMiss.length ? `缺高级来源：${d.syn.best.hiMiss.map(k => ypKn(k)).join('、')}` : '', d.syn.best.kindOk ? '' : `材料最高品阶低于要求的 ${YP.kindMin}`].filter(Boolean).join('；')}，不能保证最终完整达标<br>`) : `· 合成：${d.syn.reason}<br>`}
       ${d.lock ? `· 画押「${ypKn(d.lock)}」可保住这条<br>` : ''}
       ${d.p > 0 ? `· 炼妖单次 ${ypPct(d.p)}，预计还需约 ${etaN} 次 / ${ypNum(etaN * d.cost.jade)} 魂玉<br>` : (d.cov.lack.filter(k => !ypLackAlt(k, d.base)).length ? '· 炼妖：壶里没有目标来源<br>' : '· 炼妖：单步凑不齐，可「以此结果继续炼」分步合并<br>')}
     </div></div>

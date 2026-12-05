@@ -35,12 +35,18 @@
       <button class="btn danger" data-yp="stop">停止</button></div>
 <!-- @endtemplate ypRender-1 -->
 
+<!-- @template miMini-1 -->
+<div class="minibar yp-mi-mini"><span>凑资源</span><span class="p">${ypEsc(YP.mi.status || (YP.mi.on ? '准备中' : '已结束'))}</span><span class="hint">${YP.mi.runs || 0}/${YP.mi.cap || '?'} 次</span>
+      <button class="btn" data-yp="miopen">${YP.mi.on ? '展开' : '查看结果'}</button>
+      ${YP.mi.on ? '<button class="btn danger" data-yp="mifarmstop">停止</button>' : ''}</div>
+<!-- @endtemplate miMini-1 -->
+
 <!-- @template ypRender-2 -->
 <div class="mask" data-yp="close"></div><div class="win">
     <header><b>${YP.tuoMode ? '拓印清单' : '炼妖方案'}</b><div class="steps">${steps}</div>
       <button class="btn" data-yp="refresh" style="margin-left:auto" title="重新读取魂玉 / 金币 / 朱砂 / 壶与残页，清掉旧缓存">刷新</button>
       <button class="btn" data-yp="close" title="关闭">关闭</button></header>
-    ${(!YP.tuoMode && YP.mi.on) ? `<div class="box" style="margin:6px 10px 0"><div class="row" style="align-items:center"><span style="flex:1">自动凑秘技：${ypEsc(YP.mi.status || '运行中')} · 已尝试 ${YP.mi.runs}/${YP.mi.cap} 次</span><button class="btn danger" data-yp="mifarmstop">停止</button></div><div class="hint">只补秘技页 / 带鸣的魂；关面板会停止。</div></div>` : ''}
+    ${(!YP.tuoMode && YP.mi.on) ? `<div class="box" style="margin:6px 10px 0"><div class="row" style="align-items:center"><span style="flex:1">自动凑秘技：${ypEsc(YP.mi.status || '运行中')} · 已尝试 ${YP.mi.runs}/${YP.mi.cap} 次</span><button class="btn danger" data-yp="mifarmstop">停止</button></div><div class="hint">只补秘技页 / 带鸣的魂；关面板或点收起会保留进度浮层并继续执行。</div></div>` : ''}
     ${(!YP.tuoMode && !YP.running && !YP.mi.on) ? ypResumeBar() : ''}
     <div class="body">${YP.tuoMode ? '' : (YP.step === 2 ? '' : ypSelfLine() + ypSelfList())}${page}</div>
     ${YP.tuoMode ? '' : ypFoot(pd)}

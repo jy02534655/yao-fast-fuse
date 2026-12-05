@@ -3,6 +3,10 @@
 function ypTargetChanged() {
   // 自动凑秘技正在跑：旧计划与尝试上限已失效，直接停，避免按旧额度继续消耗
   if (YP.mi && YP.mi.on) ypMiStop('目标或底子已修改', false, true);
+  // 运行 / 暂停中的旧毕业计划不能沿用到新目标或新底子
+  ypGradCancelForConfig();
+  // 目标 / 底子改变后，上一轮毕业汇总不再代表当前方案；保留快照但移出结果页
+  ypGradInvalidateResult();
   // 第 2/3/4 步的绿色 done 标记清掉
   YP.reached = 1;
   // 方案页顶部提示「目标已改，方案已重算」
@@ -72,8 +76,10 @@ function ypPauseNow() {
 function ypBackToConfig() {
   // 正在跑先停
   if (YP.running) ypPauseNow();
-  // 清本轮
-  YP.result = null; YP.baseId = null; YP.mateId = null;
+  // 清本轮与手动置顶底子，避免重配后仍引用上一轮对象
+  YP.result = null; YP.baseId = null; YP.basePinnedId = ''; YP.mateId = null;
+  // 「重新配置」后旧毕业汇总不再属于新配置；快照仍保留供诊断
+  ypGradInvalidateResult();
   // 计数
   YP.attempts = 0; YP.segDone = 0; YP.dirty = false;
   // 上一条
@@ -209,7 +215,7 @@ function ypClick(e) {
   // 值
   const v = el.getAttribute('data-v') || '';
   // 输入 / 下拉交给 input / change
-  if (act === 'q' || act === 'pickq' || act === 'apt' || act === 'kind' || act === 'sp' || act === 'limit' || act === 'base' || act === 'host' || act === 'plan' || act === 'preset' || act === 'presetname' || act === 'guardon' || act === 'guard' || act === 'paste' || act === 'tuohost') return;
+  if (act === 'q' || act === 'pickq' || act === 'apt' || act === 'gmin' || act === 'spq' || act === 'spgoalq' || act === 'kind' || act === 'sp' || act === 'spgoal' || act === 'limit' || act === 'base' || act === 'host' || act === 'plan' || act === 'preset' || act === 'presetname' || act === 'guardon' || act === 'guard' || act === 'paste' || act === 'tuohost') return;
   // 实验执行中：只允许收起 / 展开面板（关面板会在下一帧中止实验并还原快照）
   if (YP.expBusy && act !== 'expprobe' && act !== 'mini' && act !== 'close') return;
   // 目标组：选择器 / 目标 / 自检 / 预设，命中即结束
@@ -402,6 +408,8 @@ function ypClickTarget(act, v, el) {
     case 'close': ypClose(); return true;
     // 切换炼妖 / 拓印模式
     case 'mode': {
+      // 切到拓印会离开毕业过程页：先按旧模式判断并立即暂停，避免不可见地继续消耗
+      if (YP.grad.on && !YP.tuoMode && v === 'tuo') ypGradPause('离开过程页');
       // 目标模式（tuo = 拓印，其余回炼妖）
       YP.tuoMode = v === 'tuo';
       // 切模式时收起选择器，避免弹窗留在拓印页上
@@ -419,7 +427,10 @@ function ypClickTarget(act, v, el) {
       const n = Math.max(1, Math.min(4, +v || 1));
       // 空目标不进方案页：否则只会看到空计划，还白算一遍全壶
       if (n >= 2 && !YP.targets.size) { YP.step = 1; YP.note = '还没有选目标：先在「1 目标」里勾选词条，或粘贴装备文本导入'; YP.noteKind = 'warn'; ypRender(); return true; }
-      // 离开过程页不再暂停：执行在后台继续，过程页只是不再刷新
+      // 毕业尚未结束时没有可查看的毕业结果：顶部「结果」回到过程页，避免露出普通炼妖操作
+      if (n === 4 && (YP.grad.on || YP.grad.paused)) { YP.step = 3; ypRender(); return true; }
+      // 一键毕业会在离开过程页时暂停；切页时立即处理，避免等下一拍才停或用户误以为仍在后台执行
+      if (YP.grad.on && n !== 3 && !YP.tuoMode) ypGradPause('离开过程页');
       // 清确认
       YP.arm = '';
       // 记到过的最远步骤
@@ -668,8 +679,20 @@ function ypClickTarget(act, v, el) {
 function ypClickPlan(act, v, el) {
   // 自动凑秘技：开始
   if (act === 'mifarmstart') { ypMiStart(); return true; }
-  // 自动凑秘技：手动停止
-  if (act === 'mifarmstop') { ypMiStop('手动停止'); return true; }
+  // 浮层展开：回到完整方案页，不停止后台任务
+  if (act === 'miopen') {
+    // 清浮层标记并打开面板；步骤已在关闭时保留为方案页
+    ypOpen();
+    return true;
+  }
+  // 自动凑秘技：手动停止；浮层模式下停止后保留“查看结果”入口
+  if (act === 'mifarmstop') {
+    // 停止任务
+    ypMiStop('手动停止');
+    // 浮层仍在时重绘为结果状态
+    if (YP.mi.mini) ypRender();
+    return true;
+  }
   // 打开收藏列表：不自动选第一只，也不滚动背景
   if (act === 'favpick') {
     // 记录展开状态
@@ -875,10 +898,21 @@ function ypClickRun(act, v, el) {
     case 'resumex': ypRunClear(); ypRender(); return true;
     // 悬浮 / 展开
     case 'mini': {
-      // 切换
+      // 凑资源运行时，收起按钮进入独立资源浮层并保持后台执行
+      if (YP.mi.on && !YP.running) {
+        // 只切浮层，不调用会停止任务的 ypClose
+        YP.mi.mini = true;
+        YP.open = false;
+        // 隐藏完整面板但保留根节点；渲染走 miMini 分支
+        const miniRoot = document.getElementById('yfp');
+        if (miniRoot) { miniRoot.classList.remove('on'); miniRoot.classList.add('mini'); }
+        ypRender();
+        return true;
+      }
+      // 普通炼妖切换
       YP.mini = !YP.mini;
-      // 收起时如果还没跑，直接开跑
-      if (YP.mini && !YP.running) { ypStart(); return true; }
+      // 收起时如果还没跑且没有实验占用，直接开跑；实验中只切换悬浮显示
+      if (YP.mini && !YP.running && !YP.expBusy) { ypStart(); return true; }
       // 重画
       ypRender();
       return true;
@@ -978,6 +1012,23 @@ function ypClickGrad(act, v, el) {
       ypGradStart();
       return true;
     }
+    // 毕业完成后选择下一只底子：保留目标与方案，回方案页并清除上一轮毕业运行态
+    case 'gradnextbase': {
+      // 上一轮汇总仍需可查看，因此不清 G.result；只退出 done 状态，避免底部仍显示毕业暂停 / 完成按钮
+      YP.grad.phase = '';
+      YP.grad.stop = '';
+      // 确保没有遗留定时器与运行锁
+      YP.grad.on = false;
+      YP.grad.paused = false;
+      // 清掉失效选择；若产物仍在壶里（手动停止）则保留当前底子，让玩家决定是否继续
+      if (YP.grad.result && !YP.grad.result.baseAlive) { YP.baseId = null; YP.basePinnedId = ''; YP.mateId = null; }
+      // 回方案页并触发重算，等待玩家选择下一只
+      YP.step = 2;
+      YP.note = '上一轮毕业已结束：请选择下一只底子；目标、档位和方案已保留';
+      YP.noteKind = 'good';
+      ypCalcThenRender();
+      return true;
+    }
     // 停止一键毕业
     case 'gradstop': ypGradStop(); return true;
     // 继续一键毕业
@@ -1016,6 +1067,39 @@ function ypClickGrad(act, v, el) {
       // 有官方入口就打开
       if (typeof openYao === 'function') { ypClose(); openYao(); }
       // 结束
+      return true;
+    }
+    // 查看入器后的装备：成品不在炼妖壶，避免继续引导到收藏页
+    case 'gradequip': {
+      // 汇总中的核对位置；入器前暂停时 result 为空，使用当前阶段
+      const r = YP.grad.result || {};
+      // 尚未入器时是在准备宿主，优先尝试背包；完成后按实际位置选择入口
+      const needHost = !r.imbued && YP.grad.phase === 'imbue';
+      // 已知在背包或准备宿主时优先打开背包；已穿戴时优先打开角色 / 装备界面
+      const fn = needHost || r.imbueWhere === 'bag'
+        ? (typeof openBag === 'function' ? openBag : (typeof openInventory === 'function' ? openInventory : null))
+        : (typeof openEquip === 'function' ? openEquip : (typeof openRole === 'function' ? openRole : (typeof openChar === 'function' ? openChar : null)));
+      // 找到官方入口才关闭面板并打开
+      if (fn) { ypClose(); fn(); }
+      else if (needHost) { YP.note = '请手动打开背包或角色装备界面，准备一件未封器灵的白装（武器 / 戒指 / 护符 / 副手），再回毕业面板点继续'; YP.noteKind = 'warn'; ypRender(); }
+      else { YP.note = `产物位置：${r.imbued || '对应装备'}；${r.imbueWhere === 'bag' ? '请打开背包查找对应装备' : `请打开角色装备界面的 ${r.hostSlot || '对应'} 槽位查看，不在炼妖壶收藏中`}`; YP.noteKind = 'warn'; ypRender(); }
+      // 结束
+      return true;
+    }
+    // 缺魂 / 低成功率 / 毕业中断后，继续按当前目标凑残页与高成功率魂资源
+    case 'gradresources': {
+      // 切到方案页，确保使用当前底子和已选目标
+      YP.step = 2;
+      // 启动同一套自动资源流程
+      ypMiStart();
+      // 重画由 ypMiStart 内部完成
+      return true;
+    }
+    // 低成功率体检卡片也提供同一入口
+    case 'miresource': {
+      // 启动前先进入方案页，保持目标与底子上下文一致
+      YP.step = 2;
+      ypMiStart();
       return true;
     }
     // 停止终焉自动循环（与浮动条共用 ypUltraStopByUi）
@@ -1177,22 +1261,73 @@ function ypInput(e) {
     // 结束
     return;
   }
-  // 资质下限
+  // 种族搜索只更新本地搜索词；停顿后只重绘当前步骤，不改变已选种族
+  if (act === 'spq' || act === 'spgoalq') {
+    // 材料种族与目标成品种族使用独立搜索词
+    if (act === 'spq') YP.spQ = val;
+    else YP.spGoalQ = val;
+    // 中文输入法组词期间不刷新，避免打断拼音
+    if (ypImeOn) return;
+    // 复用搜索防抖计时器；该计时器只负责普通重绘与焦点恢复
+    if (ypQTimer) clearTimeout(ypQTimer);
+    ypQTimer = setTimeout(() => {
+      // 清除计时器标记
+      ypQTimer = 0;
+      // 重新渲染并找回当前搜索框，保持连续输入焦点
+      ypRender();
+      // 根节点
+      const root = document.getElementById('yfp');
+      // 当前搜索框
+      const input = root && root.querySelector(`[data-yp="${act}"]`);
+      // 恢复焦点与光标到末尾
+      if (input) { input.focus(); input.setSelectionRange(input.value.length, input.value.length); }
+    }, 120);
+  }
+}
+// 数字配置在失焦 / 回车时提交，避免输入小数或多位数时被整页重画打断
+function ypNumberCommit(el, deferRender) {
+  // 没有元素则忽略
+  if (!el) return;
+  // 动作与当前原始输入
+  const act = el.getAttribute('data-yp');
+  // 资质下限：三项分别保存
   if (act === 'apt') {
     // 第几项
     const i = +el.getAttribute('data-i') || 0;
-    // 记值
-    YP.aptMin[i] = Math.max(0, Math.floor(+el.value || 0));
-    // 资质下限变了，最优材料缓存必须作废
-    ypBestCk = ''; ypBestVal = null;
-    // 清模拟
-    YP.mc = null;
-    // 重画
-    ypRender();
-    // 找回同一个输入框
-    const j = root && root.querySelector(`[data-yp="apt"][data-i="${i}"]`);
-    // 聚焦
-    if (j) j.focus();
+    // 空值 / 0 都表示不限，负数统一夹为 0
+    const next = Math.max(0, Math.floor(+el.value || 0));
+    // 输入框回写规范值
+    el.value = next || '';
+    // 值没有变化时不重复保存 / 重绘（change 与 focusout 可能接连触发）
+    if (YP.aptMin[i] === next) return;
+    // 记录新值
+    YP.aptMin[i] = next;
+    // 资质下限变了，最优材料与模拟缓存必须作废
+    ypBestCk = ''; ypBestVal = null; YP.mc = null; YP.mcKey = '';
+    // 持久化附加条件，避免重开丢失
+    ypExecSave();
+    // change 发生在按钮 click 前：延迟重绘，避免移除原按钮并吞掉同一次点击
+    if (deferRender) setTimeout(ypRender, 0);
+    else ypRender();
+    return;
+  }
+  // 成长建议线：允许 0~1.5 的小数
+  if (act === 'gmin') {
+    // 夹取合法范围并保留两位小数
+    const next = Math.min(1.5, Math.max(0, Math.round((+el.value || 0) * 100) / 100));
+    // 回写规范值
+    el.value = next;
+    // 没变化时不重复保存 / 重绘
+    if (YP.gMin === next) return;
+    // 记录新值
+    YP.gMin = next;
+    // 清理材料与方案缓存
+    ypBestCk = ''; ypBestVal = null; YP.mc = null; YP.mcKey = '';
+    // 保存成长下限与硬门槛
+    ypScoreSave();
+    // 与资质相同：失焦 change 时延迟重绘，保留随后的按钮点击
+    if (deferRender) setTimeout(ypRender, 0);
+    else ypRender();
   }
 }
 // 下拉 / 勾选
@@ -1247,30 +1382,6 @@ function ypChange(e) {
     // 结束
     return;
   }
-  // 目标上限：普通 / 秘技，写配置
-  if (act === 'tgtmaxbasic' || act === 'tgtmaxmi') {
-    // 普通上限 1~12
-    if (act === 'tgtmaxbasic') YP.tgtMaxBasic = Math.min(12, Math.max(1, Math.floor(+el.value || 12)));
-    // 秘技上限 1~4
-    else YP.tgtMaxMi = Math.min(4, Math.max(1, Math.floor(+el.value || 4)));
-    // 落盘
-    ypExecSave();
-    // 新上限
-    const L = ypTgtLimits();
-    // 已选计数
-    const n = ypTgtCount(YP.targets);
-    // 已选超过新上限：提示但不清空，让用户自己删
-    if (n.basic > L.basic || n.mi > L.mi) {
-      // 说明
-      YP.note = `已选 ${n.basic} 普通 / ${n.mi} 秘技，超过新上限 ${L.basic} / ${L.mi}；先删掉多余的再继续`;
-      // 颜色
-      YP.noteKind = 'warn';
-    }
-    // 重画
-    ypRender();
-    // 结束
-    return;
-  }
   if (act === 'tuohost') {
     // 记住目标
     YP.tuoHost = el.value || '';
@@ -1305,19 +1416,19 @@ function ypChange(e) {
     return;
   }
   // 启用种族
-  if (act === 'usesp') { YP.useSp = !!el.checked; YP.mc = null; ypRender(); return; }
+  if (act === 'usesp') { YP.useSp = !!el.checked; YP.mc = null; ypExecSave(); ypRender(); return; }
   // 自动收藏
   if (act === 'auto') { YP.autoKeep = !!el.checked; ypRender(); return; }
-  // 成长硬门槛
-  if (act === 'ghard') { YP.gHard = !!el.checked; YP.mc = null; ypRender(); return; }
+  // 成长硬门槛：与成长建议线一起持久化
+  if (act === 'ghard') { YP.gHard = !!el.checked; YP.mc = null; YP.mcKey = ''; ypScoreSave(); ypRender(); return; }
   // 允许消耗魂：手动改开关即可
   if (act === 'allowsoul') { YP.allowSoul = !!el.checked; YP.mc = null; ypExecSave(); ypRender(); return; }
   // 选材策略：growth 成长优先 / legacy 旧口径
   if (act === 'scoremode') { YP.scoreMode = el.value === 'legacy' ? 'legacy' : 'growth'; YP.mc = null; YP.mcKey = ''; ypScoreSave(); ypRender(); return; }
   // 是否允许为成长少命中一条目标
   if (act === 'coverloss') { YP.allowCoverLoss = !!el.checked; YP.mc = null; YP.mcKey = ''; ypScoreSave(); ypRender(); return; }
-  // 成长下限
-  if (act === 'gmin') { YP.gMin = Math.max(0, +el.value || 0); YP.mc = null; ypRender(); return; }
+  // 成长下限：change 时延迟重绘，范围 0~1.5
+  if (act === 'gmin') { ypNumberCommit(el, true); return; }
   // 方案勾选
   if (act === 'plan') {
     // 方案 id
@@ -1337,13 +1448,16 @@ function ypChange(e) {
     return;
   }
   // 种族
-  if (act === 'sp') { YP.sp = el.value || ''; YP.mc = null; ypRender(); return; }
+  if (act === 'sp') { YP.sp = el.value || ''; YP.mc = null; ypExecSave(); ypRender(); return; }
   // 目标成品种族：硬筛选底子 / 材料 / 合成 / 兑换
   if (act === 'spgoal') {
     // 记值
     YP.spGoal = el.value || '';
-    // 选材缓存全部作废
+    // 选材 / 合成 / 自检缓存全部作废，避免沿用旧种族方案或诊断
     YP.mc = null; YP.mcKey = ''; ypBestCk = ''; ypBestVal = null;
+    ypSynthCk = ''; ypSynthVal = null; ypSelfCk = ''; ypSelfVal = null;
+    // 旧的毕业资源确认也不能沿用到新种族要求
+    YP.grad.gradAsk = false; YP.grad.gradAskKey = '';
     // 落盘
     ypExecSave();
     // 重画
@@ -1351,11 +1465,11 @@ function ypChange(e) {
     return;
   }
   // 五行（只筛选，不影响炼妖判定）
-  if (act === 'wx') { YP.wx = +el.value; YP.mc = null; ypBestCk = ''; ypBestVal = null; ypRender(); return; }
+  if (act === 'wx') { YP.wx = +el.value; YP.mc = null; ypBestCk = ''; ypBestVal = null; ypExecSave(); ypRender(); return; }
   // 画押选条
   if (act === 'lockpick') { YP.lockPick = el.value; ypRender(); return; }
   // 品阶
-  if (act === 'kind') { YP.kindMin = +el.value; YP.mc = null; ypRender(); return; }
+  if (act === 'kind') { YP.kindMin = +el.value; YP.mc = null; ypExecSave(); ypRender(); return; }
   // 上限
   if (act === 'limit') { YP.limit = +el.value || 200; ypRender(); return; }
   // 底子
@@ -1407,6 +1521,30 @@ function ypKey(e) {
     ypRender();
     // 结束
     return;
+  }
+  // 配置输入框按回车立即提交，避免必须失焦后才能生效
+  if (String(e.key || '') === 'Enter' && e.target && e.target.getAttribute) {
+    // 当前动作
+    const act = e.target.getAttribute('data-yp');
+    // 数字配置直接提交并失焦，触发与 change 相同的规范值回写
+    if (act === 'apt' || act === 'gmin') {
+      // 阻止游戏把回车当成其他快捷键
+      e.preventDefault();
+      e.stopPropagation();
+      // 提交当前值
+      ypNumberCommit(e.target);
+      // 让焦点离开输入框
+      e.target.blur();
+      return;
+    }
+    // 种族搜索回车立即刷新选项
+    if (act === 'spq' || act === 'spgoalq') {
+      // 取消防抖
+      if (ypQTimer) { clearTimeout(ypQTimer); ypQTimer = 0; }
+      // 立即重绘，不改变已选种族
+      ypRender();
+      return;
+    }
   }
   // 只认 Ctrl+Y
   if (!e.ctrlKey || e.altKey || e.metaKey || e.shiftKey) return;
@@ -1463,9 +1601,19 @@ function ypInit() {
   ypRestoreTiers(cfg);
   // 目标成品种族：跨面板 / 跨启动保持
   YP.spGoal = cfg.spGoal || '';
-  // 目标条数上限：老配置没有就用 12 / 4
-  YP.tgtMaxBasic = Math.min(12, Math.max(1, Math.floor(+cfg.tgtMaxBasic || 12)));
-  YP.tgtMaxMi = Math.min(4, Math.max(1, Math.floor(+cfg.tgtMaxMi || 4)));
+  // 目标上限固定为 12 / 4；忽略并清理旧版本保存的较小上限
+  delete cfg.tgtMaxBasic;
+  delete cfg.tgtMaxMi;
+  // 附加筛选恢复：旧配置缺失时使用不限品阶 / 资质 / 种族 / 五行的安全默认值
+  YP.kindMin = Number.isFinite(+cfg.kindMin) ? Math.max(-1, Math.min(5, Math.floor(+cfg.kindMin))) : -1;
+  YP.aptMin = Array.isArray(cfg.aptMin) && cfg.aptMin.length === 3
+    ? cfg.aptMin.map(v => Math.max(0, Math.floor(+v || 0)))
+    : [0, 0, 0];
+  YP.sp = typeof cfg.sp === 'string' ? cfg.sp : '';
+  YP.wx = Number.isFinite(+cfg.wx) ? +cfg.wx : -1;
+  // 成长默认 1.10 只降权，不做硬排除；老玩家显式保存过的值优先
+  YP.gMin = Number.isFinite(+cfg.gMin) ? Math.max(0, Math.min(1.5, +cfg.gMin)) : 1.1;
+  YP.gHard = cfg.gHard === true;
   // 秘境默认层数：0 = 按目标神兽最佳层；旧配置里的非逢十层原样保留
   YP.riftFloor = ypRiftFloorClamp(cfg.riftFloor);
   // 终焉循环轮数：老配置没存过就用默认轮数（与配置层同一来源）
@@ -1603,8 +1751,8 @@ function ypInit() {
   document.addEventListener('compositionstart', e => {
     // 目标
     const el = e.target;
-    // 只处理选择器搜索框
-    if (!el || !el.getAttribute || el.getAttribute('data-yp') !== 'pickq') return;
+    // 目标选择器与种族搜索都需要避开组词期间重绘
+    if (!el || !el.getAttribute || ['pickq', 'spq', 'spgoalq'].indexOf(el.getAttribute('data-yp')) < 0) return;
     // 合成中
     ypImeOn = true;
     // 清掉待执行的重画，避免合成途中断掉候选
@@ -1614,10 +1762,12 @@ function ypInit() {
   document.addEventListener('compositionend', e => {
     // 目标
     const el = e.target;
-    // 只处理选择器搜索框
-    if (!el || !el.getAttribute || el.getAttribute('data-yp') !== 'pickq') return;
+    // 处理目标选择器与种族搜索框
+    if (!el || !el.getAttribute || ['pickq', 'spq', 'spgoalq'].indexOf(el.getAttribute('data-yp')) < 0) return;
     // 结束合成
     ypImeOn = false;
+    // 种族搜索：交给统一 input 逻辑更新搜索词并刷新下拉
+    if (el.getAttribute('data-yp') !== 'pickq') { ypInput(e); return; }
     // 最终内容（走统一上限，防止合成出超长文本）
     const raw = el.value || '';
     // 截断
@@ -1633,8 +1783,23 @@ function ypInit() {
     // 合成本身也会触发 input，这里留一拍再重画，保证拿到最终文本
     ypQTimer = setTimeout(ypPickSearchFlush, 80);
   }, true);
-  // 下拉
+  // 下拉 / 数字框 change：统一走配置保存
   document.addEventListener('change', e => { const r = document.getElementById('yfp'); if (r && r.contains(e.target)) ypChange(e); });
+  // 数字框失焦也提交：用户直接点下一步时，配置先保存，延迟重绘避免吞掉同一次点击
+  document.addEventListener('focusout', e => {
+    // 只处理面板内的资质 / 成长输入框
+    const t = e.target;
+    if (!t || !t.getAttribute) return;
+    // 必须在当前面板内
+    const root = document.getElementById('yfp');
+    if (!root || !root.contains(t)) return;
+    // 动作
+    const act = t.getAttribute('data-yp');
+    // 非本次数字配置不处理
+    if (act !== 'apt' && act !== 'gmin') return;
+    // 延迟到当前 click 完成后再重绘，防止按钮节点在 click 前被移除
+    setTimeout(() => ypNumberCommit(t), 0);
+  });
   // 读档后清状态，避免面板还指着旧 id
   if (typeof IAP !== 'undefined' && IAP && typeof IAP.on === 'function') {
     // 监听读档
@@ -1645,9 +1810,12 @@ function ypInit() {
       ypClearTimer();
       // 读档后停掉自动凑秘技：旧档的自动设置 / 轮数不要套到新档
       YP.mi.yinAuto = null; YP.mi.riftAuto = null; YP.mi.riftBuy = null; YP.mi.ultraCount = null;
+      // 先把临时改过的失败策略恢复为玩家原值，再丢弃旧档的轮数快照
+      if (YP.mi.ultraContFail !== null && YP.mi.ultraContFail !== undefined) YP.ultra.contFail = YP.mi.ultraContFail;
+      YP.mi.ultraContFail = null;
       if (YP.mi.on) ypMiStop('读档', false, true);
       // 旧角色的凑秘技报告 / 状态 / 次数不能带到新档
-      YP.mi.report = null; YP.mi.status = ''; YP.mi.runs = 0; YP.mi.cap = 0;
+      YP.mi.report = null; YP.mi.reportSeen = false; YP.mi.status = ''; YP.mi.runs = 0; YP.mi.cap = 0;
       // 买钥匙计数属于旧档的本次流程，读档后归零
       YP.mi.buyKeys = 0; YP.mi.buySouls = 0;
       // 读档后停掉终焉循环，避免旧角色的循环在新档上继续开
@@ -1678,6 +1846,8 @@ function ypInit() {
       YP.step = 1; YP.reached = 1; YP.mini = false; YP.tuoMode = false;
       // 旧档的自检降档记录不能套到新角色上
       YP.selfCheck = { downgrades: [], live: false }; YP.selfIssues = []; YP.selfOpen = false;
+      // 实验会话一并作废：旧快照不得还原到读档后的角色，忙状态留给新档
+      YP.expTok++; YP.expBusy = false;
       // 批命直写作业显式作废：令牌 +1 让已排队的 tick 直接 return
       ypBookTok++;
       // 清进度与询问态

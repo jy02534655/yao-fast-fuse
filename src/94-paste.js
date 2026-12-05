@@ -436,8 +436,8 @@ function ypPasteImport() {
   const nm = '粘贴 ' + (p.name ? p.name.replace(/[+＋]\d+\s*$/, '').trim().slice(0, 14) : ypStamp());
   // 配置
   const c = ypCfg();
-  // 快照（不存 onlyHi：全局开关载入时不恢复，与 ypPresetAdd 一致）
-  const snap = { name: nm, targets: [...YP.targets], kindMin: YP.kindMin, aptMin: YP.aptMin.slice(), useSp: YP.useSp, sp: YP.sp, spGoal: YP.spGoal, plans: [...YP.plans] };
+  // 快照与手动预设使用同一结构，保留逐条高级 / 普通例外
+  const snap = ypPresetSnap(nm);
   // 同名覆盖
   const i = c.presets.findIndex(x => x.name === nm);
   // 写入
@@ -679,7 +679,7 @@ function ypRecommend(d0) {
   // 炼妖
   if (fuseTimes > 0) opts.push({ id: 'fuse', name: '炼妖单步', times: fuseTimes, jade: fuseTimes * 6, ok: true, sort: fuseTimes * 3 });
   // 合成
-  if (d.syn && d.syn.ok) opts.push({ id: 'synth', name: '定向合成', pages: 0, jade: 20, ok: true, sort: 30 });
+  if (d.syn && d.syn.ok) opts.push({ id: 'synth', name: d.syn.best && d.syn.best.metaOk ? '定向合成' : '定向合成（仅词条确定）', pages: 0, jade: 20, ok: true, sort: 30 });
   // 排序：可行优先，再按代价
   opts.sort((a, b) => (b.ok - a.ok) || (a.sort - b.sort));
   // 首选

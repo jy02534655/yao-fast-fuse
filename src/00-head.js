@@ -16,7 +16,7 @@
    ============================================================ */
 
 // 界面版本，方便在游戏日志里确认加载的是哪一版
-const YP_VER = '2.10.1';
+const YP_VER = '2.11.5';
 // UI 样式由构建脚本从 src/ui.css 注入；测试直接拼接源码时该占位保持普通字符串
 const YP_UI_CSS = '__YP_UI_CSS__';
 // 终焉自动循环默认轮数：0 = 持续到手动停，1 = 默认只打一轮（唯一默认值来源）
@@ -57,13 +57,13 @@ const YP = {
   sp: '',
   // 目标成品种族：成品必须是指定种族，同时作为底子 / 材料 / 合成 / 兑换的硬筛选（优先于「限制种族」）
   spGoal: '',
+  // 种族下拉搜索词：只过滤选项，不改变已选种族
+  spGoalQ: '',
+  spQ: '',
   // 品阶下限：-1 不限 / 1 幼灵以上 / 2 异色
   kindMin: -1,
   // 资质下限，[攻, 御, 灵]，0 = 不限
   aptMin: [0, 0, 0],
-  // 目标上限：普通词条 / 秘技，走配置；默认 12 / 4
-  tgtMaxBasic: 12,
-  tgtMaxMi: 4,
   // 目标选择器：打开状态 / 当前 Tab / 特殊子类 / 搜索 / 分类 / 帮助 / 已选置顶 / 草稿
   picker: { open: false, tab: 'basic', sub: 'all', q: '', cat: 'all', help: false, pinSel: false, limit: false, draft: new Set() },
   // 当前底子 id
@@ -253,6 +253,8 @@ const YP = {
   expOut: '',
   // 实验执行中
   expBusy: false,
+  // 实验会话令牌：读档后作废旧实验闭包，禁止旧快照还原到新角色
+  expTok: 0,
   // 快照还原失败：进入保护态，模组不再主动存档，避免实验中间态落盘
   expRestoreFail: false,
   // 一键毕业：只写已选灵技 / 契 → 升高级 → 夺魂补鸣 → 复核入器
@@ -306,6 +308,11 @@ const YP = {
     stop: '',
     // 入器结果（装备名，空 = 没入器）
     imbued: '',
+    // 入器前宿主 id / 部位，供入器后核对与定位
+    hostId: '',
+    hostSlot: '',
+    // 入器后在装备栏 / 背包中的核对位置；unknown 表示游戏返回成功但未找到
+    imbueWhere: '',
     // 结束汇总快照
     result: null,
     // 最近一次重画时间（节流用）
@@ -317,6 +324,8 @@ const YP = {
   mi: {
     // 是否在跑
     on: false,
+    // 面板关闭后是否保留独立进度浮层
+    mini: false,
     // 唯一的下一拍定时器
     timer: 0,
     // 开始时间
@@ -332,6 +341,8 @@ const YP = {
     cap: 0,
     // 结束报告
     report: null,
+    // 结束报告是否已展开看过：已读后仍保留“上次”内容，但不再强制重开回方案页
+    reportSeen: false,
     // 临时关掉的自动幽冥 / 自动秘境（结束恢复）
     yinAuto: null,
     riftAuto: null,
@@ -344,6 +355,8 @@ const YP = {
     buySoulCap: 30,
     // 临时改掉的终焉轮数（结束恢复）
     ultraCount: null,
+    // 临时改掉的“失败也继续”（结束恢复）
+    ultraContFail: null,
     // 是否是本流程启动的终焉循环
     startedUltra: false,
   },

@@ -4,7 +4,7 @@ const YP_CFG = 'yfp_cfg_v1';
 // 读配置
 function ypCfg() {
   // 默认（cfgVer 2：魂默认保护）
-  const def = { presets: [], guard: null, lastRun: null, scoreMode: 'growth', allowCoverLoss: true, onlyHi: true, allowSoul: false, cfgVer: 2, autoBookUp: true, autoBookWrite: true, autoSoul: true, autoPageBuy: false, estPlus: true, estAbyss: true, autoDown: true, loSet: [], hiSet: [], tgtMaxBasic: 12, tgtMaxMi: 4, riftFloor: 0, ultraCount: YP_ULTRA_DEF, ultraContFail: true, ultraSkipStory: true };
+  const def = { presets: [], guard: null, lastRun: null, scoreMode: 'growth', allowCoverLoss: true, onlyHi: true, allowSoul: false, cfgVer: 2, autoBookUp: true, autoBookWrite: true, autoSoul: true, autoPageBuy: false, estPlus: true, estAbyss: true, autoDown: true, loSet: [], hiSet: [], riftFloor: 0, ultraCount: YP_ULTRA_DEF, ultraContFail: true, ultraSkipStory: true };
   try {
     // 没有 storage
     if (typeof localStorage === 'undefined') return def;
@@ -50,9 +50,15 @@ function ypCfg() {
       hiSet: Array.isArray(o && o.hiSet) ? o.hiSet.filter(x => typeof x === 'string') : [],
       // 目标成品种族（成品必须是指定种族，会驱动底子 / 材料筛选）
       spGoal: typeof (o && o.spGoal) === 'string' ? o.spGoal : '',
-      // 目标上限：普通词条 / 秘技（不写死，允许配置更小）
-      tgtMaxBasic: Math.min(12, Math.max(1, Math.floor(+(o && o.tgtMaxBasic) || 12))),
-      tgtMaxMi: Math.min(4, Math.max(1, Math.floor(+(o && o.tgtMaxMi) || 4))),
+      // 目标选择器上限固定为 12 / 4，不读取旧版本保存的较小上限
+      // 附加筛选默认不限；init 时还会做一次范围清洗
+      kindMin: Number.isFinite(+(o && o.kindMin)) ? Math.max(-1, Math.min(5, Math.floor(+o.kindMin))) : -1,
+      aptMin: Array.isArray(o && o.aptMin) && o.aptMin.length === 3 ? o.aptMin.map(v => Math.max(0, Math.floor(+v || 0))) : [0, 0, 0],
+      sp: typeof (o && o.sp) === 'string' ? o.sp : '',
+      wx: Number.isFinite(+(o && o.wx)) ? +o.wx : -1,
+      // 成长默认 1.10 只参与排序，不直接排除；显式保存过硬门槛才启用
+      gMin: Number.isFinite(+(o && o.gMin)) ? Math.max(0, Math.min(1.5, +o.gMin)) : 1.1,
+      gHard: (o && o.gHard) === true,
       // 秘境默认层数：0 = 按目标神兽最佳层；非逢十层原样保留，由界面提示
       riftFloor: ypRiftFloorClamp(o && o.riftFloor),
       // 终焉自动循环轮数：0 = 持续到手动停；老配置缺字段按默认轮数，不漂成 0
@@ -119,7 +125,7 @@ function ypRunClear() {
   // 落盘
   ypCfgSet(c);
 }
-// 壶里最接近完成的半成品：排除魂、排除自带非目标秘技、必须放得下当前目标
+// 壶里值得主动接续的半成品：排除魂与冲突对象，至少完成一半目标；上次中断记录可低于此门槛
 let ypResumeCk = '', ypResumeOut = null;
 function ypResumeBest() {
   // 目标
@@ -168,18 +174,20 @@ function ypResumeBest() {
     }
     // 一条没写 / 已经完成，都不需要续跑
     if (hit <= 0 || hit >= T.length) continue;
-    // 加入候选
-    list.push({ s, hit, total: T.length, miss });
+    // 全壶主动推荐至少完成一半，避免把 1/16 这种低进度对象称为“最接近完成”
+    // 上次中断的对象统一由 ypResumeInfo 校验目标变化后单独询问，不在这里绕过校验
+    if (hit < Math.ceil(T.length / 2)) continue;
+    // 加入候选，并记录主动推荐所需的最低进度
+    list.push({ s, hit, total: T.length, miss, minHit: Math.ceil(T.length / 2) });
   }
   // 没候选
   if (!list.length) { ypResumeOut = null; ypResumeCk = ck; return null; }
-  // 收藏优先；同档再比命中数，再优先上次那只，再优先格子少的
-  list.sort((a, b) => ((b.s.keep ? 1 : 0) - (a.s.keep ? 1 : 0))
-    || (b.hit - a.hit)
+  // 有效命中优先；同命中时优先上次那只，再比较干净度，收藏不额外加权
+  list.sort((a, b) => (b.hit - a.hit)
     || ((a.s.id === recId) ? -1 : (b.s.id === recId ? 1 : 0))
     || ((a.s.sk || []).length - (b.s.sk || []).length)
     || (a.s.id < b.s.id ? -1 : 1));
-  // 写缓存并返回最接近的
+  // 写缓存并返回进度最高的候选
   ypResumeOut = list[0]; ypResumeCk = ck;
   // 返回
   return ypResumeOut;
@@ -281,6 +289,11 @@ function ypPresets() {
   // 返回
   return ypCfg().presets || [];
 }
+// 当前目标配置的完整预设快照：手动保存与粘贴自动保存共用，避免字段漂移
+function ypPresetSnap(name) {
+  // 不存 onlyHi：全局开关是用户偏好，载入时也不恢复，见 ypPresetLoad
+  return { name, targets: [...YP.targets], lo: [...YP.loSet], hi: [...YP.hiSet], kindMin: YP.kindMin, aptMin: YP.aptMin.slice(), useSp: YP.useSp, sp: YP.sp, spGoal: YP.spGoal, plans: [...YP.plans] };
+}
 // 保存当前为预设
 function ypPresetAdd(name) {
   // 名字
@@ -289,8 +302,8 @@ function ypPresetAdd(name) {
   if (!n) { YP.note = '先填一个预设名'; YP.noteKind = 'bad'; ypRender(); return; }
   // 现有配置
   const c = ypCfg();
-  // 快照：词条 + 附加条件 + 方案勾选（不存 onlyHi：全局开关是用户偏好，载入时也不恢复，见 ypPresetLoad）
-  const snap = { name: n, targets: [...YP.targets], lo: [...YP.loSet], hi: [...YP.hiSet], kindMin: YP.kindMin, aptMin: YP.aptMin.slice(), useSp: YP.useSp, sp: YP.sp, spGoal: YP.spGoal, plans: [...YP.plans] };
+  // 快照：词条 + 逐条档位 + 附加条件 + 方案勾选
+  const snap = ypPresetSnap(n);
   // 同名位置
   const i = c.presets.findIndex(p => p.name === n);
   // 同名覆盖
@@ -405,9 +418,14 @@ function ypExecSave() {
   c.hiSet = [...YP.hiSet];
   // 目标成品种族：跨面板重开仍生效
   c.spGoal = YP.spGoal;
-  // 目标条数上限
-  c.tgtMaxBasic = YP.tgtMaxBasic;
-  c.tgtMaxMi = YP.tgtMaxMi;
+  // 目标选择器上限为游戏规则常量，不再持久化或接受旧配置缩小
+  delete c.tgtMaxBasic;
+  delete c.tgtMaxMi;
+  // 附加筛选：品阶、三项资质、材料种族与五行
+  c.kindMin = YP.kindMin;
+  c.aptMin = YP.aptMin.slice();
+  c.sp = YP.sp;
+  c.wx = YP.wx;
   // 秘境默认层数
   c.riftFloor = YP.riftFloor;
   // 终焉循环轮数 / 失败继续
@@ -426,6 +444,9 @@ function ypScoreSave() {
   c.scoreMode = YP.scoreMode;
   // 覆盖容忍
   c.allowCoverLoss = YP.allowCoverLoss;
+  // 成长建议线与是否硬排除
+  c.gMin = YP.gMin;
+  c.gHard = YP.gHard;
   // 写回
   ypCfgSet(c);
 }

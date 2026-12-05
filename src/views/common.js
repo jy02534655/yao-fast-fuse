@@ -207,8 +207,10 @@ function ypMiBox() {
   const capHit = !!(M.report && !M.report.met && M.cap && M.report.runs >= M.cap);
   // 上次失败报告：已齐时不再显示旧的未凑齐，避免误导
   const rep = (M.report && !done) ? __YP_HTML__('common/rep-1') : '';
-  // 按钮文案：运行中 / 已齐 / 撞上限重试 / 再试一次 / 一键凑
-  const btnTx = M.on ? '自动凑秘技中' : (done ? '秘技已齐' : (p.farmN ? (capHit ? '重新尝试' : (M.report && !M.report.met ? '再试一次' : '一键凑秘技')) : '无可自动补'));
+  // 按钮文案：运行中 / 撞上限重试 / 再试一次 / 一键凑；已齐时不渲染禁用按钮
+  const btnTx = M.on ? '自动凑秘技中' : (!p.base ? '先选底子' : (p.farmN ? (capHit ? '重新尝试' : (M.report && !M.report.met ? '再试一次' : '一键凑秘技')) : '查看原因'));
+  // 已齐状态使用绿色文字标签，避免“灰色禁用按钮”被误解为下一步仍不可执行
+  const doneTag = done && !M.on ? __YP_HTML__('common/miDoneTag-1') : '';
   // 返回
   return __YP_HTML__('common/ypMiBox-3');
 }

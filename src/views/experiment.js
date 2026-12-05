@@ -77,7 +77,14 @@ function ypFoot(d0) {
   // 3 过程
   if (step === 3) {
     // 一键毕业运行 / 暂停中：只给毕业相关按钮，避免和炼妖流程互相踩
-    if (YP.grad.on || YP.grad.paused) return __YP_HTML__('experiment/ypFoot-4');
+    if (YP.grad.on || YP.grad.paused) {
+      // 入器前暂停时额外提供装备 / 背包入口，主按钮仍是继续毕业
+      const gradHostPause = YP.grad.paused && YP.grad.phase === 'imbue';
+      // 模板需要的状态
+      const gradResumeTx = gradHostPause ? '继续毕业 / 入器' : '继续毕业';
+      // 返回毕业底部操作行
+      return __YP_HTML__('experiment/ypFoot-4');
+    }
     // 批命直写进行中：进度条与按钮状态都看这个
     const bw = YP.bw > 0;
     // 写入进度百分比
@@ -88,6 +95,8 @@ function ypFoot(d0) {
     return __YP_HTML__('experiment/ypFoot-5');
   }
   // 4 结果
+  // 一键毕业结果页：不能显示普通炼妖的“再来一轮”，否则会沿用已消耗的底子并调用 ypStart
+  const gradDone = ypGradResultCurrent();
   // 合成方案只算一次：按钮禁用态与原因共用
   const synp = ypSynthPlan();
   // 合成按钮是否不可用
@@ -132,6 +141,8 @@ function ypExpBook() {
   let cur = 0;
   // 整体快照：批命会原地改壶内个体，必须深拷贝
   const snap = ypExpSnap();
+  // 开启新的实验会话，读档后旧闭包不得再还原或保存
+  const expTok = ++YP.expTok;
   // 抑制实验期间的逐次存档：yaoBook 内部会 save()，不抑制会把中间态写进正式档
   yaoNoSave++;
   // 是否已收尾
@@ -144,6 +155,8 @@ function ypExpBook() {
     if (finished) return;
     // 标记
     finished = true;
+    // 读档已让本会话失效：只释放本次持有的存档抑制计数，绝不还原旧快照或保存
+    if (expTok !== YP.expTok) { yaoNoSave--; return; }
     // 还原
     const ok = ypExpRestore(snap);
     // 记录还原结果
@@ -163,6 +176,10 @@ function ypExpBook() {
   YP.expBusy = true;
   // 一轮
   const step = () => {
+    // 读档后的旧会话：通过 finish 只释放本会话持有的抑制计数，不碰新存档
+    if (expTok !== YP.expTok) { finish(''); return; }
+    // 已收尾的排队回调直接作废
+    if (finished) return;
     // 面板关了：还原并中止
     if (!YP.open) { finish('实验已中止（面板关闭），快照已还原'); return; }
     // 跑一轮：用与执行层相同的选页顺序
@@ -249,10 +266,14 @@ function ypExpFuse() {
   const N = 500;
   // 已完成 / 命中
   let done = 0, hit = 0;
+  // 开启新的实验会话，读档后旧闭包不得再操作新档
+  const expTok = ++YP.expTok;
   // 忙
   YP.expBusy = true;
   // 一批
   const step = () => {
+    // 读档后的旧会话：立即停止排队，不还原旧快照、不修改新档
+    if (expTok !== YP.expTok) return;
     // 面板关了：中止并还原
     if (!YP.open) {
       // 还原

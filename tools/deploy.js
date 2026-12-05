@@ -14,8 +14,8 @@ const APP_DATA = process.env.APPDATA;
 if (!APP_DATA) throw new Error('没有 APPDATA 环境变量，无法定位游戏 mod 目录');
 // 部署目标
 const DEST = path.join(APP_DATA, 'IdleAbyssPrincesses', 'mods', 'yao_fast_fuse');
-// 部署必需项
-const REQUIRED = ['late.js', 'mod.json', 'README.md', 'preview.png', 'docs'];
+// 部署必需项：发布包不再包含 docs
+const REQUIRED = ['late.js', 'mod.json', 'README.md', 'preview.png'];
 
 // 计算文件 SHA256
 function sha256(file) {
@@ -89,7 +89,14 @@ function main() {
   console.log(`  到 ${DEST}`);
   // 确保目标目录存在
   fs.mkdirSync(DEST, { recursive: true });
-  // 整体覆盖复制（保留目标目录里 dist 没有的文件，避免误删本地配置）
+  // 清理旧版本随包复制的开发文档；只删除已知的文档产物，不碰存档、配置或其他文件
+  for (const oldDoc of ['docs', '使用说明.md', '功能差异说明_2.8.60至今.md']) {
+    // 旧文档绝对路径
+    const oldPath = path.join(DEST, oldDoc);
+    // 存在才删除；目录递归、文件直接删除
+    if (fs.existsSync(oldPath)) fs.rmSync(oldPath, { recursive: true, force: true });
+  }
+  // 整体覆盖复制（保留目标目录里 dist 没有的其他文件，避免误删本地配置）
   copyDir(DIST, DEST);
   // 复制后逐文件核对哈希
   const files = listFiles(DIST);

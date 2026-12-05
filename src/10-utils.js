@@ -129,14 +129,10 @@ function ypIsMi(k) {
   // 兜底按前缀
   return String(k).indexOf('x:') === 0;
 }
-// 目标上限：普通 12、秘技 4，可在配置里改（上限本身不写死）
+// 目标选择器的只读上限：普通 12、秘技 4；与某只底子的实际容量分开计算
 function ypTgtLimits() {
-  // 普通词条上限：配置 > 0 才生效，最多 12
-  const basic = Math.min(12, Math.max(1, Math.floor(+YP.tgtMaxBasic || 12)));
-  // 秘技上限：配置 > 0 才生效，最多 4（游戏本身也只放 4 条）
-  const mi = Math.min(4, Math.max(1, Math.floor(+YP.tgtMaxMi || 4)));
-  // 返回
-  return { basic, mi };
+  // 返回游戏目标规则上限，不再允许本地配置缩小
+  return { basic: 12, mi: 4 };
 }
 // 一组目标里的普通 / 秘技条数
 function ypTgtCount(keys) {
@@ -570,7 +566,7 @@ function ypWxOk(s, c) {
   // 比对
   return act === w;
 }
-// 种族 + 五行过滤统一入口
+// 炼妖材料的种族 + 五行过滤：目标成品种族与手动材料种族都适用于合成 / 炼妖
 function ypRaceOk(s, c) {
   // 种族
   const sp = ypSpReq(c);
@@ -578,6 +574,19 @@ function ypRaceOk(s, c) {
   if (sp) return s.sp === sp;
   // 没有种族要求时才看五行
   return ypWxOk(s, c);
+}
+// 一键毕业选底只受手动「材料种族 / 五行」约束；spGoal 是炼妖目标，不是毕业硬门槛
+// 毕业不改变种族，选中异族时由体检给出软提醒，不能因此让整个底子列表为空
+function ypBaseRaceOk(s) {
+  // 手动材料种族优先；它原本只用于限制炼妖材料，这里也作为用户明确设置的底子范围
+  if (YP.useSp && YP.sp) return s.sp === YP.sp;
+  // 未指定材料种族时才看五行；不读取 YP.spGoal
+  return ypWxOk(s);
+}
+// 候选排序用的同族优先键：目标成品种族只影响顺序，不影响是否可选
+function ypBaseGoalSpRank(s) {
+  // 没设目标种族或已经同族时排前面
+  return YP.spGoal && s.sp !== YP.spGoal ? 1 : 0;
 }
 // 单条目标是否需要高级：全局开关 + 逐条例外（秘技永远不需要）
 function ypHiReq(k, c) {
@@ -1015,13 +1024,6 @@ function ypMateScore(base, mate, keys, c) {
   if (!base) return 0;
   // 加权
   return ypGGain(base, mate) * .35 + ypGFloo(base, mate) * .25 + ypAptGain(base, mate, c) * .25 + ypPoolHit(base, mate, keys, c) * .15;
-}
-// 覆盖 + 数值的排序键：默认命中数优先；显式开启 allowCoverLoss 后才让成长分压过少一条
-function ypRankKey(hit, score) {
-  // 默认：命中数第一，同命中才比成长分
-  if (!YP.allowCoverLoss) return [hit, score];
-  // 显式开启：成长分第一，命中数只做平手键
-  return [score, hit];
 }
 // 数组键降序比较：a 是否严格优于 b（只比较数值项）
 function ypKeyGt(a, b) {

@@ -72,7 +72,8 @@
     ${YP.note ? `<span class="note ${YP.noteKind}" data-yp-progress>${ypEsc(YP.note)}</span>` : ''}
     <div class="fbtns">
       <button class="btn danger" data-yp="gradstop">停止毕业</button>
-      ${YP.grad.paused ? '<button class="btn pri" data-yp="gradresume">继续毕业</button>' : ''}
+      ${YP.grad.paused ? `<button class="btn pri" data-yp="gradresume">${gradResumeTx || '继续毕业'}</button>` : ''}
+      ${gradHostPause ? '<button class="btn" data-yp="gradequip">打开装备 / 背包</button>' : ''}
       <button class="btn" data-yp="diag" title="只读快照：不改变运行状态">导出诊断</button>
     </div>
   </footer>
@@ -103,8 +104,8 @@
 <footer>
     ${YP.note ? `<span class="note ${YP.noteKind}">${ypEsc(YP.note)}</span>` : ''}
     <div class="fbtns">
-      <button class="btn" data-yp="reconfig" title="回到第 1 步重新选目标与底子，不沿用本轮设置">重新配置</button>
-      <button class="btn pri" data-yp="redo" title="沿用当前目标、档位、底子、材料与方案，直接开下一轮">再来一轮</button>
+      <button class="btn" data-yp="reconfig" title="回到第 1 步调整目标；清空当前底子、材料与本轮结果，已勾目标和方案保留">重新配置</button>
+      ${gradDone ? '<button class="btn pri" data-yp="gradnextbase" title="保留目标与方案，回方案页选择下一只底子">选择下一只底子</button>' : '<button class="btn pri" data-yp="redo" title="沿用当前目标、档位、底子、材料与方案，直接开下一轮">再来一轮</button>'}
       <button class="btn" data-yp="cont" ${ypCanContinue() ? '' : 'disabled'}>以此结果继续炼</button>
       <button class="btn" data-yp="keep" ${(!res || !yaoFind(res.child.id)) ? 'disabled title="还没有可收藏的产出"' : ''}>收藏产出</button>
       <button class="btn" data-yp="yaopen" title="去炼妖壶 → 壶中 → 筛选「收藏」找产物">打开炼妖壶</button>

@@ -57,6 +57,8 @@ function ypDoSynth() {
   const c = typeof yaoSynthCost === 'function' ? yaoSynthCost() : { jade: 20, gold: 0 };
   // 不够
   if (A.yao.jade < c.jade || S.gold < c.gold) { YP.note = '魂玉或金币不够'; YP.noteKind = 'bad'; ypRender(); return; }
+  // 即将执行新合成：旧毕业汇总不再属于本次结果
+  ypGradInvalidateResult();
   // 执行
   const r = typeof yaoSynth === 'function' ? yaoSynth(best.trio.map(m => m.id), best.spId, best.manual) : { err: '不可用' };
   // 出错

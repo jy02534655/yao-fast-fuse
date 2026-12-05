@@ -220,6 +220,49 @@ const scrollResult = vm.runInContext(`(() => {
 check(scrollResult.restored === 640, `重算占位页不会把滚动位置清零（实际 ${scrollResult.restored}）`);
 check(scrollResult.stepTop === 0, '切换步骤后正文回到顶部');
 
+// 凑资源运行中关闭面板：不得停止任务，应保留浮层并重开在方案页
+const miClose = vm.runInContext(`(() => {
+  // 模拟根节点 classList 与显示状态
+  const classes = new Set(['on']);
+  const root = {
+    classList: {
+      add: name => classes.add(name),
+      remove: name => classes.delete(name),
+      toggle: (name, force) => { if (force) classes.add(name); else classes.delete(name); },
+      contains: name => classes.has(name),
+    },
+  };
+  document.getElementById = id => id === 'yfp' ? root : null;
+  // 凑资源运行态
+  YP.mi.on = true;
+  YP.mi.mini = false;
+  YP.mi.busyClose = false;
+  YP.mi.report = null;
+  // 若错误停止，记录调用
+  let stops = 0;
+  ypMiStop = () => { stops++; };
+  // 屏蔽关闭时的资源清理与重绘
+  ypTipHide = () => {};
+  ypRender = () => {};
+  ypArmClear = () => {};
+  ypRenderSoonClear = () => {};
+  ypUltraFloatZ = () => {};
+  // 执行真实关闭函数
+  ypClose();
+  // 返回状态
+  return {
+    stops,
+    on: YP.mi.on,
+    mini: YP.mi.mini,
+    open: YP.open,
+    step: YP.step,
+    rootOn: classes.has('on'),
+    rootMini: classes.has('mini'),
+  };
+})()`, ctx);
+check(miClose.stops === 0 && miClose.on && miClose.mini, '关闭面板不停止凑资源并保留浮层状态');
+check(!miClose.open && miClose.step === 2 && miClose.rootOn && miClose.rootMini, '关闭后浮层仍显示，重开定位方案页');
+
 // 汇总
 if (process.exitCode) console.log('失败：底子入口或指引不符合预期');
 else console.log('通过：底子入口存在，目标页指引指向方案页');

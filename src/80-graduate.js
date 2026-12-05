@@ -61,7 +61,7 @@ function ypSoulById(id) {
   // 在壶里找
   return A.yao.pot.find(s => s && s.id === id) || null;
 }
-// 壶里带某条鸣的魂（排除底子与誓约魂）
+// 壶里带某条鸣的魂（排除底子、誓约、收藏与画押魂）
 function ypMingSouls(k, base) {
   // 结果
   const out = [];
@@ -69,8 +69,8 @@ function ypMingSouls(k, base) {
   for (const s of A.yao.pot) {
     // 必须是不等于底子的魂
     if (!ypIsSoul(s) || (base && s.id === base.id)) continue;
-    // 誓约之魂不能炼妖
-    if (s.bind) continue;
+    // 誓约 / 收藏 / 画押都属于不可由毕业流程自动消耗的保护标记
+    if (s.bind || s.keep || s.lock) continue;
     // 必须带这条鸣
     if ((s.sk || []).some(x => x.k === k)) out.push(s);
   }
@@ -274,8 +274,8 @@ function ypStealP() {
 function ypGradMingOdds(plan, base) {
   // 单次成功率
   const p = ypStealP();
-  // 逐条鸣：魂数 + 至少成功一次的概率
-  const rows = plan.mings.map(k => {
+  // 只计算当前底子仍缺少的鸣；已拥有的鸣不应把整体成功率乘成 0
+  const rows = plan.mings.filter(k => !base || !base.sk.some(x => x.k === k)).map(k => {
     // 带这条鸣、可当副灵的魂
     const n = ypMingSouls(k, base).length;
     // n 只都没抢到的概率是 (1-p)^n
@@ -447,8 +447,8 @@ function ypGradReady(base0) {
   }
   // 宿主
   const hosts = ypHosts();
-  // 没有可入器的白装
-  if (!hosts.length) add({ id: 'host', phase: 'imbue', hard: true, title: '没有可入器的宿主', detail: '准备一件白装武器 / 戒指 / 护符 / 副手（没封过器灵）' });
+  // 没有宿主只阻断入器，不阻止先完成写词条 / 升高级 / 夺魂
+  if (!hosts.length) add({ id: 'host', phase: 'imbue', hard: false, title: '入器前需要一件白装宿主', detail: '可先执行前面的阶段；到达入器前会暂停，保留底子。准备武器 / 戒指 / 护符 / 副手（未封器灵）后点继续', act: 'gradequip', actLabel: '打开装备 / 背包' });
   // 入器魂玉
   const jadeNeed = (typeof YAO_BAL !== 'undefined' && YAO_BAL.jade && YAO_BAL.jade.imbue) || 10;
   // 够不够
@@ -701,11 +701,7 @@ function ypUltraStart() {
   if (YP.running || YP.bw > 0) { YP.note = '先暂停炼妖或批命写入，再开终焉循环'; YP.noteKind = 'bad'; ypRender(); return; }
   // 王庭团本里不能开终焉
   if (typeof RD !== 'undefined' && RD && RD.on) { YP.note = '现在正在王庭团本里，先退出再开终焉循环'; YP.noteKind = 'bad'; ypRender(); return; }
-  // 已经在终焉里：只接管当前局，不重开
-  if (typeof ULTRA !== 'undefined' && ULTRA && ULTRA.on) { YP.note = '已经在终焉本里：这一局打完后会自动接着开下一局'; YP.noteKind = 'warn'; }
-  // 秘境 / 幽冥占用：自动退出后再继续
-  if (typeof RF !== 'undefined' && RF && RF.on) { ypLeaveRift(); YP.note = '已自动退出秘境 / 幽冥，继续开终焉循环'; YP.noteKind = 'warn'; }
-  // 没解锁
+  // 没解锁：所有无副作用校验都必须先于退出秘境 / 幽冥
   if (typeof ultraUnlocked === 'function' && !ultraUnlocked()) { YP.note = '终焉本还没解锁：先通关永夜王庭普通难度'; YP.noteKind = 'bad'; ypRender(); return; }
   // 没有官方入口
   if (typeof ultraStart !== 'function') { YP.note = '这个版本没有终焉入口'; YP.noteKind = 'bad'; ypRender(); return; }
@@ -713,6 +709,10 @@ function ypUltraStart() {
   const pick = ypUltraPick();
   // 可用友军不足 4 人
   if (pick.party.length < 4) { YP.note = `可用友军不足：需要自己 + 3 位 ${typeof LEVEL_CAP !== 'undefined' ? LEVEL_CAP : 70} 级新规则角色（当前 ${pick.party.length} 人）`; YP.noteKind = 'bad'; ypRender(); return; }
+  // 已经在终焉里：只接管当前局，不重开
+  if (typeof ULTRA !== 'undefined' && ULTRA && ULTRA.on) { YP.note = '已经在终焉本里：这一局打完后会自动接着开下一局'; YP.noteKind = 'warn'; }
+  // 秘境 / 幽冥占用：确认可以启动终焉后才退出，避免校验失败仍按失败结算退出
+  if (typeof RF !== 'undefined' && RF && RF.on) { ypLeaveRift(); YP.note = '已自动退出秘境 / 幽冥，继续开终焉循环'; YP.noteKind = 'warn'; }
   // 初始化循环
   U.on = true; U.done = 0; U.fail = 0; U.timer = 0; U.seenOn = false; U.stopReq = false; U.stop = ''; U.owner = S; U.last = null;
   // 本轮跳过统计
@@ -1241,6 +1241,83 @@ function ypGradStateTx() {
   // 已结束
   return '已结束';
 }
+// 入器后核对宿主实际位置：优先按宿主 id，id 不可用时只接受唯一的最终词条完全匹配
+function ypGradFindImbued(hostId, finalSk) {
+  // 装备栏与背包都可能存放成品；每一项记录来源和槽位
+  const entries = [];
+  // 装备栏对象可能是 ring1 / ring2 等键
+  if (typeof S !== 'undefined' && S && S.equip) {
+    for (const [slot, it] of Object.entries(S.equip)) if (it) entries.push({ where: 'equip', slot, it });
+  }
+  // 背包数组
+  if (typeof S !== 'undefined' && S && Array.isArray(S.inv)) {
+    for (const it of S.inv) if (it) entries.push({ where: 'bag', slot: '', it });
+  }
+  // 判断装备上的器灵是否包含本次最终词条；快照为空时只要求存在器灵
+  const hasFinalSk = it => {
+    // 必须有器灵词条数组
+    if (!it.ling || !Array.isArray(it.ling.sk)) return false;
+    // 没有快照可比对时，至少确认已经入器
+    if (!Array.isArray(finalSk) || !finalSk.length) return true;
+    // 最终每条 key / 高低档都必须存在，避免只凭宿主 id 误认未生效装备
+    return finalSk.every(s => it.ling.sk.some(z => z.k === s.k && !!z.hi === !!s.hi));
+  };
+  // 先用入器前宿主 id + 器灵词条精确匹配
+  if (hostId) {
+    const byId = entries.find(x => x.it.id === hostId && hasFinalSk(x.it));
+    if (byId) return byId;
+  }
+  // 没有最终词条快照时不能做唯一性兜底匹配
+  if (!Array.isArray(finalSk) || !finalSk.length) return null;
+  // 词条完全一致的候选必须唯一，避免把另一件相同成品误认成本次产物
+  const same = entries.filter(x => {
+    // 必须已经入器
+    if (!x.it.ling || !Array.isArray(x.it.ling.sk)) return false;
+    // 长度一致
+    if (x.it.ling.sk.length !== finalSk.length) return false;
+    // 每条 key 与高低档都一致
+    return finalSk.every(s => x.it.ling.sk.some(z => z.k === s.k && !!z.hi === !!s.hi));
+  });
+  // 唯一候选才返回
+  return same.length === 1 ? same[0] : null;
+}
+// 当前结果页是否仍展示最近一次毕业汇总：进入新流程或改目标后，旧汇总只保留在内存供诊断
+function ypGradResultCurrent() {
+  // 读取毕业状态
+  const G = YP.grad;
+  // 只有毕业收尾后的 done 阶段才算当前结果
+  return !!(G && G.result && G.phase === 'done');
+}
+// 目标 / 底子变化时作废尚未结束的毕业会话：只停流程，不自动消耗资源，也不删除已有进度
+function ypGradCancelForConfig() {
+  // 读取毕业状态
+  const G = YP.grad;
+  // 没有运行或暂停中的会话时无需处理
+  if (!G || (!G.on && !G.paused)) return;
+  // 令牌 +1，作废已排队的毕业动作
+  G.tok++;
+  // 清掉下一拍定时器，避免旧会话继续推进
+  if (G.timer) { clearTimeout(G.timer); G.timer = 0; }
+  // 退出运行与暂停态，旧 G.ling / G.mings / G.targetKeys 不再允许直接续跑
+  G.on = false; G.paused = false; G.phase = ''; G.pauseWhy = '';
+  // 记录作废原因，供诊断与界面提示
+  G.stop = '目标或底子已修改，旧毕业计划已作废';
+  // 明确告诉用户需要重新启动；当前底子与已写词条都会保留
+  YP.note = '目标或底子已修改，原毕业计划已停止；确认当前配置后请重新点「下一步：执行」';
+  YP.noteKind = 'warn';
+}
+// 作废旧毕业结果的页面归属：不删除快照，避免诊断丢失，但不能与新一轮普通结果混显
+function ypGradInvalidateResult() {
+  // 读取毕业状态
+  const G = YP.grad;
+  // 仅当前展示中的毕业结果需要退出 done 归属
+  if (G && G.phase === 'done') {
+    // 清空阶段，底部恢复普通结果操作
+    G.phase = '';
+    // 清空停止原因，避免下一轮误读旧原因
+    G.stop = '';
+  }
+}
 // 汇总快照：入器后底子已消耗，用入器前保存的词条兜底
 function ypGradSnapshot() {
   // 状态
@@ -1263,7 +1340,10 @@ function ypGradSnapshot() {
     lingHi: ling.filter(x => x.hi).length,
     qiN: mi.filter(x => ypIsQiKey(x.k)).length,
     mingN: mings.length,
+    // 最终实际保留的鸣，不能把启动时的目标列表当成已经成功
     mings: mings.map(x => ypKn(x.k)),
+    // 本次夺魂成功的次数单独展示，便于核对“目标 4 条”与“新成功几条”
+    mingGain: G.mingGain ? G.mingGain.slice() : [],
     mingFail: G.mingFail.slice(),
     soulTry: G.soulTry,
     soulOk: G.soulOk,
@@ -1274,6 +1354,8 @@ function ypGradSnapshot() {
     jade: G.used.jade,
     gold: G.used.gold,
     imbued: G.imbued || '',
+    hostSlot: G.hostSlot || '',
+    imbueWhere: G.imbueWhere || '',
     // 入器失败但保留了最终词条快照
     finalOnly: !G.imbued && !!(G.finalSk && G.finalSk.length),
     // 产物是否还在壶里（入器成功 / 被别处消耗时为 false）
@@ -1305,8 +1387,17 @@ function ypGradFinish(reason) {
   const keepBase = G.baseId ? ypSoulById(G.baseId) : null;
   // 还在壶里、还没收藏、且用户允许自动收藏
   if (keepBase && !keepBase.keep && YP.autoKeep) ypKeep(keepBase);
-  // 汇总快照
+  // 汇总快照：先保留产物 id / 位置，供结果页收藏与查看
   G.result = ypGradSnapshot();
+  // 已入器或产物被别处消耗：清掉方案页当前底子选择，避免下一轮继续引用不存在的 id
+  // 手动停止 / 写入失败时产物仍在壶里，必须保留 YP.baseId 以便继续处理
+  if (G.result && !G.result.baseAlive) {
+    // 只清当前选择，不重置目标 / 档位 / 方案；G.result 仍保留上一轮快照
+    YP.baseId = null;
+    YP.basePinnedId = '';
+    // 同步清掉材料 id，避免下一轮沿用旧材料
+    YP.mateId = null;
+  }
   // 说明
   YP.note = reason ? ('一键毕业停止：' + reason) : '一键毕业完成，见下方汇总';
   // 颜色
@@ -1344,8 +1435,9 @@ function ypGradReset() {
   G.used = { pages: 0, hi: 0, soul: 0, jade: 0, gold: 0 };
   // 夺魂计数
   G.soulTry = 0; G.soulOk = 0; G.soulFail = 0;
-  // 结束态
-  G.stop = ''; G.imbued = ''; G.result = null; G.finalSk = null; G.upShort = 0; G.paint = 0;
+  // 结束态与入器核对信息
+  G.stop = ''; G.imbued = ''; G.hostId = ''; G.hostSlot = ''; G.imbueWhere = ''; G.mingGain = [];
+  G.result = null; G.finalSk = null; G.upShort = 0; G.paint = 0;
 }
 // 夺魂前资源安全阀：返回 true 表示已停
 function ypGradGuard() {
@@ -1497,8 +1589,10 @@ function ypGradSoul(G, base) {
   if (!souls.length) { G.mingFail.push({ k: ming, why: '壶里没有带这条鸣的魂' }); G.mingDone.push(ming); return true; }
   // 安全阀
   if (ypGradGuard()) return false;
-  // 次数上限
-  if (G.soulTry >= 60) { ypGradFinish('夺魂超过 60 次仍未补满；已停止（底子未入器）；已保留底子，补魂后可重跑'); return false; }
+  // 次数上限按开跑目标的备魂总量计算，并保留 12 次余量；避免较多鸣被固定 60 次提前截断
+  const soulCap = Math.max(60, G.mings.reduce((n, k) => n + ypMiSoulNeed(k), 0) + 12);
+  // 超过安全上限
+  if (G.soulTry >= soulCap) { ypGradFinish(`夺魂超过 ${soulCap} 次仍未补满；已停止（底子未入器）；已保留底子，补魂后可重跑`); return false; }
   // 夺魂前资源
   const j0 = A.yao.jade, g0 = S.gold;
   // 真炼：魂当副灵，结果永远是主灵副本
@@ -1519,8 +1613,10 @@ function ypGradSoul(G, base) {
   ypPotDirty();
   // 抢到了
   if (r.steal) {
-    // 成功计数
+    // 成功计数与本次实际获得的鸣
     G.soulOk++;
+    if (!G.mingGain) G.mingGain = [];
+    G.mingGain.push(ming);
     // 标记完成
     G.mingDone.push(ming);
     // 说明
@@ -1544,8 +1640,8 @@ function ypGradImbue(G, base) {
   const hosts = ypHosts();
   // 指定或第一件
   const host = (YP.hostId && hosts.find(x => x.id === YP.hostId)) || hosts[0];
-  // 没有宿主
-  if (!host) { ypGradFinish('没有可入器的白装宿主（武器 / 戒指 / 护符）'); return false; }
+  // 没有宿主：暂停在入器前，保留毕业状态与底子；准备装备后从原阶段继续
+  if (!host) { ypGradPause('缺少白装宿主，请准备武器 / 戒指 / 护符 / 副手后继续'); return false; }
   // 入器前复核：缺高级灵技 / 缺鸣 / 缺契都不入器，保住底子
   const missLing = G.ling.filter(k => !base.sk.some(x => x.k === k && x.hi));
   // 目标鸣是否都已拿到
@@ -1584,8 +1680,14 @@ function ypGradImbue(G, base) {
   const r = yaoImbue(base.id, host.id);
   // 失败
   if (!r || r.err) { ypGradFinish('入器失败：' + ((r && r.err) || '未知错误')); return false; }
-  // 记装备名
-  G.imbued = r.it ? (r.it.name || r.it.bname || '已入器') : '已入器';
+  // 记装备名、入器前宿主与部位
+  G.imbued = r.it ? ypItemLabel(r.it) : ypItemLabel(host);
+  G.hostId = host.id || '';
+  G.hostSlot = host.t || '';
+  // 立即核对装备栏 / 背包；找不到时不把“已核对入器”当成事实
+  const found = ypGradFindImbued(G.hostId, G.finalSk);
+  // 位置描述：装备栏具体槽位、背包，或游戏返回成功但暂未核对到
+  G.imbueWhere = found ? (found.where === 'equip' ? `equip:${found.slot}` : 'bag') : 'unknown';
   // 底子已经进了装备
   G.baseId = '';
   // 收尾
@@ -1685,10 +1787,14 @@ function ypGradTick() {
 }
 // 开始一键毕业
 function ypGradStart() {
+  // 概率实验会回滚壶与资源，禁止毕业流程与其并发
+  if (YP.expBusy) { YP.note = '概率对照实验运行中，请先等待实验结束'; YP.noteKind = 'bad'; ypRender(); return; }
   // 状态
   const G = YP.grad;
   // 已经在跑
   if (G.on || G.paused) { YP.note = '一键毕业正在运行，先停止再重开'; YP.noteKind = 'bad'; ypRender(); return; }
+  // 凑资源可能正在副本中：两条自动流程串行，避免同时消耗壶内资源或更换底子 id
+  if (YP.mi && YP.mi.on) { YP.note = '自动凑秘技仍在运行：请等它结束，或先停止凑资源，再开始毕业'; YP.noteKind = 'warn'; ypRender(); return; }
   // 终焉自动循环并行：不再拦截（副本循环与壶内写词条互不依赖），只在提示里区分
   const ultraParallel = !!YP.ultra.on;
   // 炼妖 / 批命在跑时不并行
@@ -1698,7 +1804,7 @@ function ypGradStart() {
   // 底子
   const base = R.base;
   // 没底子
-  if (!base) { YP.note = '壶里没有可当主灵的妖灵'; YP.noteKind = 'bad'; ypRender(); return; }
+  if (!base) { YP.note = '当前筛选下没有可用主灵底子；请回方案页查看候选，或调整手动材料种族 / 五行与目标容量。目标成品种族不会排除毕业底子'; YP.noteKind = 'bad'; ypRender(); return; }
   // 魂不能当主灵
   if (ypIsSoul(base)) { YP.note = '魂不能当主灵；请选一只普通妖灵当底子'; YP.noteKind = 'bad'; ypRender(); return; }
   // 有硬卡点：不执行，只把缺什么 / 卡在哪一步说清楚
@@ -1807,6 +1913,8 @@ function ypGradResume() {
   const G = YP.grad;
   // 不在暂停
   if (!G.paused || G.phase === 'done') return;
+  // 凑资源运行中不恢复毕业：等它结束或手动停止后再继续，避免两条流程同时改壶
+  if (YP.mi && YP.mi.on) { YP.note = '自动凑秘技仍在运行：请等它结束，或先在方案页 / 浮层停止凑资源，再继续毕业'; YP.noteKind = 'warn'; ypRender(); return; }
   // 恢复
   G.paused = false; G.on = true; G.tok++;
   // 清暂停原因
@@ -1846,8 +1954,10 @@ function ypReset() {
   YP.note = ''; YP.noteKind = ''; YP.last = null;
   // 图表
   YP.mc = null; YP.mcKey = ''; YP.arm = '';
-  // 批命直写进度归零（避免进度条残留）
-  YP.bw = 0; YP.bwN = 0;
+  // 无条件作废当前批写作业：清空目标后不能继续按旧目标消耗残页
+  ypBookTok++;
+  // 清空作业引用、询问态与进度，不能依赖要求 bw>0 的 ypBookStop
+  ypBookJob = null; YP.bwAsk = false; YP.bw = 0; YP.bwN = 0;
   // 未存档计数与不可逆确认态一起清掉，避免重置后还残留倒计时
   YP.unsaved = 0; ypArmClear();
   // 一键毕业：停定时器并清空阶段与汇总，避免重开面板残留进度

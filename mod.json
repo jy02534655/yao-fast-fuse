@@ -4,12 +4,12 @@
     "zh": "自动炼妖 · 炼妖壶方案",
     "en": "Auto Fusion · Demon Urn Planner"
   },
-  "version": "2.10.1",
+  "version": "2.11.5",
   "api": 3,
   "author": "local",
   "description": {
-    "zh": "给炼妖壶加一个四步方案面板（Ctrl+Y）：粘贴装备文本定目标，对比炼妖与批命直写的代价，自动选材、批量炼妖与分批写入；过程可暂停、停止、导出诊断，结果页给试穿判断与入器预览。画押默认锁「补回来最难」的词条（所需档位的残页最少），可在方案页改选或选不画押，选项里显示朱批 / 普通张数。只调用游戏本身的消耗与随机规则，不改存档格式。用法与版本历史见 mod 文件夹的 docs/。",
-    "en": "Demon Urn planner (Ctrl+Y): paste item text for targets, compare fusion vs. ledger writing, auto-pick materials, batch-fuse or batch-write; pause, stop or export diagnostics. The lock default protects the affix hardest to restore; you can pick or skip it. Uses only the game's RNG. Docs in docs/."
+    "zh": "给炼妖壶加一个四步方案面板（Ctrl+Y）：粘贴装备文本定目标，对比炼妖与批命直写的代价，自动选材、批量炼妖与分批写入；过程可暂停、停止、导出诊断，结果页给试穿判断与入器预览。画押默认锁「补回来最难」的词条（所需档位的残页最少），可在方案页改选或选不画押，选项里显示朱批 / 普通张数。只调用游戏本身的消耗与随机规则，不改存档格式。用法见 mod 文件夹的 README.md。",
+    "en": "Demon Urn planner (Ctrl+Y): paste item text for targets, compare fusion vs. ledger writing, auto-pick materials, batch-fuse or batch-write; pause, stop or export diagnostics. The lock default protects the affix hardest to restore; you can pick or skip it. Uses only the game's RNG. See README.md for quick usage."
   },
   "lateScripts": [
     "late.js"

@@ -7,10 +7,40 @@
          森罗殿饕餮（50%/次，5 次保底）。
    ============================================================ */
 
-// 带某条鸣的魂：壶里已有就不需要再刷
+// 资源目标：四条鸣作为连续夺魂步骤，整体至少 90% 全部成功
+const YP_MI_SOUL_TARGET = .9;
+// 单条鸣至少需要多少只可用魂，才能让该条成功率达到目标
+function ypMiSoulNeed(k) {
+  // 当前底子已经拥有这条鸣：不再需要准备魂
+  const self = ypBase();
+  if (self && ypHit(self, k, YP.onlyHi)) return 0;
+  // 游戏实际夺魂概率优先，缺少官方函数时沿用毕业体检的 25% 兜底
+  const p = typeof ypStealP === 'function' ? Math.max(.01, Math.min(1, ypStealP())) : .25;
+  // 只统计当前底子仍缺的鸣；已夺魂成功的目标不再重复备魂
+  const base = self;
+  // 待夺魂条数：没有底子时按全部目标鸣计算
+  const n = Math.max(1, ypT().filter(x => ypIsMing(x) && (!base || !ypHit(base, x, YP.onlyHi))).length);
+  // 整体成功率 = 每条成功率^n ≥ 0.9，因此每条允许失败 q 满足 (1-q)^n=0.9
+  const allowedFail = 1 - Math.pow(YP_MI_SOUL_TARGET, 1 / n);
+  // 1-p 的幂次降到 q 以下即可；向上取整保证整体成功率不低于 90%
+  return Math.max(1, Math.ceil(Math.log(allowedFail) / Math.log(1 - p)));
+}
+// 带某条鸣且未受保护的魂数量；收藏 / 画押 / 誓约与毕业夺魂口径一致，不计入资源
+function ypMiSoulCount(k) {
+  // 壶缺失时为 0
+  if (!A || !A.yao || !Array.isArray(A.yao.pot)) return 0;
+  // 逐只统计可用魂
+  return A.yao.pot.filter(s => ypIsSoul(s) && !s.bind && !s.keep && !s.lock && s.sk && s.sk.some(x => x.k === k)).length;
+}
+// 某条鸣还需刷多少只：达到整体 90% 目标后停止
+function ypMiSoulShort(k) {
+  // 现有数量与目标数量之差
+  return Math.max(0, ypMiSoulNeed(k) - ypMiSoulCount(k));
+}
+// 兼容旧调用：仍有可用魂但未达到数量时，不再视为“已凑齐”
 function ypMiHasSoul(k) {
-  // 壶里逐只找
-  return !!(A && A.yao && Array.isArray(A.yao.pot) && A.yao.pot.some(s => ypIsSoul(s) && s.sk && s.sk.some(x => x.k === k)));
+  // 至少达到本次高成功率资源目标
+  return ypMiSoulShort(k) === 0;
 }
 // 页家族对应的中文
 function ypMiFamName(fam) {
@@ -91,8 +121,10 @@ function ypMiPlan() {
   const g = ypMiLack();
   // 缺页（诀会展开成诀页 + 术页，按两档分别算）
   const pageShort = ypPageShort(g.lack);
-  // 缺带鸣的魂（鸣没有残页，只能靠魂夺魂）
-  const mingNeed = g.lack.filter(k => ypIsMing(k) && !ypMiHasSoul(k));
+  // 缺带鸣的魂：数量必须足以让剩余鸣的整体夺魂成功率达到 90%
+  const mingNeed = g.lack.filter(k => ypIsMing(k) && ypMiSoulShort(k) > 0);
+  // 每条鸣的现有 / 目标 / 还差数量，供界面明确展示
+  const soulRows = g.lack.filter(k => ypIsMing(k)).map(k => ({ k, have: ypMiSoulCount(k), need: ypMiSoulNeed(k), short: ypMiSoulShort(k) }));
   // 缺页家族
   const pageFams = [];
   // 逐项拆家族
@@ -117,12 +149,14 @@ function ypMiPlan() {
     // 王庭 / 誓约等没有安全自动路线
     else manual.push(k);
   }
-  // 预计尝试上限，防止空转：页每次首领掉 1 张本区随机秘技页（按 20 次容错）、神兽 48 次、终焉 5 次 / 只、饕餮 6 次
-  const cap = Math.max(8, pageShort.length * 20 + myth.length * 48 + ultra.length * 5 + core.length * 6);
+  // 尝试上限按每只鸣还差的魂数放大；神兽每次 8% 按 48 次保底 + 容错，终焉按 8 次 / 只，饕餮按 10 次 / 只
+  const soulRuns = it => Math.max(1, ypMiSoulShort(it.k)) * (it.src === 'myth' ? 48 : it.src === 'ultra' ? 8 : 10);
+  // 各来源的总尝试预算
+  const cap = Math.max(8, pageShort.length * 20 + myth.reduce((n, it) => n + soulRuns(it), 0) + ultra.reduce((n, it) => n + soulRuns(it), 0) + core.reduce((n, it) => n + soulRuns(it), 0));
   // 可自动刷的条目数
   const farmN = pageShort.length + myth.length + ultra.length + core.length;
   // 返回
-  return { T: g.T, base: g.base, lack: g.lack, pageShort, mingNeed, pageFams, myth, ultra, core, manual, cap, farmN };
+  return { T: g.T, base: g.base, lack: g.lack, pageShort, mingNeed, soulRows, pageFams, myth, ultra, core, manual, cap, farmN };
 }
 // 官方钥匙单价：优先读游戏函数，其次读熔炉平衡表，兜底 3
 function ypMiKeyCost() {
@@ -204,8 +238,8 @@ function ypMiStatus(txt) {
   YP.note = txt;
   // 颜色
   YP.noteKind = 'good';
-  // 面板开着就立刻重画，避免状态停在上一条
-  if (YP.open) ypRender();
+  // 面板开着或已收成浮层时立刻重画，避免状态停在上一条
+  if (YP.open || M.mini) ypRender();
 }
 // 排下一拍：全流程只有这一个定时器
 function ypMiSchedule(ms) {
@@ -235,12 +269,14 @@ function ypMiTick() {
   }
   // 一键毕业在消耗资源：等它结束
   if (YP.grad.on) { ypMiStatus('一键毕业进行中，等它结束再补'); ypMiSchedule(30000); return; }
+  // 普通炼妖 / 批命写入也会改壶：等当前段停下，避免底子 id 与材料同时变化
+  if (YP.running || YP.bw > 0) { ypMiStatus('普通炼妖 / 批命写入进行中，等它暂停或结束再补'); ypMiSchedule(8000); return; }
   // 终焉循环（可能是本流程启动的）
   if (YP.ultra.on) {
     // 每拍都重算，凑齐立刻收
     const p0 = ypMiPlan();
     // 已无缺口
-    if (!p0.farmN) { ypMiStop(p0.manual.length ? ('剩下的秘技没有自动路线：' + p0.manual.map(ypKn).join('、')) : '秘技已凑齐', !p0.manual.length); return; }
+    if (!p0.farmN) { ypMiStop(p0.manual.length ? ('剩下的秘技没有自动路线：' + p0.manual.map(ypKn).join('、')) : '秘技页与夺魂魂资源已备齐，回一键毕业写入 / 夺魂', !p0.manual.length); return; }
     // 等待终焉打完
     ypMiStatus(`终焉自动循环中：${YP.ultra.state || '进行中'}`);
     ypMiSchedule(8000);
@@ -258,8 +294,8 @@ function ypMiTick() {
   ypMiCloseModal();
   // 重算缺口
   const p = ypMiPlan();
-  // 全齐
-  if (!p.farmN) { ypMiStop(p.manual.length ? ('剩下的秘技没有自动路线：' + p.manual.map(ypKn).join('、')) : '秘技已凑齐', !p.manual.length); return; }
+  // 自动路线所需的页和魂已备齐，但尚未批命 / 夺魂，不能说成秘技已经拿到
+  if (!p.farmN) { ypMiStop(p.manual.length ? ('剩下的秘技没有自动路线：' + p.manual.map(ypKn).join('、')) : '秘技页与夺魂魂资源已备齐，回一键毕业写入 / 夺魂', !p.manual.length); return; }
   // 次数上限：防空转，并说清先检查什么
   if (M.runs >= M.cap) { ypMiStop(`已尝试 ${M.runs} 次仍未凑齐：先检查①秘境最高层是否够 ②队伍能否稳定击杀 ③秘境钥匙是否充足；调整后再点「一键凑秘技」`); return; }
   // 1) 秘技页
@@ -381,8 +417,10 @@ function ypMiRunUltra(p) {
   const M = YP.mi;
   // 没有入口
   if (typeof ypUltraStart !== 'function') { ypMiStop('这个版本没有终焉自动循环'); return; }
-  // 记下用户原来的轮数，结束后恢复
+  // 记下用户原来的轮数与失败策略，结束后恢复
   if (M.ultraCount === null || M.ultraCount === undefined) M.ultraCount = YP.ultra.count;
+  // 只在首次接管时保存失败策略，避免重复进入时把临时 true 当成用户设置
+  if (M.ultraContFail === null || M.ultraContFail === undefined) M.ultraContFail = !!YP.ultra.contFail;
   // 本流程让终焉持续跑，凑齐再叫停
   YP.ultra.count = 0;
   // 失败也继续，避免一局失败就断
@@ -399,8 +437,9 @@ function ypMiRunUltra(p) {
   M.busyClose = false;
   // 没启动起来
   if (!YP.ultra.on) {
-    // 恢复轮数
-    if (M.ultraCount !== null) { YP.ultra.count = M.ultraCount; M.ultraCount = null; }
+    // 恢复轮数与失败策略
+    if (M.ultraCount !== null && M.ultraCount !== undefined) { YP.ultra.count = M.ultraCount; M.ultraCount = null; }
+    if (M.ultraContFail !== null && M.ultraContFail !== undefined) { YP.ultra.contFail = M.ultraContFail; M.ultraContFail = null; }
     // 复位
     M.startedUltra = false;
     // 停
@@ -416,22 +455,52 @@ function ypMiRunUltra(p) {
 function ypMiStart() {
   // 状态
   const M = YP.mi;
-  // 已在跑：不重复注册
-  if (M.on) { M.status = '已在自动凑秘技中'; if (YP.open) ypRender(); return; }
+  // 已在跑：正常情况下不重复注册；若 on=true 却没有定时器，说明上一次异常退出留下僵死锁，允许本次点击接管重启
+  if (M.on) {
+    // 有下一拍定时器：只是重复点击，给出状态即可
+    if (M.timer) { M.status = '已在自动凑秘技中'; YP.note = M.status; YP.noteKind = 'good'; if (YP.open || M.mini) ypRender(); return; }
+    // 没有定时器：先清旧运行态与临时设置，下面按一次全新启动处理
+    ypMiStop('检测到流程已中断，重新启动');
+    M.on = false;
+  }
+  // 普通炼妖 / 批命写入正在运行：不新增副本流程，避免两套动作同时改壶
+  if (YP.running || YP.bw > 0) {
+    // 给出可见提示；不停止用户当前的普通流程
+    YP.note = '普通炼妖或批命写入仍在运行：请先暂停 / 停止，再开始自动凑秘技';
+    // 警告色
+    YP.noteKind = 'warn';
+    // 面板开着时立即重画
+    if (YP.open) ypRender();
+    // 结束本次启动
+    return;
+  }
+  // 每次主动点击都清除旧报告，避免“再试一次”仍显示上一次失败原因
+  M.report = null;
+  // 新流程尚无未读结束报告
+  M.reportSeen = false;
   // 缺口
   const p = ypMiPlan();
   // 没选秘技目标
   if (!p.T.length) { YP.note = '没有选秘技目标：先去「1 目标」勾选要补的秘技（缺十三 / 何时等），再回来点「一键凑秘技」'; YP.noteKind = 'warn'; if (YP.open) ypRender(); return; }
-  // 没底子：先选底子，否则凑到资源也没地方写
-  if (!p.base) { YP.note = '还没选底子：先在「底子」下拉或「从收藏中选择」指定一只主灵，再点「一键凑秘技」'; YP.noteKind = 'warn'; if (YP.open) ypRender(); return; }
-  // 一键毕业正在跑：先别抢资源
-  if (YP.grad.on) { YP.note = '一键毕业正在跑，等它结束或先暂停毕业，再点「一键凑秘技」'; YP.noteKind = 'warn'; if (YP.open) ypRender(); return; }
+  // 没底子：先选底子，否则凑到资源也没地方写；主动点击必须给出可见反馈
+  if (!p.base) {
+    // 明确说明毕业后旧底子已消耗时该怎么办
+    YP.note = '还没选底子：请在「2 方案」的「底子」下拉或「从收藏中选择」指定一只未绑定的普通妖灵。刚毕业 / 入器的底子已消耗，需要重新选下一只；仅收集魂时也必须先有当前底子作为进度依据';
+    YP.noteKind = 'warn';
+    // 回到方案页，确保用户能看到底子选择器
+    YP.step = 2;
+    // 重绘
+    if (YP.open) ypRender();
+    return;
+  }
+  // 一键毕业正在跑：先别抢资源，并回到过程页让玩家看到毕业状态
+  if (YP.grad.on) { YP.note = '一键毕业正在跑，等它结束或先暂停毕业，再点「一键凑秘技」'; YP.noteKind = 'warn'; YP.step = 3; if (YP.open) ypRender(); return; }
   // 终焉循环正在跑，但缺口里没有终焉鸣：先让终焉停，避免两条自动流程互相等
   if (YP.ultra.on && !p.ultra.length) { YP.note = '终焉循环正在跑；先点浮动条「打完退出」或「马上退出」，等它结束后再一键凑秘技'; YP.noteKind = 'warn'; if (YP.open) ypRender(); return; }
-  // 没有可自动补的
+  // 没有可自动补的：仍由点击进入并解释，不能用禁用按钮吞掉反馈
   if (!p.farmN) {
-    // 说明是已齐还是只能手动
-    YP.note = p.manual.length ? ('缺的秘技没有自动路线：' + p.manual.map(ypKn).join('、')) : '秘技资源已齐：回方案页点「下一步：执行」';
+    // 说明是已齐还是只能手动；没有缺页 / 缺魂但仍有 lack 时，通常是已有魂但数量达到 90% 目标，或只能手动
+    YP.note = p.manual.length ? ('缺的秘技没有自动路线：' + p.manual.map(ypKn).join('、')) : (p.lack.length ? '当前缺口已有足够魂 / 页面，无需继续刷；回一键毕业执行写入 / 夺魂。若按钮无反应，请导出诊断查看 mi 状态' : '秘技页与夺魂魂资源已备齐：回一键毕业执行写入 / 夺魂，资源齐不代表秘技已经获得');
     // 颜色
     YP.noteKind = p.manual.length ? 'warn' : 'good';
     // 重画
@@ -442,14 +511,16 @@ function ypMiStart() {
   // 清旧定时器（重复开始也不会叠加）
   if (M.timer) { clearTimeout(M.timer); M.timer = 0; }
   // 初始化
-  M.on = true; M.startAt = Date.now(); M.runs = 0; M.cap = p.cap; M.mode = ''; M.status = '准备';
+  M.on = true; M.mini = false; M.startAt = Date.now(); M.runs = 0; M.cap = p.cap; M.mode = ''; M.status = '准备';
   // 记下本次工作的底子：中途被销毁 / 被吃掉 / 被换掉时立即停
   M.baseId = (p.base && p.base.id) || '';
-  M.report = null; M.yinAuto = null; M.riftAuto = null; M.riftBuy = null; M.ultraCount = null; M.startedUltra = false;
+  M.report = null; M.yinAuto = null; M.riftAuto = null; M.riftBuy = null; M.startedUltra = false;
   // 本次自动买钥匙额度重置：最多 10 把 / 30 余烬之魂
   M.buyKeys = 0; M.buySouls = 0; M.buyCap = 10; M.buySoulCap = 30;
-  // 提示
-  YP.note = `开始自动凑秘技：${p.farmN} 项缺口，预计上限 ${p.cap} 次；只补秘技，不动普通残页 / 魂玉${p.myth.length ? '；缺钥匙会按官方价自动购买（单次上限 10 把 / 30 余烬之魂）' : ''}；凑到带鸣的魂只提示，不自动夺魂`;
+  // 魂数量目标摘要
+  const soulTx = p.soulRows.length ? `；鸣魂按剩余鸣整体 ${Math.round(YP_MI_SOUL_TARGET * 100)}% 准备：${p.soulRows.map(x => `${ypKn(x.k)} ${x.have}/${x.need}${x.short ? `（还差 ${x.short}）` : ''}`).join('、')}` : '';
+  // 提示：资源齐不代表已经夺魂或写好秘技
+  YP.note = `开始自动凑秘技：${p.farmN} 项缺口，预计上限 ${p.cap} 次；只补秘技页和未受保护的鸣魂，不自动夺魂${soulTx}${p.myth.length ? '；缺钥匙会按官方价自动购买（单次上限 10 把 / 30 余烬之魂）' : ''}`;
   // 颜色
   YP.noteKind = 'good';
   // 重画
@@ -463,6 +534,9 @@ function ypMiStop(reason, met, quiet) {
   const M = YP.mi;
   // 先清定时器（唯一清理点之一）
   if (M.timer) { clearTimeout(M.timer); M.timer = 0; }
+  // 即使流程未进入运行态，也要恢复已经临时修改的轮数与失败策略
+  if (M.ultraCount !== null && M.ultraCount !== undefined) { YP.ultra.count = M.ultraCount; M.ultraCount = null; }
+  if (M.ultraContFail !== null && M.ultraContFail !== undefined) { YP.ultra.contFail = M.ultraContFail; M.ultraContFail = null; }
   // 没在跑也没报告
   if (!M.on && !M.report) return;
   // 时长
@@ -471,12 +545,12 @@ function ypMiStop(reason, met, quiet) {
   ypMiRestoreAuto();
   // 本流程启动的终焉循环：打完当前局后停
   if (M.startedUltra && typeof YP.ultra === 'object' && YP.ultra.on && typeof ypUltraStop === 'function') ypUltraStop('秘技凑齐流程结束');
-  // 恢复终焉轮数
-  if (M.ultraCount !== null && M.ultraCount !== undefined) { YP.ultra.count = M.ultraCount; M.ultraCount = null; }
   // 关运行态
   M.on = false; M.busyClose = false; M.mode = ''; M.startedUltra = false;
-  // 报告
+  // 报告：标记为未读，展开浮层后仍保留内容供查看
   M.report = { reason: reason || '', met: !!met, ms, runs: M.runs, buyKeys: M.buyKeys, buySouls: M.buySouls };
+  // 新结束报告尚未被玩家展开查看
+  M.reportSeen = false;
   // 自动买钥匙的汇总（买过才显示）
   const buyTx = M.buyKeys ? `；自动买钥匙 ${M.buyKeys} 把 / ${M.buySouls} 余烬之魂` : '';
   // 状态
@@ -487,6 +561,6 @@ function ypMiStop(reason, met, quiet) {
     : `自动凑秘技结束：${M.status}；共 ${M.runs} 次${buyTx}`;
   // 颜色
   YP.noteKind = met ? 'good' : 'warn';
-  // 面板开着才重画（关面板触发的停止不要递归重画）
-  if (!quiet && YP.open) ypRender();
+  // 面板开着或浮层仍在时重画；quiet 用于关闭流程内部，避免递归
+  if (!quiet && (YP.open || M.mini)) ypRender();
 }

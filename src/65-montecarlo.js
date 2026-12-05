@@ -206,8 +206,8 @@ function ypVirtHit(pool, lock, sp, kind, apt, g, T, spReq) {
   }
   // 品阶
   if (YP.kindMin >= 0 && kind < YP.kindMin) return false;
-  // 资质：只查目标词条对应维度
-  if (!ypAptGate(null, apt)) return false;
+  // 虚拟成品的资质与成长使用同一套门槛
+  if (!ypQualityOk({ apt, g }, apt)) return false;
   // 通过
   return true;
 }

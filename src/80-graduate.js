@@ -220,6 +220,9 @@ function ypBaseGradRating(s) {
   if (p.foreignMi.length) return { ok: false, hard: true, tier: 70, miss: p.foreignMi.length, hit, reason: `有未选秘技：${p.foreignMi.map(ypKn).join('、')}`, plan: p };
   // 任何未选灵技都不能由一键毕业保证移除，开跑前要求换干净底子或加入目标
   if (p.foreignLing.length) return { ok: false, hard: true, tier: 60, miss: p.foreignLing.length, hit, reason: `有未选灵技：${p.foreignLing.map(ypKn).join('、')}`, plan: p };
+  // 一键毕业不会改变成长 / 资质：不满足成品品质线时不能标为“可直接毕业”
+  const quality = ypQualityMissing(s);
+  if (quality.length) return { ok: false, hard: true, tier: 50, miss: quality.length, hit, reason: `品质未达成品要求：${ypQualityText(s)}`, quality, plan: p };
   // 可直接执行：还需要补的灵技越少越好，已在底子上的鸣次之
   const residualNote = '';
   const missLing = p.ling.filter(k => !(s.sk || []).some(x => x.k === k)).length;
@@ -399,6 +402,9 @@ function ypGradReady(base0) {
   if (plan.foreignLing.length) add({ id: 'foreignling', phase: 'ling', hard: true, title: `底子有 ${plan.foreignLing.length} 条未选灵技：${plan.foreignLing.map(ypKn).join('、')}`, detail: '后续升级不会删除它们，批命顶掉哪条也是随机的。请换一只只带目标灵技的底子；若这些词条确实要保留，就把它们加入目标', keys: plan.foreignLing });
   // 目标里没有基础灵技时，不强制补满 12 条；只有完全没有目标才拦截
   if (!plan.ling.length && !plan.qi && !plan.mings.length && !plan.unsupported.length) add({ id: 'ling0', phase: 'ling', hard: true, title: '没有可执行的目标', detail: '去「1 目标」勾选要写的灵技、契或鸣' });
+  // 品质不会被写词条 / 升高级 / 夺魂改变：开跑前直接拦截，避免投入资源后才发现不能入器
+  const qualityMissing = ypQualityMissing(base);
+  if (qualityMissing.length) add({ id: 'quality', phase: 'imbue', hard: true, title: `当前底子品质未达成品要求：${ypQualityText(base)}`, detail: '批命、升高级、夺魂和入器都不会提高成长 / 资质。请换一只达标的底子，或先通过普通炼妖 / 三只定向合成提升品质，再重新启动毕业。资质检查所有已填下限的维度；成长需勾选“成品达标才收尾 / 入器”', key: 'quality' });
   // 还缺的灵技（身上没有）
   const missLing = plan.ling.filter(k => !base.sk.some(x => x.k === k));
   // 还缺且一张普通残页都没有的灵技
@@ -1289,7 +1295,7 @@ function ypGradResultCurrent() {
   return !!(G && G.result && G.phase === 'done');
 }
 // 目标 / 底子变化时作废尚未结束的毕业会话：只停流程，不自动消耗资源，也不删除已有进度
-function ypGradCancelForConfig() {
+function ypGradCancelForConfig(reason) {
   // 读取毕业状态
   const G = YP.grad;
   // 没有运行或暂停中的会话时无需处理
@@ -1301,9 +1307,9 @@ function ypGradCancelForConfig() {
   // 退出运行与暂停态，旧 G.ling / G.mings / G.targetKeys 不再允许直接续跑
   G.on = false; G.paused = false; G.phase = ''; G.pauseWhy = '';
   // 记录作废原因，供诊断与界面提示
-  G.stop = '目标或底子已修改，旧毕业计划已作废';
+  G.stop = reason || '目标或底子已修改，旧毕业计划已作废';
   // 明确告诉用户需要重新启动；当前底子与已写词条都会保留
-  YP.note = '目标或底子已修改，原毕业计划已停止；确认当前配置后请重新点「下一步：执行」';
+  YP.note = `${G.stop}；确认当前配置后请重新点「下一步：执行」`;
   YP.noteKind = 'warn';
 }
 // 作废旧毕业结果的页面归属：不删除快照，避免诊断丢失，但不能与新一轮普通结果混显
@@ -1666,6 +1672,9 @@ function ypGradImbue(G, base) {
   if (extraMi.length) miss.push(`存在未选秘技 ${extraMi.map(k => ypKn(k)).join('、')}`);
   // 有未选灵技同样不入器
   if (extraLing.length) miss.push(`存在未选灵技 ${extraLing.map(k => ypKn(k)).join('、')}`);
+  // 入器前再次检查品质，防止面板外换了底子或配置后沿用旧计划
+  const qualityText = ypQualityText(base);
+  if (qualityText) miss.push(`品质未达要求（${qualityText}）`);
   // 有缺口就停止；缺鸣时明确提示底子已保留、补魂后能重跑
   if (miss.length) { ypGradFinish(`入器前复核未通过：${miss.join('；')}；已停止（底子未入器）${missMing.length ? '；已保留底子，补魂后可重跑' : ''}`); return false; }
   // 魂玉需求

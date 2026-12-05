@@ -216,7 +216,7 @@ function ypPotHas(k) {
   // 逐只
   return A.yao.pot.some(s => s.sk && s.sk.some(x => x.k === k));
 }
-// 一只妖灵不能当炼妖材料的原因码：'' 可用 / soul 魂 / keep 收藏 / bind 誓约 / lock 画押 / kind 品阶 / apt 资质 / grow 成长 / race 种族·五行
+// 一只妖灵不能当炼妖材料的原因码：'' 可用 / soul 魂 / keep 收藏 / bind 誓约 / lock 画押 / kind 品阶 / grow 成长 / race 种族·五行；资质不是材料排除条件
 function ypMatWhy(s, c) {
   // 空
   if (!s) return 'none';
@@ -230,9 +230,8 @@ function ypMatWhy(s, c) {
   if (ypIsSoul(s)) return 'soul';
   // 品阶
   if ((c ? c.kindMin : YP.kindMin) >= 0 && s.kind < (c ? c.kindMin : YP.kindMin)) return 'kind';
-  // 资质：只查目标词条对应的维度
-  if (!ypAptGate(s, null, c)) return 'apt';
-  // 成长硬门槛
+  // 资质只约束最终成品与选材排序，不要求材料自身先达标
+  // 材料成长硬门槛
   if ((c ? c.gHard : YP.gHard) && !ypGrowthOk(s, c)) return 'grow';
   // 种族 / 五行过滤
   if (!ypRaceOk(s, c)) return 'race';
@@ -316,8 +315,6 @@ function ypSelfWhy(base) {
     if (!ypRaceOk(s)) { c.race++; continue; }
     // 品阶
     if (YP.kindMin >= 0 && s.kind < YP.kindMin) { c.kind++; continue; }
-    // 资质
-    if (!ypAptGate(s)) { c.apt++; continue; }
     // 魂
     if (!YP.allowSoul && typeof ypIsSoul === 'function' && ypIsSoul(s)) { c.soul++; continue; }
     // 成长
@@ -327,7 +324,6 @@ function ypSelfWhy(base) {
   const out = [];
   if (c.race) out.push(`种族 / 五行过滤 ${c.race} 只`);
   if (c.kind) out.push(`品阶 ${c.kind} 只`);
-  if (c.apt) out.push(`资质 ${c.apt} 只`);
   if (c.soul) out.push(`魂 ${c.soul} 只`);
   if (c.grow) out.push(`成长 ${c.grow} 只`);
   // 没有可用的
@@ -347,7 +343,7 @@ function ypSelfKey() {
   const pg = ypPagesSig();
   // 拼起来
   return [ypPotSig(), ypTargetSig(YP.targets, YP.onlyHi, YP.loSet, YP.hiSet), bid, apt, race,
-    YP.kindMin, YP.gMin, YP.gHard ? 1 : 0, YP.allowSoul ? 1 : 0, YP.scoreMode, YP.allowCoverLoss ? 1 : 0, YP.mateId || '', pg].join('|');
+    YP.kindMin, YP.gMin, YP.gHard ? 1 : 0, YP.growDone ? 1 : 0, YP.allowSoul ? 1 : 0, YP.scoreMode, YP.allowCoverLoss ? 1 : 0, YP.mateId || '', pg].join('|');
 }
 // 开跑前自检：只读计算，不修改任何状态（第 5 类不走 ypBookRatchet，避免每次渲染都模拟）
 function ypSelfQuick() {
@@ -435,8 +431,9 @@ function ypSelfQuick() {
   if (short.length) issues.push({ id: 'pageshort', level: 'block', pageShort: short, text: `残页总量不足：${ypPageShortText(short)}` });
   // 缺的每一条都有残页（任意档；不够档位的由第 1 类提示降档）→ 批命可写，不阻断（诀看 jt+js 来源）
   const writable = miss.length > 0 && miss.every(k => ypKeyHasPage(k));
-  // 只有「确实缺词条」时才判断死路；词条齐但门槛不满足属于「继续炼去赌门槛」，不拦
-  if (cov.base && miss.length > 0 && !writable && !ypBestMate(ypBestCfg(cov.base)) && !ypProgressMate(ypProgCfg(cov.base))) {
+  // 缺词条且不能批命时检查材料；词条齐但品质未达也必须确认有可用于继续优化的双亲
+  const qualityNeed = cov.base && ypQualityMissing(cov.base).length > 0;
+  if (cov.base && (miss.length > 0 || qualityNeed) && (miss.length === 0 || !writable) && !ypBestMate(ypBestCfg(cov.base)) && !ypProgressMate(ypProgCfg(cov.base))) {
     issues.push({ id: 'nomate', level: 'block', text: '没有可用材料：' + ypSelfWhy(cov.base) });
   }
   // 写缓存

@@ -651,8 +651,8 @@ function ypMatch(s, onlyHi, spReq) {
   for (const k of ypT()) if (!ypHit(s, k, onlyHi)) return false;
   // 品阶要求
   if (YP.kindMin >= 0 && s.kind < YP.kindMin) return false;
-  // 资质要求：只看目标词条对应的维度
-  if (!ypAptGate(s)) return false;
+  // 成品品质：所有已填资质维度 + 可选的成品成长线
+  if (!ypQualityOk(s)) return false;
   // 全部满足
   return true;
 }
@@ -785,21 +785,68 @@ function ypAptDims(keys) {
   // 返回
   return set;
 }
-// 资质门槛：s 或给定的资质数组；只查目标词条对应的维度
-function ypAptGate(s, apt, c) {
-  // 资质数组
-  const a = apt || (s && s.apt) || null;
-  // 没数据就不拦
-  if (!a) return true;
-  // 资质下限
-  const lim = c ? c.aptMin : YP.aptMin;
-  // 逐个维度
-  for (const i of ypAptDims(ypT(c))) {
-    // 这个维度设了下限且不达标
-    if (lim[i] && !(a[i] >= lim[i])) return false;
+// 品质门槛使用的成长线：成长建议线与成品收尾线共用同一个数值输入
+function ypQualityGMin(c) {
+  // 显式配置有合法值时优先，否则回退全局，兼容只传部分字段的调用方
+  const v = c && Number.isFinite(+c.gMin) ? +c.gMin : YP.gMin;
+  // 下限夹到非负
+  return Math.max(0, Number(v) || 0);
+}
+// 成品成长硬条件是否启用：勾选“成品达标才收尾”且成长线大于 0
+function ypGrowDoneOn(c) {
+  // 显式布尔值优先；缺字段时回退全局开关，避免旧配置对象意外绕过
+  const on = c && typeof c.growDone === 'boolean' ? c.growDone : YP.growDone;
+  // 开关与下限同时有效才拦截
+  return !!on && ypQualityGMin(c) > 0;
+}
+// 列出当前对象未达到的品质项：资质检查所有已填下限的维度，成长只在 growDone 开启时检查
+function ypQualityMissing(s, apt0, c) {
+  // 没有对象时由调用方单独处理，这里不伪造品质缺口
+  if (!s && !Array.isArray(apt0)) return [];
+  // 资质数组优先使用显式传入值，兼容虚拟炼妖结果
+  const apt = Array.isArray(apt0) ? apt0 : (s && s.apt);
+  // 资质下限配置；显式配置缺 aptMin 时回退全局，兼容只改成长字段的旧测试桩
+  const lim = c && Array.isArray(c.aptMin) ? c.aptMin : YP.aptMin;
+  // 缺口列表
+  const out = [];
+  // 三个维度逐一检查：填了哪维就检查哪维，不再受目标词条类别限制
+  for (let i = 0; i < 3; i++) {
+    // 0 / 空值表示该维不限；没有资质数据时保持兼容，不凭空拦截
+    if (lim[i] > 0 && Array.isArray(apt) && !(Number(apt[i]) >= lim[i])) {
+      // 记录当前值与下限，供界面显示具体差值
+      out.push({ type: 'apt', i, now: Number(apt[i]) || 0, min: lim[i] });
+    }
   }
-  // 通过
-  return true;
+  // 成长线：只有明确作为成品门槛时才检查
+  if (ypGrowDoneOn(c)) {
+    // 当前成长；缺失按 0 处理，开启门槛后不能放过无数据对象
+    const g = Number(s && s.g) || 0;
+    // 下限
+    const min = ypQualityGMin(c);
+    // 低于线就记录
+    if (g + 1e-9 < min) out.push({ type: 'g', i: -1, now: g, min });
+  }
+  // 返回全部缺口
+  return out;
+}
+// 品质是否满足当前成品要求
+function ypQualityOk(s, apt0, c) {
+  // 没有缺口即通过
+  return ypQualityMissing(s, apt0, c).length === 0;
+}
+// 品质缺口的人类可读说明
+function ypQualityText(s, apt0, c) {
+  // 维度名称
+  const nm = ['攻资', '御资', '灵资'];
+  // 把每项缺口拼成“攻资 1180/1300”
+  return ypQualityMissing(s, apt0, c).map(x => x.type === 'apt'
+    ? `${nm[x.i]} ${Math.round(x.now)}/${x.min}`
+    : `成长 ${x.now.toFixed(3)}/${x.min.toFixed(2)}`).join('；');
+}
+// 资质门槛：保留原函数名，供炼妖、合成和测试统一调用
+function ypAptGate(s, apt, c) {
+  // 只检查资质，不混入成长
+  return ypQualityMissing(s, apt, c).every(x => x.type !== 'apt');
 }
 // 选型参考 ilvl：只比较相对高低，与宿主无关（yaoLine 里 ilvl 只做整体缩放，不改排序）
 // 版本假设：2.8.x 用 100 做参照；游戏若改公式，只需要看相对排序是否仍成立

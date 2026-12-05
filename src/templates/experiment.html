@@ -109,7 +109,7 @@
       <button class="btn" data-yp="cont" ${ypCanContinue() ? '' : 'disabled'}>以此结果继续炼</button>
       <button class="btn" data-yp="keep" ${(!res || !yaoFind(res.child.id)) ? 'disabled title="还没有可收藏的产出"' : ''}>收藏产出</button>
       <button class="btn" data-yp="yaopen" title="去炼妖壶 → 壶中 → 筛选「收藏」找产物">打开炼妖壶</button>
-      <button class="btn ${YP.confirm && YP.confirm.act === 'imbue' ? 'danger' : ''}" data-yp="imbue" data-yp-confirm="imbue" ${(!res || !ypHosts().length || (YP.confirm && YP.confirm.act === 'imbue' && ypArmLeft())) ? 'disabled' : ''}>${YP.confirm && YP.confirm.act === 'imbue' ? (ypArmLeft() ? `确认（${ypArmLeft()}s）` : '点击确认入器') : '入器'}</button>
+      <button class="btn ${YP.confirm && YP.confirm.act === 'imbue' ? 'danger' : ''}" data-yp="imbue" data-yp-confirm="imbue" ${(!res || !ypHosts().length || imbueQualityBad || (YP.confirm && YP.confirm.act === 'imbue' && ypArmLeft())) ? 'disabled' : ''}${imbueTip ? ` title="${ypEsc(imbueTip)}"` : ''}>${YP.confirm && YP.confirm.act === 'imbue' ? (ypArmLeft() ? `确认（${ypArmLeft()}s）` : '点击确认入器') : '入器'}</button>
       <button class="btn ${YP.confirm && YP.confirm.act === 'synth' ? 'danger' : ''}" data-yp="synth" data-yp-confirm="synth" ${(synBad || (YP.confirm && YP.confirm.act === 'synth' && ypArmLeft())) ? 'disabled' : ''}${synBad ? ` title="${ypEsc(synTip)}"` : ''}>${YP.confirm && YP.confirm.act === 'synth' ? (ypArmLeft() ? `确认（${ypArmLeft()}s）` : '点击确认合成') : '直接合成'}</button>
       <button class="btn" data-yp="diag">保存日志</button>
     </div>

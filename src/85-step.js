@@ -53,6 +53,11 @@ function ypDoSynth() {
   if (!plan.ok) { YP.note = '合成不可行：' + plan.reason; YP.noteKind = 'bad'; ypRender(); return; }
   // 具体组合
   const best = plan.best;
+  // 执行前按当前全局门槛复核期望品质，避免界面缓存或事件绕过合成计划检查
+  const expectedApt = ypSynthApt(best.trio);
+  const expectedG = ypSynthG(best.trio);
+  const qualityText = ypQualityText({ g: expectedG }, expectedApt);
+  if (qualityText || (YP.gHard && YP.gMin > 0 && expectedG < YP.gMin - 1e-9)) { YP.note = `这组三只材料的期望品质未达标：${qualityText || `成长 ${expectedG.toFixed(3)}/${YP.gMin.toFixed(2)}（材料成长硬排除）`}。请换更高资质 / 成长的材料，或降低目标下限`; YP.noteKind = 'bad'; ypRender(); return; }
   // 费用
   const c = typeof yaoSynthCost === 'function' ? yaoSynthCost() : { jade: 20, gold: 0 };
   // 不够
@@ -94,6 +99,9 @@ function ypDoImbue() {
   const host = (YP.hostId && hosts.find(x => x.id === YP.hostId)) || hosts[0];
   // 缺东西
   if (!s || !host) { YP.note = '没有可用的白色宿主装备'; YP.noteKind = 'bad'; ypRender(); return; }
+  // 手动入器同样不能绕过当前成品品质门槛
+  const qualityText = ypQualityText(s);
+  if (qualityText) { YP.note = `入器已拦截：${qualityText}。批命 / 升级 / 夺魂 / 入器不会提高成长或资质，请先炼妖、合成或换一只底子`; YP.noteKind = 'bad'; ypRender(); return; }
   // 执行
   const r = typeof yaoImbue === 'function' ? yaoImbue(s.id, host.id) : { err: '不可用' };
   // 出错

@@ -39,6 +39,8 @@ const TEMPLATE_TEST = path.join(ROOT, 'tools', 'test-template-contract.js');
 const REVIEW_TEST = path.join(ROOT, 'tools', 'test-review-regressions.js');
 // 跨页面用户流程：毕业完成 / 停止 / 下一轮衔接
 const FLOW_TEST = path.join(ROOT, 'tools', 'test-user-flow.js');
+// 成长 / 资质成品门槛与毕业拦截
+const QUALITY_TEST = path.join(ROOT, 'tools', 'test-quality-gate.js');
 
 // 运行环境 / 游戏侧提供的全局名：源码里不声明，但运行时一定存在
 const RUNTIME_GLOBALS = new Set([
@@ -336,7 +338,7 @@ function checkUndefined(src) {
 // 跑回归用例：炼妖批量循环 + 底子入口 + 秘境层数 + 毕业容量
 function checkRegressionTests() {
   // 逐个用例执行
-  [FUSE_TEST, BASE_TEST, RIFT_TEST, GRAD_TEST, PREVIEW_TEST, TEMPLATE_TEST, REVIEW_TEST, FLOW_TEST].forEach(test => {
+  [FUSE_TEST, BASE_TEST, RIFT_TEST, GRAD_TEST, PREVIEW_TEST, TEMPLATE_TEST, REVIEW_TEST, FLOW_TEST, QUALITY_TEST].forEach(test => {
     // 用例缺失说明门禁不完整
     if (!fs.existsSync(test)) return fail(`缺少回归用例 ${path.relative(ROOT, test)}`);
     // 用子进程跑，失败时把输出带出来

@@ -51,7 +51,7 @@ function ypMatOk(s, base, c) {
   if (s.lock) return false;
   // 魂默认不作为炼妖材料：教程里魂是毕业的种子；高级设置里显式开启才会被消耗
   if (!(c ? c.allowSoul : YP.allowSoul) && ypIsSoul(s)) return false;
-  // 成长硬门槛
+  // 材料成长硬门槛；资质是成品期望门槛，不在此淘汰低资质父母
   if ((c ? c.gHard : YP.gHard) && !ypGrowthOk(s, c)) return false;
   // 种族 / 五行过滤
   if (!ypRaceOk(s, c)) return false;
@@ -284,7 +284,7 @@ function ypAllRaceBases() {
 let ypBasesCk = '', ypBasesOut = null;
 // 候选 / 收藏 / 切换建议共用的失效键：壶指纹 + 目标 + 档位 + 选材口径
 function ypBasesKey() {
-  return ypPotSig() + '|' + ypTargetSig(YP.targets, YP.onlyHi, YP.loSet, YP.hiSet) + '|' + (YP.allowCoverLoss ? 1 : 0) + (YP.allowSoul ? 1 : 0) + '|' + YP.scoreMode + '|wx' + YP.wx + '|sp' + (YP.useSp ? YP.sp : '') + '|goal' + YP.spGoal;
+  return ypPotSig() + '|' + ypTargetSig(YP.targets, YP.onlyHi, YP.loSet, YP.hiSet) + '|' + (YP.allowCoverLoss ? 1 : 0) + (YP.allowSoul ? 1 : 0) + '|' + YP.scoreMode + '|apt' + YP.aptMin.join(',') + '|g' + YP.gMin + ':' + (YP.growDone ? 1 : 0) + '|wx' + YP.wx + '|sp' + (YP.useSp ? YP.sp : '') + '|goal' + YP.spGoal;
 }
 // 底子候选：带目标秘技（且无非目标秘技）→ 无秘技 → 带非目标秘技，再比杂技 / 命中 / 数值
 // 放不下全部目标（含底子自带非目标秘技）的底子直接不进候选

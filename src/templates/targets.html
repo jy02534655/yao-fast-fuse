@@ -321,11 +321,12 @@ ${lead}「${ypEsc(yaoName(best.s))}」${favTag}：已带 <b>${best.hit}</b>/${be
       <input class="ypnum ypnum-apt" data-yp="apt" data-i="0" type="number" min="0" step="10" value="${YP.aptMin[0] || ''}" placeholder="攻，如 1300" title="攻击资质下限；0 或留空表示不限">
       <input class="ypnum ypnum-apt" data-yp="apt" data-i="1" type="number" min="0" step="10" value="${YP.aptMin[1] || ''}" placeholder="御，如 1300" title="防御资质下限；0 或留空表示不限">
       <input class="ypnum ypnum-apt" data-yp="apt" data-i="2" type="number" min="0" step="10" value="${YP.aptMin[2] || ''}" placeholder="灵，如 1300" title="灵力资质下限；0 或留空表示不限"></div>
-    <div class="hint">默认三项均为 0（不限），避免没有合适材料时被卡硬门槛。只校验目标词条用到的维度：进攻类看攻资、生存类看御资、其余看灵资。</div>
+    <div class="hint">三项均为 0 / 留空表示不限；填了哪维就检查哪维，不再只看目标词条类别。它是<b>成品门槛</b>：普通炼妖的产物、定向合成结果和一键毕业入器都要达标；选材会优先推荐能把期望值带到线的双亲，而不是先淘汰资质较低的材料。</div>
     <div class="row yp-config-row"><span class="nm">成长 ≥</span>
-      <input class="ypnum ypnum-g" data-yp="gmin" type="number" min="0" max="1.5" step="0.01" value="${YP.gMin}" title="成长建议线，默认 1.10；0 表示不限">
-      <label class="sw"><input type="checkbox" data-yp="ghard"${YP.gHard ? ' checked' : ''}>低于下限直接排除</label></div>
-    <div class="hint">作用于炼妖材料：默认成长建议线 1.10，低于建议线的材料在同等补缺口能力下后排，但不会直接排除；勾选“低于下限直接排除”后才会过滤。毕业底子的有效命中进度仍优先排序。</div>
+      <input class="ypnum ypnum-g" data-yp="gmin" type="number" min="0" max="1.5" step="0.01" value="${YP.gMin}" title="成长线，默认 1.10；0 表示不限">
+      <label class="sw"><input type="checkbox" data-yp="ghard"${YP.gHard ? ' checked' : ''}>材料低于线直接排除</label></div>
+    <div class="row"><label class="sw"><input type="checkbox" data-yp="growdone"${YP.growDone ? ' checked' : ''}>成品成长达标才收尾 / 入器</label></div>
+    <div class="hint">“材料低于线直接排除”只过滤炼妖材料，默认关闭，低成长材料仍可作为提升双亲平均值的另一方。勾选“成品成长达标才收尾 / 入器”后，词条全齐但成长低于 ${YP.gMin.toFixed(2)} 也不会自动结束，一键毕业同样不会入器。毕业的写词条 / 升高级 / 夺魂不会提升成长或资质；要提升品质，请先普通炼妖或使用三只高成长 / 高资质妖灵定向合成。</div>
     <div class="row"><label class="sw"><input type="checkbox" data-yp="usesp"${YP.useSp ? ' checked' : ''}>限制种族（未指定目标成品种族时生效）</label></div>
     ${YP.useSp ? `<div class="row yp-race-row"><span class="nm">材料种族</span><input class="yp-race-q" data-yp="spq" type="search" maxlength="40" value="${ypEsc(YP.spQ)}" placeholder="搜索种族名 / 五行…" aria-label="过滤材料种族"><select class="yp-race-select" data-yp="sp"><option value="">选择种族…</option>${spOpt}</select></div>` : ''}
     <div class="row yp-race-row"><span class="nm">目标成品种族（炼妖）</span><input class="yp-race-q" data-yp="spgoalq" type="search" maxlength="40" value="${ypEsc(YP.spGoalQ)}" placeholder="搜索种族名 / 五行…" aria-label="过滤目标成品种族"><select class="yp-race-select" data-yp="spgoal"><option value="">不指定（按限制种族 / 五行筛）</option>${spGoalOpt}</select></div>

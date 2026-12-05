@@ -104,6 +104,8 @@
     ${base && base.keep && !ypBaseFits(base, ypT()) ? '<div class="hint" style="color:#f0d070">当前是收藏底子，但放不下全部目标：请减少秘技 / 鸣目标，或换一只更干净的底子；不要指望夺魂顶掉旧秘技。</div>' : ''}
     ${YP.replan ? `<div class="hint" style="color:#8fd6a4">已按新底子重算：推荐 ${ypEsc(((ypRecommend(d) || {}).pick || {}).name || '—')}</div>` : ''}
     ${base ? `<div class="hint">底子 ${ypAptSpans(ypAptExpParts(base.apt, mate ? mate.apt : null))}<span style="display:inline-block;white-space:nowrap">；成长 ${(+base.g || 0).toFixed(3)}</span>${base && mate ? `<span class="help" data-tip="这对父母：${ypEsc(ypScoreLine(base, mate))}">?</span>` : ''}</div>` : ''}
+    ${base && ypQualityText(base) ? `<div class="hint" style="color:#f0d070">当前底子的成品品质缺口：${ypEsc(ypQualityText(base))}。一键毕业不会提升这些数值；请换底，或先普通炼妖 / 定向合成提升后再毕业。</div>` : ''}
+    ${base && mate ? `<div class="hint">这对父母的炼妖期望：资质约 ${ypFuseApt(base.apt, mate.apt).join(' / ')}，成长约 ${ypFuseG(base.g, mate.g).toFixed(3)}${ypQualityMissing({ g: ypFuseG(base.g, mate.g) }, ypFuseApt(base.apt, mate.apt)).length ? `；按当前成品线仍差 ${ypEsc(ypQualityText({ g: ypFuseG(base.g, mate.g) }, ypFuseApt(base.apt, mate.apt)))}` : '；达到当前成品品质线（期望值，实际结果会浮动）'}</div>` : ''}
     ${base && YP.spGoal && base.sp !== YP.spGoal ? `<div class="hint" style="color:#f0d070">底子种族「${ypEsc(yaoSilentName(base.sp))}」≠ 目标成品种族「${ypEsc(yaoSilentName(YP.spGoal))}」：毕业流程不含炼妖，成品种族不会改变；炼妖时孩子种族为父母各 50%，双亲都为目标种族才是 100%。</div>` : ''}
     ${!baseList.length ? `<div class="hint" style="color:#f0d070">当前手动材料种族 / 五行与容量条件下没有底子：可能是目标超过格位。可点「显示问题底子」查看未通过容量初筛的对象，或减少秘技 / 鸣目标、取消手动材料种族与五行限制。</div>` : ''}
     ${(() => {
@@ -160,6 +162,8 @@ ${grad}<div class="grid">
       ${goal.spOk ? '' : '种族不符<br>'}
       ${goal.kindOk ? '' : '品阶不够<br>'}
       ${goal.aptOk ? '' : '资质不够<br>'}
+      ${goal.growOk ? '' : '成长未达到“成品成长达标才收尾”线<br>'}
+      ${goal.qualityMissing && goal.qualityMissing.length ? `品质缺口：${ypEsc(goal.qualityMissing.map(x => x.type === 'apt' ? `${['攻资', '御资', '灵资'][x.i]} ${Math.round(x.now)}/${x.min}` : `成长 ${x.now.toFixed(3)}/${x.min.toFixed(2)}`).join('；'))}<br>` : ''}
       ${hosts.length ? '' : '没有可用的白色宿主装备（武器 / 戒指 / 护符，未封过器灵）<br>'}
       ${goal.jadeOk ? '' : '魂玉不够入器（需要 ' + ((YAO_BAL && YAO_BAL.jade && YAO_BAL.jade.imbue) || 10) + '）<br>'}
       ${goal.bindOk ? '' : '这只誓约之魂和别的角色立过约，不能入器<br>'}

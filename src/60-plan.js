@@ -7,8 +7,8 @@ function ypSynthKey() {
   const apt = YP.aptMin.join('.');
   // 种族 / 五行：目标成品种族优先，必须写入缓存键
   const race = (YP.useSp ? 1 : 0) + ':' + (YP.sp || '') + ':' + YP.wx + ':' + (YP.spGoal || '');
-  // 成长硬门槛
-  const g = (YP.gHard ? 1 : 0) + ':' + YP.gMin;
+  // 材料成长硬门槛 + 成品成长门槛
+  const g = (YP.gHard ? 1 : 0) + ':' + (YP.growDone ? 1 : 0) + ':' + YP.gMin;
   // 拼起来：品阶也是合成结果的最终目标条件
   return `${ypPotSig()}|${ypTargetSig(YP.targets, YP.onlyHi, YP.loSet, YP.hiSet)}|${apt}|${race}|${g}|${YP.scoreMode}|${YP.kindMin}`;
 }
@@ -93,8 +93,15 @@ function ypSynthPlan() {
         const metaOk = !hiMiss.length && kindOk;
         // 用户设的资质下限：这一组做不出达标成品就跳过
         if (!ypAptGate(null, exApt)) { if (gateWhy !== 'apt') gateWhy = 'apt'; continue; }
-        // 用户设了成长硬门槛：三只最高都不到线就跳过
-        if (YP.gHard && YP.gMin > 0 && exG < YP.gMin - 1e-9) { if (!gateWhy) gateWhy = 'g'; continue; }
+        // 成品品质：资质按所有已填维度；成长在“材料硬排除”或“成品达标”任一开启时作为合成可行线
+        const quality = ypQualityMissing({ g: exG }, exApt);
+        const growHard = (YP.gHard || YP.growDone) && YP.gMin > 0 && exG < YP.gMin - 1e-9;
+        if (quality.some(x => x.type === 'apt') || growHard) {
+          // 记录具体被哪类门槛拦截，供无可行组合时解释
+          if (quality.some(x => x.type === 'apt')) { if (gateWhy !== 'apt') gateWhy = 'apt'; }
+          else if (!gateWhy) gateWhy = 'g';
+          continue;
+        }
         // 期望数值：成长口径用封顶降权后的加权值，旧口径用原系数
         const val = ypScoreNew() ? ypValHead(exApt, exG, T) : ypValF(exApt, exG, T);
         // 数值偏移夹到 ±0.5，只在基础分相近时微调，不能翻转「自动必带 / 手选余量」的主导地位
@@ -117,7 +124,7 @@ function ypSynthPlan() {
   // 完全没有来源
   if (lack.length) reason = `壶里没有能当材料的妖灵带「${lack.map(k => ypKn(k)).join('、')}」`;
   // 资质门槛把组合全拦了
-  else if (gateWhy === 'apt') reason = `按当前「资质 ≥」要求没有可行的三只：合成资质 = 三只最大 ×1.00–1.05，只校验目标词条对应的维度`;
+  else if (gateWhy === 'apt') reason = `按当前「资质 ≥」要求没有可行的三只：合成资质 = 三只最大 ×1.00–1.05，所有已填下限的维度都会检查`;
   // 成长硬门槛把组合全拦了
   else if (gateWhy === 'g') reason = `按成长 ≥ ${YP.gMin}（直接排除）没有可行的三只：合成成长取三只最大`;
   // 手选放不下
@@ -343,8 +350,10 @@ function ypGoal(spirit, host) {
   const spOk = !ypSpReq() || (spirit && spirit.sp === ypSpReq());
   // 品阶
   const kindOk = YP.kindMin < 0 || (spirit && spirit.kind >= YP.kindMin);
-  // 资质：只查目标词条对应维度
-  const aptOk = !!spirit && ypAptGate(spirit);
+  // 成品品质：资质按所有已填维度检查，成长按“成品达标才收尾”开关检查
+  const qualityMissing = spirit ? ypQualityMissing(spirit) : [];
+  const aptOk = !!spirit && qualityMissing.every(x => x.type !== 'apt');
+  const growOk = !!spirit && qualityMissing.every(x => x.type !== 'g');
   // 宿主
   const hosts = ypHosts();
   // 魂玉
@@ -352,7 +361,7 @@ function ypGoal(spirit, host) {
   // 誓约
   const bindOk = typeof yaoBoundElse === 'function' && spirit ? !yaoBoundElse(spirit) : true;
   // 汇总
-  return { miss, spOk, kindOk, aptOk, hosts, jadeOk, bindOk, ok: !!(spirit && !miss.length && spOk && kindOk && aptOk && hosts.length && jadeOk && bindOk) };
+  return { miss, spOk, kindOk, aptOk, growOk, qualityMissing, hosts, jadeOk, bindOk, ok: !!(spirit && !miss.length && spOk && kindOk && aptOk && growOk && hosts.length && jadeOk && bindOk) };
 }
 // 装备词条预览（按宿主 ilvl 算）
 function ypPreview(s, host) {
@@ -379,6 +388,6 @@ function ypPreview(s, host) {
 // 方案签名，用于判断蒙特卡洛结果是否过期
 function ypSig() {
   // 目标 + 开关 + 底子
-  return [...YP.targets].sort().join(',') + '|' + YP.onlyHi + '|' + [...YP.loSet].sort().join(',') + '|' + [...YP.hiSet].sort().join(',') + '|' + ypSpReq() + '|' + YP.wx + '|' + YP.kindMin + '|' + YP.aptMin.join(',') + '|' + (YP.baseId || '') + '|' + YP.gMin + '|' + YP.gHard + '|' + [...YP.plans].sort().join(',');
+  return [...YP.targets].sort().join(',') + '|' + YP.onlyHi + '|' + [...YP.loSet].sort().join(',') + '|' + [...YP.hiSet].sort().join(',') + '|' + ypSpReq() + '|' + YP.wx + '|' + YP.kindMin + '|' + YP.aptMin.join(',') + '|' + (YP.baseId || '') + '|' + YP.gMin + '|' + YP.gHard + '|' + YP.growDone + '|' + [...YP.plans].sort().join(',');
 }
 

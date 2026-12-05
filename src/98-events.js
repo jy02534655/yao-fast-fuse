@@ -777,7 +777,7 @@ function ypClickPlan(act, v, el) {
       // 自动执行
       YP.autoBookUp = true; YP.autoBookWrite = true; YP.autoSoul = true; YP.autoPageBuy = false; YP.estPlus = true; YP.estAbyss = true; YP.autoDown = true;
       // 选材
-      YP.scoreMode = 'growth'; YP.gMin = 1.1; YP.gHard = false;
+      YP.scoreMode = 'growth'; YP.gMin = 1.1; YP.gHard = false; YP.growDone = false;
       // 秘境层数与终焉循环
       YP.riftFloor = 0; YP.ultra.count = YP_ULTRA_DEF; YP.ultra.contFail = true; YP.ultra.skipStory = true;
       // 持久化
@@ -965,6 +965,17 @@ function ypClickRun(act, v, el) {
     // 入器（两步 + 3 秒倒计时）
     case 'imbue': {
       // 已在确认态：必须先等满 3 秒
+      // 品质未达时不进入入器确认，避免倒计时结束后才被执行口拦截
+      if (act === 'imbue' && YP.result && YP.result.child) {
+        // 实时底子优先，结果对象可能是旧快照
+        const qualityBase = yaoFind(YP.result.child.id) || YP.result.child;
+        if (ypQualityMissing(qualityBase).length) {
+          YP.note = `当前产物品质未达要求：${ypQualityText(qualityBase)}`;
+          YP.noteKind = 'bad';
+          ypRender();
+          return true;
+        }
+      }
       if (YP.confirm && YP.confirm.act === 'imbue') {
         // 倒计时未结束
         if (ypArmLeft() > 0) return true;
@@ -1302,8 +1313,11 @@ function ypNumberCommit(el, deferRender) {
     if (YP.aptMin[i] === next) return;
     // 记录新值
     YP.aptMin[i] = next;
-    // 资质下限变了，最优材料与模拟缓存必须作废
+    // 暂停中的毕业会话不能继续使用旧品质门槛
+    ypGradCancelForConfig('资质下限已修改，旧毕业计划已作废');
+    // 资质下限变了，材料、底子推荐、毕业评级、方案与模拟缓存必须作废
     ypBestCk = ''; ypBestVal = null; YP.mc = null; YP.mcKey = '';
+    ypBasesCk = ''; ypResumeCk = ''; YP.replan = true;
     // 持久化附加条件，避免重开丢失
     ypExecSave();
     // change 发生在按钮 click 前：延迟重绘，避免移除原按钮并吞掉同一次点击
@@ -1321,8 +1335,11 @@ function ypNumberCommit(el, deferRender) {
     if (YP.gMin === next) return;
     // 记录新值
     YP.gMin = next;
-    // 清理材料与方案缓存
+    // 成长线同时是成品门槛时，暂停中的毕业会话必须按新线重新确认
+    if (YP.growDone) ypGradCancelForConfig('成品成长线已修改，旧毕业计划已作废');
+    // 清理材料、底子推荐、毕业评级与方案缓存
     ypBestCk = ''; ypBestVal = null; YP.mc = null; YP.mcKey = '';
+    ypBasesCk = ''; ypResumeCk = ''; YP.replan = true;
     // 保存成长下限与硬门槛
     ypScoreSave();
     // 与资质相同：失焦 change 时延迟重绘，保留随后的按钮点击
@@ -1421,6 +1438,20 @@ function ypChange(e) {
   if (act === 'auto') { YP.autoKeep = !!el.checked; ypRender(); return; }
   // 成长硬门槛：与成长建议线一起持久化
   if (act === 'ghard') { YP.gHard = !!el.checked; YP.mc = null; YP.mcKey = ''; ypScoreSave(); ypRender(); return; }
+  // 成品成长门槛：词条全齐后仍需达到成长线才收尾 / 入器
+  if (act === 'growdone') {
+    // 保存开关
+    YP.growDone = !!el.checked;
+    // 暂停中的毕业会话按新的成品成长门槛重新确认
+    ypGradCancelForConfig('成品成长门槛已修改，旧毕业计划已作废');
+    // 清模拟、最优材料、方案与毕业评级缓存
+    YP.mc = null; YP.mcKey = ''; ypBestCk = ''; ypBestVal = null; ypBasesCk = ''; ypResumeCk = ''; YP.replan = true;
+    // 持久化到选材配置
+    ypScoreSave();
+    // 立即刷新卡点与候选排序
+    ypRender();
+    return;
+  }
   // 允许消耗魂：手动改开关即可
   if (act === 'allowsoul') { YP.allowSoul = !!el.checked; YP.mc = null; ypExecSave(); ypRender(); return; }
   // 选材策略：growth 成长优先 / legacy 旧口径
@@ -1614,6 +1645,7 @@ function ypInit() {
   // 成长默认 1.10 只降权，不做硬排除；老玩家显式保存过的值优先
   YP.gMin = Number.isFinite(+cfg.gMin) ? Math.max(0, Math.min(1.5, +cfg.gMin)) : 1.1;
   YP.gHard = cfg.gHard === true;
+  YP.growDone = cfg.growDone === true;
   // 秘境默认层数：0 = 按目标神兽最佳层；旧配置里的非逢十层原样保留
   YP.riftFloor = ypRiftFloorClamp(cfg.riftFloor);
   // 终焉循环轮数：老配置没存过就用默认轮数（与配置层同一来源）

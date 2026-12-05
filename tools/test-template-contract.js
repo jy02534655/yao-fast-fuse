@@ -68,7 +68,7 @@ for (const name of expectedEvents) {
   check(new RegExp(`data-yp=["']${name}["']`).test(allHtml), `关键事件标记保留：${name}`);
 }
 // 2.11.0 配置与无宿主流程的关键控件不能在后续模板调整中丢失
-for (const name of ['gmin', 'ghard', 'spq', 'spgoalq', 'gradequip']) {
+for (const name of ['gmin', 'ghard', 'growdone', 'spq', 'spgoalq', 'gradequip']) {
   check(new RegExp(`data-yp=["']${name}["']`).test(allHtml), `配置 / 宿主事件标记保留：${name}`);
 }
 // 目标上限必须是只读输入，不能重新变成可编辑的 tgtmaxbasic / tgtmaxmi

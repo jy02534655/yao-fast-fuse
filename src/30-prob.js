@@ -407,7 +407,7 @@ function ypFuseTrace(base, mate) {
 // 给底子挑最优材料：先粗筛补缺口与杂项，再对前 16 个算精确概率
 // 最近一次最优材料结果：同一底子状态重复调用直接复用（过程页 / 方案页会多次取）
 // ypBestMate 的入参字段清单：缓存键与显式配置共用这一份，禁止另写拼接
-const YP_BEST_FIELDS = ['base', 'potSig', 'targets', 'onlyHi', 'loSet', 'hiSet', 'kindMin', 'aptMin', 'scoreMode', 'allowCoverLoss', 'mateId', 'gMin', 'gHard', 'allowSoul', 'useSp', 'sp', 'spGoal', 'wx', 'forDisplay'];
+const YP_BEST_FIELDS = ['base', 'potSig', 'targets', 'onlyHi', 'loSet', 'hiSet', 'kindMin', 'aptMin', 'scoreMode', 'allowCoverLoss', 'mateId', 'gMin', 'gHard', 'growDone', 'allowSoul', 'useSp', 'sp', 'spGoal', 'wx', 'forDisplay'];
 // 由当前全局状态组装一份完整配置（调用方只需要调这一个入口）
 // 快照语义不对称：targets 是浅拷贝快照；loSet / hiSet / aptMin 只持有引用，不是快照
 // 约定：配置只供同步执行期间使用，调用方不得异步持有（否则集合/数组被改会悄悄改变判定）
@@ -436,9 +436,10 @@ function ypBestCfg(base, forDisplay) {
     allowCoverLoss: YP.allowCoverLoss,
     // 指定材料
     mateId: YP.mateId,
-    // 成长下限与硬排除
+    // 成长建议线、材料硬排除与成品成长门槛
     gMin: YP.gMin,
     gHard: YP.gHard,
+    growDone: YP.growDone,
     // 魂可当材料
     allowSoul: YP.allowSoul,
     // 种族过滤
@@ -494,16 +495,16 @@ function ypBestMate(c) {
   }
   // 种族要求
   const sp = ypSpReq(c);
+  // 当前底子是否还有品阶 / 种族 / 品质等非词条门槛需要推进
+  const metaNeed = (c.kindMin >= 0 && base.kind < c.kindMin)
+    || (!!sp && base.sp !== sp)
+    || ypQualityMissing(base, null, c).length > 0;
   // 主灵词条
   const bKeys = new Set(base.sk.map(x => x.k));
   // 主灵高级情况
   const bHi = new Map(base.sk.map(x => [x.k, x.hi || 0]));
   // 目标
   const T = ypT(c);
-  // 词条之外还差的门槛（品阶 / 种族 / 资质）：只能靠继续炼来赌，零缺口材料也必须进候选
-  const metaNeed = (c.kindMin >= 0 && base.kind < c.kindMin)
-    || (!!sp && base.sp !== sp)
-    || !ypAptGate(base, null, c);
   // 粗筛结果
   const rough = [];
   // 扫壶
@@ -562,6 +563,8 @@ function ypBestMate(c) {
   }
   // 最佳
   let best = null;
+  // 最佳材料对应的真实命中概率；排序键首位在品质优先时不是概率，不能混用
+  let bestP = 0;
   // 最佳键（越靠前越优）
   let bk = null;
   // 逐个精算
@@ -578,17 +581,23 @@ function ypBestMate(c) {
     const exApt = ypFuseApt(base.apt, s.apt);
     // 期望成长
     const exG = ypFuseG(base.g, s.g);
-    // 成长口径：概率 → 补缺口 → 成长建议线 → 综合分 → 加权数值 → 池小
-    const key = ypScoreNew(c)
-      ? [p, g, -ypGrowthPen(s, c), ypMateScore(base, s, T, c), ypValHead(exApt, exG, T, c), -u]
-      : [p, g, -ypGrowthPen(s, c), ypValF(exApt, exG, T), -u];
+    // 期望成品的品质缺口：只看炼妖后的期望值，不要求材料自身先达标
+    const exQuality = ypQualityMissing({ g: exG }, exApt, c).length;
+    // 词条已齐、只缺品质时，把期望品质放在概率与词条增益之前，优先选能抬高双亲平均值的材料
+    const qualityFirst = g === 0 && ypQualityMissing(base, null, c).length > 0;
+    // 成长口径：通常先看概率 / 补词条；品质优化阶段先看期望缺口，再看概率与成长综合分
+    const key = qualityFirst
+      ? [-exQuality, p, -ypGrowthPen(s, c), ypMateScore(base, s, T, c), ypValHead(exApt, exG, T, c), -u]
+      : (ypScoreNew(c)
+        ? [p, g, -exQuality, -ypGrowthPen(s, c), ypMateScore(base, s, T, c), ypValHead(exApt, exG, T, c), -u]
+        : [p, g, -exQuality, -ypGrowthPen(s, c), ypValF(exApt, exG, T), -u]);
     // 更优就换
-    if (!bk || ypKeyGt(key, bk)) { bk = key; best = s; }
+    if (!bk || ypKeyGt(key, bk)) { bk = key; best = s; bestP = p; }
   }
-  // 返回
-  const out = best ? { mate: best, p: bk ? bk[0] : 0 } : null;
+  // 返回：p 始终是真实命中概率，与排序键解耦
+  const out = best ? { mate: best, p: bestP } : null;
   // 写缓存：不持有材料对象，避免材料被消耗后仍返回旧引用
-  ypBestCk = ck; ypBestVal = out ? { mateId: best.id, p: out.p } : null;
+  ypBestCk = ck; ypBestVal = out ? { mateId: best.id, p: bestP } : null;
   // 返回
   return out;
 }
@@ -695,9 +704,10 @@ function ypProgCfg(base) {
     aptMin: YP.aptMin,
     // 选材口径
     scoreMode: YP.scoreMode,
-    // 成长下限与硬排除
+    // 成长建议线、材料硬排除与成品成长门槛
     gMin: YP.gMin,
     gHard: YP.gHard,
+    growDone: YP.growDone,
     // 魂可当材料
     allowSoul: YP.allowSoul,
     // 种族过滤
@@ -741,8 +751,9 @@ function ypProgressMate(c) {
       // 材料能补：有这条，且需要高级时要高级
       if (s.sk.some(x => x.k === k && (!needHi || x.hi))) gain++;
     }
-    // 补不上就不考虑
-    if (gain <= 0) continue;
+    // 词条已齐但品质未达时，允许零词条增益的材料参与，用高资质 / 高成长双亲继续优化
+    const qualityNeed = ypQualityMissing(base, null, c).length > 0;
+    if (gain <= 0 && !qualityNeed) continue;
     // 池大小
     const u = ypPool(base, s).size;
     // 期望成品的资质

@@ -103,6 +103,10 @@ function ypFoot(d0) {
   const synBad = !YP.plans.has('synth') || !synp.ok;
   // 不可用原因（悬浮提示）
   const synTip = !YP.plans.has('synth') ? '先勾选「合成」方案' : ('合成不可行：' + synp.reason);
+  // 入器按钮也要反映当前产物品质，不能只在点击后才提示
+  const imbueBase = YP.result && YP.result.child ? (yaoFind(YP.result.child.id) || YP.result.child) : null;
+  const imbueQualityBad = !!imbueBase && ypQualityMissing(imbueBase).length > 0;
+  const imbueTip = imbueQualityBad ? `品质未达要求：${ypQualityText(imbueBase)}；入器不会提高成长 / 资质` : '';
   return __YP_HTML__('experiment/ypFoot-6');
 }
 

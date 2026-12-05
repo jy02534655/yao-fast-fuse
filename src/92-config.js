@@ -59,6 +59,8 @@ function ypCfg() {
       // 成长默认 1.10 只参与排序，不直接排除；显式保存过硬门槛才启用
       gMin: Number.isFinite(+(o && o.gMin)) ? Math.max(0, Math.min(1.5, +o.gMin)) : 1.1,
       gHard: (o && o.gHard) === true,
+      // 成品成长达标才收尾 / 入器：老配置缺字段时保持旧的宽松行为
+      growDone: (o && o.growDone) === true,
       // 秘境默认层数：0 = 按目标神兽最佳层；非逢十层原样保留，由界面提示
       riftFloor: ypRiftFloorClamp(o && o.riftFloor),
       // 终焉自动循环轮数：0 = 持续到手动停；老配置缺字段按默认轮数，不漂成 0
@@ -292,7 +294,7 @@ function ypPresets() {
 // 当前目标配置的完整预设快照：手动保存与粘贴自动保存共用，避免字段漂移
 function ypPresetSnap(name) {
   // 不存 onlyHi：全局开关是用户偏好，载入时也不恢复，见 ypPresetLoad
-  return { name, targets: [...YP.targets], lo: [...YP.loSet], hi: [...YP.hiSet], kindMin: YP.kindMin, aptMin: YP.aptMin.slice(), useSp: YP.useSp, sp: YP.sp, spGoal: YP.spGoal, plans: [...YP.plans] };
+  return { name, targets: [...YP.targets], lo: [...YP.loSet], hi: [...YP.hiSet], kindMin: YP.kindMin, aptMin: YP.aptMin.slice(), gMin: YP.gMin, gHard: YP.gHard, growDone: YP.growDone, useSp: YP.useSp, sp: YP.sp, spGoal: YP.spGoal, plans: [...YP.plans] };
 }
 // 保存当前为预设
 function ypPresetAdd(name) {
@@ -346,8 +348,13 @@ function ypPresetLoad() {
   YP.hiSet = new Set(Array.isArray(p.hi) ? p.hi : []);
   YP.kindMin = Number.isFinite(+p.kindMin) ? +p.kindMin : -1;
   YP.aptMin = Array.isArray(p.aptMin) ? p.aptMin.slice(0, 3) : [0, 0, 0];
-  // 资质下限随预设变化，最优材料缓存作废
+  // 成长线与品质门槛随预设恢复；旧预设没有这些字段时保留当前全局设置，避免意外清空
+  if (Number.isFinite(+p.gMin)) YP.gMin = Math.max(0, Math.min(1.5, +p.gMin));
+  if (typeof p.gHard === 'boolean') YP.gHard = p.gHard;
+  if (typeof p.growDone === 'boolean') YP.growDone = p.growDone;
+  // 资质 / 成长下限随预设变化，材料、毕业评级与方案缓存作废
   ypBestCk = ''; ypBestVal = null;
+  ypBasesCk = ''; ypResumeCk = ''; YP.replan = true;
   YP.useSp = !!p.useSp;
   YP.sp = p.sp || '';
   // 目标成品种族：预设里存过就恢复（强制底子 / 材料同族）
@@ -360,8 +367,10 @@ function ypPresetLoad() {
   YP.why = false;
   // 说明
   YP.note = `已载入预设「${p.name}」`; YP.noteKind = 'good';
-  // 预设带的逐条档位也要落盘（档位现在会持久化）
+  // 预设带的逐条档位和执行开关落盘
   ypExecSave();
+  // 成长线、材料硬排除与成品成长门槛也立即落盘，避免载入后刷新页面丢失
+  ypScoreSave();
   // 重画
   ypRender();
 }
@@ -447,6 +456,7 @@ function ypScoreSave() {
   // 成长建议线与是否硬排除
   c.gMin = YP.gMin;
   c.gHard = YP.gHard;
+  c.growDone = YP.growDone;
   // 写回
   ypCfgSet(c);
 }

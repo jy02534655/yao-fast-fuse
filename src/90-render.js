@@ -464,7 +464,7 @@ function ypDiag() {
     slotBudget: ypSlotBudget(),
     hostSlots: ypHostSlots(),
     // 教程对齐：成长门槛 / 魂保护 / 先升高级
-    growth: Object.assign({ gMin: YP.gMin, hard: YP.gHard, allowSoul: YP.allowSoul, scoreMode: YP.scoreMode, allowCoverLoss: YP.allowCoverLoss }, ypPoolStat()),
+    growth: Object.assign({ gMin: YP.gMin, hard: YP.gHard, growDone: YP.growDone, aptMin: YP.aptMin.slice(), allowSoul: YP.allowSoul, scoreMode: YP.scoreMode, allowCoverLoss: YP.allowCoverLoss }, ypPoolStat()),
     bookUpgrade: ypBookUp(base),
     ling: base ? { pow: ypLingPow(base), lingF: 1 + ypLingPow(base) / 100, plusM15: ypPlusM(15) } : null,
     fuse: {

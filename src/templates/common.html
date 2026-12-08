@@ -21,7 +21,7 @@
 <!-- @endtemplate pvLine-1 -->
 
 <!-- @template rep-1 -->
-<div class="hint">上次：${ypEsc(M.report.reason)} · ${M.report.runs} 次 · ${M.report.met ? '已凑齐' : '未凑齐'}${M.report.buyKeys ? ` · 自动买钥匙 ${M.report.buyKeys} 把 / ${M.report.buySouls} 魂` : ''}${capHit ? '（已到尝试上限；重试会从 0 次重新计数）' : ''}</div>
+<div class="hint">上次：${ypEsc(M.report.reason)} · ${M.report.runs} 次 · ${M.report.met ? '已凑齐' : '未凑齐'}${M.report.buyKeys ? ` · 自动买钥匙 ${M.report.buyKeys} 把 / ${M.report.buySouls} 魂` : ''}${capHit ? '（可重新尝试；次数仅作统计，连续无进展保护会在新任务中重新计算）' : ''}</div>
 <!-- @endtemplate rep-1 -->
 
 <!-- @template rows-1 -->
@@ -97,33 +97,70 @@
 <h3>最近产出</h3><table class="hist"><tr><th>#</th><th>品阶</th><th></th><th>词条</th></tr>${rows}</table>
 <!-- @endtemplate ypHist-1 -->
 
-<!-- @template ypMiBox-1 -->
-<div class="hint">${done ? '✓' : '·'} ${ypEsc(ypKn(k))}：${done ? '壶里已有带这条鸣的魂，可夺魂' : '缺带鸣的魂 · ' + how}</div>
-<!-- @endtemplate ypMiBox-1 -->
-
-<!-- @template ypMiBox-2 -->
-<div class="hint">${has ? '✓' : '·'} ${ypEsc(ypKn(k))}：${has ? '残页已备，可直接写' : '缺秘技页 · 幽冥逢十层区域首领 100% 掉本区随机秘技页'}</div>
-<!-- @endtemplate ypMiBox-2 -->
+<!-- @template ypMiRow-1 -->
+<div class="yp-mi-row${current ? ' is-current' : ''}${written ? ' is-written' : ''}" data-mi-key="${ypEsc(k)}">
+  <div class="yp-mi-row-main">
+    <span class="yp-mi-name">${written ? '✓' : (current ? '▶' : '·')} ${ypEsc(ypKn(k))}</span>
+    <span class="yp-mi-state">${ypEsc(state)}</span>
+  </div>
+  <div class="yp-mi-row-side">
+    <span class="yp-mi-how">${ypEsc(how)}</span>
+    <button class="btn yp-mi-one" data-yp="mifarmone" data-v="${ypEsc(k)}" title="${M.on ? '运行中需先停止当前任务，再选择其他条目' : `只准备「${ypEsc(ypKn(k))}」，不会启动其他目标`}">${actTx}</button>
+  </div>
+</div>
+<!-- @endtemplate ypMiRow-1 -->
 
 <!-- @template miDoneTag-1 -->
 <span class="tag ok" style="color:#8fd6a4;border-color:#4d7a5d;background:#1b2a21">✓ 秘技与鸣已齐</span>
 <!-- @endtemplate miDoneTag-1 -->
 
-<!-- @template ypMiBox-3 -->
-<div class="box" id="yp-mi">
-    <div class="t">自动凑齐秘技${M.on ? ' · 运行中' : ''}</div>
-    <div class="hint">只补目标里缺的秘技（秘技页 / 带鸣的魂）；普通残页、高级残页、入器魂玉一律不碰。自动秘境 / 自动幽冥会临时关掉，结束恢复；凑到带鸣的魂只提示，不自动夺魂。</div>
-    <div class="row"><span class="nm">缺口</span><span class="hint">${p.lack.length} 条</span>
-      ${doneTag}
-      ${(!done || M.on) ? `<button class="btn pri" data-yp="mifarmstart"${M.on ? ' disabled' : ''} title="${!p.base ? '点击查看如何选择底子' : (!p.farmN ? '点击查看当前不能自动执行的原因' : '开始自动凑资源')}">${btnTx}</button>` : ''}
-      <button class="btn danger" data-yp="mifarmstop"${M.on ? '' : ' disabled'}>停止</button></div>
-    ${done ? `<div class="hint" style="color:#8fd6a4">当前目标秘技已齐：不用再刷。${YP.grad.paused ? '到过程页点「继续毕业」完成后续入器。' : '直接回底部点「下一步：执行」。'}</div>` : ''}
-    ${rows.join('')}${pageLine}${keyLine}
-    <div class="hint">${M.on ? ypEsc(M.status || '运行中') : (!p.base ? '先选一只底子，再按目标补秘技' : (p.farmN ? `当前可自动补：${p.farmN} 项` : '当前没有可自动补的缺口'))}${M.on ? ` · 已尝试 ${M.runs}/${M.cap} 次` : ''}</div>
-    ${p.manual.length ? `<div class="hint">只能手动：${p.manual.map(k => ypEsc(ypKn(k))).join('、')}</div>` : ''}
-    ${rep}
+<!-- @template ypMiCompact-1 -->
+<div class="box yp-mi-compact" id="yp-mi">
+  <div class="yp-mi-compact-head">
+    <div class="yp-mi-compact-title"><b>自动凑秘技</b><span class="hint">目标缺 ${p.lack.length} 条 · 资源缺口 ${p.farmN} 项${M.on ? ' · 运行中' : ''}</span>${doneTag}</div>
+    <div class="row yp-mi-compact-actions">
+      <button class="btn" data-yp="miopen" title="打开逐条缺口、获取路线、钥匙和运行报告">资源详情</button>
+      <button class="btn pri" data-yp="mifarmstart"${M.on ? ' disabled' : ''} title="优先补还差数量最少的资源；每 20–25 局或到达熔断窗口时复查全部缺口">${btnTx}</button>
+      <button class="btn danger" data-yp="mifarmstop"${M.on ? '' : ' disabled'}>停止</button>
+    </div>
   </div>
-<!-- @endtemplate ypMiBox-3 -->
+  <details class="yp-mi-help"${helpOpen ? ' open' : ''}>
+    <summary data-yp="mihelp">凑秘技说明（默认折叠）</summary>
+    <div class="hint">只补目标里缺的秘技页与带鸣的魂；不消耗现有普通 / 高级残页和入器魂玉，只刷缺的页。自动秘境 / 自动幽冥会临时关掉，结束恢复；凑到带鸣的魂只提示，不自动夺魂。执行时优先补「还差数量」最少的资源，同数量再按目标顺序。每 25 局或到达连续无进展窗口时等待奖励入库并完整复查，当前条目备齐后总入口自动切换；手动点「刷新」可立即复查。</div>
+  </details>
+  ${M.on && M.currentKey ? `<div class="yp-mi-current">正在凑：<b>${ypEsc(ypKn(M.currentKey))}</b>${M.scopeKey ? '（仅这一条）' : '（全部依次）'} · 已尝试 ${M.runs} 局${M.recheckAt > M.runs ? ` · 第 ${M.recheckAt} 局复查` : ' · 等待复查'}${M.noProgress ? ` · 连续无进展 ${M.noProgress}` : ''}</div>` : ''}
+  <div class="hint yp-mi-status">${M.on ? ypEsc(M.status || '运行中') : (!p.base ? '未选底子也可以先刷页 / 魂；选定底子后再判断写入进度' : (p.farmN ? `当前可自动补：${p.farmN} 项；点「资源详情」查看逐条路线` : '当前没有可自动补的缺口'))}</div>
+</div>
+<!-- @endtemplate ypMiCompact-1 -->
+
+<!-- @template ypMiModal-1 -->
+<div class="ypmask yp-mi-mask" data-yp="miclose">
+  <div class="ypmodal yp-mi-modal" data-yp-modal="1" role="dialog" aria-modal="true" aria-label="自动凑秘技资源详情">
+    <div class="pickhead">
+      <div class="ttl"><b>自动凑秘技 · 资源准备</b><small>关闭弹窗不会停止任务</small></div>
+      <span style="flex:1"></span>
+      <button class="btn icon" data-yp="miclose" aria-label="关闭资源详情">×</button>
+    </div>
+    <div class="picklist yp-mi-body">
+      <div class="row"><span class="nm">缺口</span><span class="hint">${p.lack.length} 条</span>${doneTag}
+        <button class="btn pri" data-yp="mifarmstart"${M.on ? ' disabled' : ''}>${btnTx}</button>
+        <button class="btn danger" data-yp="mifarmstop"${M.on ? '' : ' disabled'}>停止</button>
+      </div>
+      ${M.on && M.currentKey ? `<div class="yp-mi-current">正在凑：<b>${ypEsc(ypKn(M.currentKey))}</b>${M.scopeKey ? '（仅这一条）' : '（全部依次）'}</div>` : ''}
+      ${!p.T.length ? '<div class="hint">还没选择秘技 / 鸣：先到「0 目标 · 提质」添加；关闭弹窗后，常驻入口仍会保留。</div>' : ''}
+      ${done ? `<div class="hint" style="color:#8fd6a4">当前目标秘技已齐：不用再刷。${YP.grad.paused ? '到过程页点「继续毕业」完成后续入器。' : '直接回底部点「下一步：执行」。'}</div>` : ''}
+      ${rows.join('')}${pageLine}${keyLine}
+      <div class="hint">${M.on ? ypEsc(M.status || '运行中') : (!p.base ? '未选底子也可以先刷页 / 魂；选定底子后再判断写入进度' : (p.farmN ? `当前可自动补：${p.farmN} 项` : '当前没有可自动补的缺口'))}${M.on ? ` · 已尝试 ${M.runs} 局 · 连续无进展 ${M.noProgress}` : ''}</div>
+      ${p.manual.length ? `<div class="hint">只能手动：${p.manual.map(k => ypEsc(ypKn(k))).join('、')}</div>` : ''}
+      <section class="yp-mi-section"><h4>秘境选层</h4>${ypRiftBox()}</section>
+      <section class="yp-mi-section"><h4>掉落说明</h4>${ypDropInfoBox()}</section>
+      <section class="yp-mi-section"><h4>终焉自动循环</h4>${ypUltraBox()}</section>
+      ${rep}
+    </div>
+    <footer><button class="btn" data-yp="miclosedialog">关闭</button></footer>
+  </div>
+</div>
+<!-- @endtemplate ypMiModal-1 -->
 
 <!-- @template ypPlanRow-1 -->
 <div class="plan${on ? '' : ' off'}"><div class="t"><label class="sw"><input type="checkbox" data-yp="plan" data-v="${id}"${on ? ' checked' : ''}> ${name}</label>${badge}</div><div class="d">${desc}</div></div>

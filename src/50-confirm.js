@@ -106,9 +106,9 @@ function ypBookWriteRun() {
   // 进度态：总量进 YP，过程页据此画进度条、禁用操作按钮
   YP.bw = budget; YP.bwN = 0;
   // 切到过程页，让进度条可见
-  YP.step = 3;
+  YP.step = 2;
   // 记到过的最远步骤
-  if (YP.reached < 3) YP.reached = 3;
+  if (YP.reached < 2) YP.reached = 2;
   // 先刷一句
   YP.note = `写入中 0 / ${budget} 张 · 目标 ${r.start} → ${r.start} 条`; YP.noteKind = '';
   // 先重画：挂上进度条与按钮置灰，再开始写
@@ -363,7 +363,16 @@ function ypBookWriteTick(job) {
     }
   }
   // 没有明确停止原因、没齐且没到预算才继续；缺页 / 底子消失 / 游戏拒绝必须立刻收尾
-  if (!err && !job.stop && job.used < job.budget && hit < job.T.length) { setTimeout(() => ypBookWriteTick(job), 0); return; }
+  const canContinue = !err && !job.stop && job.used < job.budget && hit < job.T.length;
+  // 中间批若命中数变化，只更新底栏文字会让技能卡和缺口停留旧值；这里同步失效缓存并整页重画
+  if (canContinue && hit !== hitPre) {
+    // 同一只妖灵的 id 不变，必须主动清掉底子候选与壶指纹缓存
+    ypPotDirty();
+    // 重绘当前过程页，滚动位置由外壳保留
+    ypRender();
+  }
+  // 满足续跑条件时安排下一批；即使命中数没变也保持原有零延迟推进
+  if (canContinue) { setTimeout(() => ypBookWriteTick(job), 0); return; }
   // 收尾：清进度态，过程页隐藏进度条并恢复按钮
   YP.bw = 0; YP.bwN = 0; YP.bwAsk = false; ypBookJob = null;
   // 收尾后的条数（按开工快照）

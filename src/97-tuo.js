@@ -370,8 +370,11 @@ function ypOpen() {
 function ypClose(keepGrad) {
   // 关面板顺手收起 ? 浮层
   YP.tipPin = null; ypTipHide();
-  // 关面板时收起词条选择器
+  // 关面板时收起词条与底子选择器，避免下次打开仍停留在旧弹窗
   YP.picker.open = false; YP.picker.draft = new Set();
+  YP.favOpen = false;
+  // 批量提质随面板关闭而停止，并清掉本轮内存中的产物 id；已收藏妖灵仍在壶中
+  ypQualityReset(true);
   // 关面板后自检记录转为「上次」，下次打开仍能看到
   if (YP.selfCheck.downgrades.length) YP.selfCheck.live = false;
   // 关面板只暂停，不结束本轮（停止必须由用户点「停止」）
@@ -404,12 +407,12 @@ function ypClose(keepGrad) {
   YP.pages0 = 0;
   YP.jade0 = 0;
   YP.gold0 = 0;
-  // 回到目标页
-  YP.step = 1;
+  // 下次打开从第 0 步提质开始；已有毕业 / 凑资源任务时会在下面覆盖落点
+  YP.step = 0;
   // 一键毕业暂停中：重开直接落到过程页，方便点「继续毕业」
-  if (YP.grad.paused) YP.step = 3;
+  if (YP.grad.paused) YP.step = 2;
   // 凑资源运行中，或还有未读结束报告：重开回到方案页；已读的旧报告不再改变落点
-  if (YP.mi.mini || YP.mi.on || (YP.mi.report && !YP.mi.reportSeen)) YP.step = 2;
+  if (YP.mi.mini || YP.mi.on || (YP.mi.report && !YP.mi.reportSeen)) YP.step = 1;
   // 退出拓印模式，下次打开回到炼妖
   YP.tuoMode = false;
   // 清拓印选中、待确认与提示
@@ -462,7 +465,7 @@ function ypStepOnce() {
   // 没勾炼妖
   if (!YP.plans.has('fuse')) { YP.note = '「炼妖」方案没勾选'; YP.noteKind = 'bad'; ypRender(); return; }
   // 没底子 / 目标：明确提示并跳回方案页，不能静默无反应
-  if (!base) { YP.note = '请先选择一只底子，再单步执行'; YP.noteKind = 'bad'; YP.step = 2; ypRender(); return; }
+  if (!base) { YP.note = '请先选择一只底子，再单步执行'; YP.noteKind = 'bad'; YP.step = 1; ypRender(); return; }
   // 没有目标
   if (!ypT().length) { YP.note = '请先选择目标词条'; YP.noteKind = 'bad'; YP.step = 1; ypRender(); return; }
   // 挑材料
@@ -517,7 +520,7 @@ function ypStepOnce() {
     // 音效
     if (typeof sfx === 'function') sfx('legend');
     // 进结果页
-    YP.step = 4;
+    YP.step = 3;
   } else {
     // 说明
     YP.note = ''; YP.noteKind = '';

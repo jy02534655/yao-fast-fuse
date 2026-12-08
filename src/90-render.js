@@ -180,7 +180,7 @@ function ypReasons(d) {
   // 结果
   const out = [];
   // 没勾目标
-  if (!YP.targets.size) out.push({ t: '还没勾选任何目标词条', s: '在「1 目标」页点词条芯片，或粘贴装备文本导入' });
+  if (!YP.targets.size) out.push({ t: '还没勾选任何目标词条', s: '在「0 目标 · 提质」页点词条芯片，或粘贴装备文本导入' });
   // 没底子
   if (!base) out.push({ t: '当前筛选下没有可用主灵底子', s: '收藏可以当主灵；请检查手动材料种族 / 五行、目标容量和杂词条。目标成品种族不会排除毕业底子，可点「显示问题底子」查看原因' });
   // 没材料
@@ -272,7 +272,7 @@ function ypReasons(d) {
   if (base && lim.cover < ypT().length) out.push({ t: `最后一步需要主灵 + 材料一次覆盖 ${ypT().length} 条，目前单只材料最多提供 ${lim.cover} 条`, s: `所以要先把其中 ${ypT().length - lim.cover} 条攒到主灵身上；可主灵每次只保留约 ${lim.nEff} 条，这就是卡点` });
   // 批命单条提升
   const gains = ypBookGain(base).filter(g => g.after > 0);
-  for (const g of gains) out.push({ t: `批命「${ypKn(g.k)}」后单次概率 ${ypPct(g.before)} → ${ypPct(g.after)}`, s: `消耗 1 张残页；在「2 方案 → 批命」点一下就能升${g.needHi ? '高级' : '格'}，再回来跑` });
+  for (const g of gains) out.push({ t: `批命「${ypKn(g.k)}」后单次概率 ${ypPct(g.before)} → ${ypPct(g.after)}`, s: `消耗 1 张残页；在「1 方案 → 批命」点一下就能升${g.needHi ? '高级' : '格'}，再回来跑` });
   // 缺的词条没有残页
   const missNow = base ? ypT().filter(k => !ypHit(base, k, YP.onlyHi)) : [];
   // 有残页的
@@ -392,6 +392,106 @@ function ypDiag() {
       pot: A.yao.pot.length,
       cap: typeof yaoCap === 'function' ? yaoCap() : 0,
       pages: Object.keys(pages).reduce((n, k) => n + (pages[k][0] || 0) + (pages[k][1] || 0), 0),
+      // 蚀刻 / 腐化接口只读探测：用于确认游戏是否支持装备词条锁定，不执行洗练或修改
+      etch: (() => {
+        // 收集全局可访问的函数名；只记录名称和参数个数，不导出存档
+        const names = [];
+        // 遍历有限全局对象，避免访问敏感值或触发 getter 副作用
+        try {
+          for (const k of Object.keys(globalThis)) {
+            // 只看名称可能与深渊蚀刻 / 腐化 / 词条保留有关的函数
+            if (!/abyss|etch|corrupt|decay|caff|affix|forge|preserve/i.test(k)) continue;
+            // 读取属性描述符而不是直接取值，避免触发全局 getter 的副作用
+            const desc = Object.getOwnPropertyDescriptor(globalThis, k);
+            // 只记录值为函数的全局项，不读取其他对象
+            if (desc && typeof desc.value === 'function') names.push(`${k}/${desc.value.length}`);
+          }
+        } catch (e) {}
+        // 收集背包和已装备物品中的深渊数据，避免只看白装宿主而漏掉正在洗练的装备
+        const items = [];
+        // 物品来源列表：背包逐件记录位置，装备栏按槽位记录
+        const sources = [];
+        // 背包是数组时加入全部物品
+        if (typeof S !== 'undefined' && S && Array.isArray(S.inv)) S.inv.forEach((it, i) => sources.push({ where: `inv[${i}]`, item: it }));
+        // 装备栏是对象时按槽位加入
+        if (typeof S !== 'undefined' && S && S.equip) Object.keys(S.equip).forEach(slot => sources.push({ where: `equip.${slot}`, item: S.equip[slot] }));
+        // 最多采样 30 件带深渊数据的物品，避免诊断过大
+        for (const src of sources) {
+          // 已达到采样上限就停止
+          if (items.length >= 30) break;
+          // 当前物品
+          const it = src.item;
+          // 空槽位跳过
+          if (!it || typeof it !== 'object') continue;
+          // 优先调用游戏 abyssOf，读不到时退回常见字段
+          let ab = null;
+          try { ab = typeof abyssOf === 'function' ? abyssOf(it) : (it.abyss || null); } catch (e) { ab = null; }
+          // 没有深渊数据的物品不记录
+          if (!ab || typeof ab !== 'object') continue;
+          // 深渊对象的键名可直接显示是否存在 locked / fixed / keep 等字段
+          let abText = '';
+          try { abText = JSON.stringify(ab).slice(0, 3000); } catch (e) { abText = '[unserializable]'; }
+          // 单独保存 caffx 的类型和有限值，判断它是冷却时间、消耗数量还是保留列表
+          let caffx = null;
+          // 只有物品存在该字段时才记录
+          if (Object.prototype.hasOwnProperty.call(it, 'caffx')) {
+            try { caffx = { type: typeof it.caffx, value: JSON.stringify(it.caffx).slice(0, 1500) }; } catch (e) { caffx = { type: typeof it.caffx, value: '[unserializable]' }; }
+          }
+          // 记录物品 id、相关键名、caffx 和深渊对象的有限 JSON，不导出整件装备
+          items.push({
+            where: src.where,
+            id: it.id || it.uid || '',
+            itemKeys: Object.keys(it).filter(k => /abyss|etch|corrupt|caff|affix|lock|fix|keep|preserve/i.test(k)).slice(0, 30),
+            caffx,
+            abyssKeys: Object.keys(ab).slice(0, 40),
+            abyss: abText,
+          });
+        }
+        // 如果蚀刻面板本身已有锁定 / 保留按钮，记录其可见文字，便于直接适配原生交互
+        const lockControls = [];
+        try {
+          if (typeof document !== 'undefined' && document.querySelectorAll) {
+            document.querySelectorAll('button, input[type="checkbox"], [role="button"]').forEach(el => {
+              // 读取按钮文字，输入框没有文字时读关联 title / aria-label
+              const text = String((el.innerText || el.textContent || '') + ' ' + (el.title || '') + ' ' + (el.getAttribute && (el.getAttribute('aria-label') || ''))).trim();
+              // 只保留明确与锁定 / 固定 / 保留有关的控件
+              if (/锁|固定|保留|守住|不被顶/.test(text) && lockControls.length < 30) lockControls.push(text.replace(/\s+/g, ' ').slice(0, 120));
+            });
+          }
+        } catch (e) {}
+        // 读取关键函数源码摘要：只用于判断参数含义，不调用函数
+        const fnSource = {};
+        // 重点检查腐化入口和随机词条生成，限制长度避免诊断过大
+        ['abyssCorrupt', 'abyssRollCaff', 'abyssNormItem'].forEach(k => {
+          try {
+            // 只接受函数，避免读取同名存档对象
+            if (typeof globalThis[k] === 'function') fnSource[k] = String(globalThis[k]).slice(0, 12000);
+          } catch (e) {}
+        });
+        // 记录当前面板 / 弹窗的少量结构，判断是否已经打开蚀刻但按钮不是 button 标签
+        const dialogs = [];
+        try {
+          if (typeof document !== 'undefined' && document.querySelectorAll) {
+            document.querySelectorAll('.modal,.dialog,[role="dialog"],.panel').forEach(el => {
+              // 只记录可见面板，且必须包含深渊 / 蚀刻 / 腐化文字
+              const text = String(el.innerText || '').replace(/\s+/g, ' ').trim();
+              if (text && /蚀刻|腐化|滴落|深渊/.test(text) && dialogs.length < 5) dialogs.push(text.slice(0, 2500));
+            });
+          }
+        } catch (e) {}
+        // 返回接口名、深渊物品结构和当前可见锁定控件；全程只读
+        return {
+          functions: names.slice(0, 80),
+          fnSource,
+          items,
+          lockControls,
+          dialogs,
+          hostSample: host ? {
+            keys: Object.keys(host).filter(k => /etch|corrupt|abyss|caff|affix|lock|fix|sk/i.test(k)).slice(0, 30),
+            etch: host.etch || host.etched || host.abyss || null,
+          } : null,
+        };
+      })(),
       // 词条预览依赖的游戏函数是否存在，便于排查“悬停没有数值”
       entryPreview: {
         yaoLine: typeof yaoLine === 'function',

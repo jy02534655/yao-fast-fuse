@@ -86,12 +86,28 @@ function ypAffByName() {
       if (!m.has(nm.slice(1))) m.set(nm.slice(1), k);
     }
   }
+  // 完整秘技 / 特殊词条表：未在壶内或残页出现的契、变、化也要能按名导入
+  if (typeof YAO_MI !== 'undefined' && YAO_MI) {
+    // 逐个注册，put 不覆盖 AFF 与前面已有的权威名称
+    for (const k of Object.keys(YAO_MI)) put(ypKn(k), k, true);
+  }
   // 常见别名
   m.set('伤害', 'dmgPct');
   m.set('主属性', 'main');
   m.set('全元素伤害', 'ele');
   // 返回
   return m;
+}
+// 特殊词条名称反查：兼容“鸣变化”“变化”和“契：定数”等等价写法
+function ypPasteSkillKey(names, text) {
+  // 去掉空白与可能的冒号前缀
+  const compact = String(text || '').replace(/\s+/g, '').replace(/^(?:鸣|秘技|特殊词条|契|契约)\s*[:：]?/, '');
+  // 依次尝试原文、去前缀短名和补回鸣 / 契前缀
+  const candidates = [String(text || '').trim(), compact, '鸣' + compact, '契' + compact];
+  // 返回第一个已知名称对应的 key
+  for (const name of candidates) if (name && names.get(name)) return names.get(name);
+  // 都不认识时返回空，由调用方进入未识别提示
+  return '';
 }
 // 解析粘贴的装备描述：超过统一输入上限先截断，避免一次性贴入把解析 / 预览卡死
 function ypPasteParse(text) {
@@ -111,6 +127,28 @@ function ypPasteParse(text) {
   let head = 0;
   // 逐行
   for (const raw of lines) {
+    // “鸣：变化，女王……”是词条名单，不能误当成宝石 / 镶嵌说明
+    if (/^(?:鸣|秘技|特殊词条|契|契约)\s*[:：]/i.test(raw) && !/^[+＋-]?\s*[0-9]/.test(raw)) {
+      // 去掉分类前缀后按逗号 / 顿号 / 空白拆成单个名称
+      const listRaw = raw.replace(/^(?:鸣|秘技|特殊词条|契|契约)\s*[:：]\s*/i, '');
+      // 逐个解析名单
+      for (const item of listRaw.split(/[，,、;；\/|]+|\s+/).map(x => x.trim()).filter(Boolean)) {
+        // 使用统一别名反查
+        const key = ypPasteSkillKey(names, item);
+        // 未识别的名称保留提示，不影响其他词条导入
+        if (!key) { out.unknown.push(item); continue; }
+        // 重复词条只记一次
+        if (seen.has(key)) { out.dup.push(item + '→' + key); continue; }
+        // 记录无数值特殊词条
+        out.affixes.push({ raw: item, label: item, value: 0, key, pct: false });
+        // 标记已出现并加入目标
+        seen.add(key);
+        out.keys.push(key);
+      }
+      // 进入属性区并处理下一行
+      head = Math.max(head, 2);
+      continue;
+    }
     // 宝石 / 镶嵌：带冒号且不以数字开头
     if (/[:：]/.test(raw) && !/^[+＋-]?\s*[0-9]/.test(raw)) {
       // 拆名字与数值
@@ -120,22 +158,39 @@ function ypPasteParse(text) {
       // 下一行
       continue;
     }
-    // 词条：+90% 伤害 / +263 主属性
+    // 装备头部 / 部位 / iLv / 强化等级不是词条，不能进入未识别列表
+    if (/i\s*lv|物品等级|装等/i.test(raw) || /^[^+＋-]*[·・][^+＋-]*[·・]/.test(raw)) {
+      // 第二行通常是部位与装等，保留给种族 / 部位识别，其余头部文本忽略
+      if (head <= 1 && !out.slot && /戒指|护符|武器|副手|头盔|胸甲|护腿|手套|靴/.test(raw)) out.slot = raw;
+      // 推进头部序号，避免把后续纯名称行当装备名
+      head = Math.max(head, 2);
+      // 跳过非词条行
+      continue;
+    }
+    // 词条：+90% 伤害 / +263 主属性；装备导出的 +263 敏捷同样走这里
     const m = raw.match(/^[+＋-]?\s*([0-9]+(?:\.[0-9]+)?)\s*%?\s*(.+)$/);
     // 命中词条
     if (m) {
       // 去掉括号注释与空白
       const label = m[2].replace(/[（(].*?[)）]/g, '').replace(/\s+/g, '').trim();
-      // 反查 key
-      const key = names.get(label) || '';
+      // 反查 key；末尾的属性描述可能带「+」或等级后缀，仅用于名称匹配
+      const key = names.get(label) || names.get(label.replace(/[+＋]\d+(?:\.\d+)?%?$/, '')) || '';
       // 记一条
       out.affixes.push({ raw, label, value: parseFloat(m[1]), key, pct: raw.indexOf('%') >= 0 });
-      // 认不出来
+      // 敏捷 / 力量 / 智力等是装备基础属性，不是炼妖词条，直接忽略且不报警
+      if (!key && /^(?:敏捷|力量|智力|体质|精神|耐力|幸运)$/.test(label)) {
+        // 不进入目标，也不计为未识别
+        head = Math.max(head, 2);
+        continue;
+      }
+      // 其他认不出来的数值行保留提示
       if (!key) out.unknown.push(raw);
       // 同一 key 出现第二次
       else if (seen.has(key)) out.dup.push(label + '→' + key);
       // 记 key
       else { seen.add(key); out.keys.push(key); }
+      // 已进入属性区
+      head = Math.max(head, 2);
       // 下一行
       continue;
     }
@@ -177,10 +232,15 @@ function ypPasteParse(text) {
     // 纯名称行：一行里用逗号 / 顿号 / 空格分隔多个特殊词条，如「鸣十三，熄灯，何时，方舟」
     // 只认没数字、没加号的行，避免吃掉「终焉 · 副手 · 炼妖古壶 · iLv 100」这类头部
     if (!/[0-9]/.test(raw) && !/[+＋]/.test(raw)) {
-      // 拆词
+      // 拆词：保留“鸣变化”这类连写，再单独尝试去掉开头“鸣”后的短名
       const toks = raw.split(/[，,、;；\/|]+|\s+/).map(x => x.trim()).filter(Boolean);
-      // 逐个反查：整名 → 去空白 → 去「鸣」前缀
-      const hits = toks.map(t => ({ t, k: names.get(t) || names.get(t.replace(/\s+/g, '')) || names.get(t.replace(/^鸣/, '')) || '' }));
+      // 逐个反查：整名 → 去空白 → 去「鸣」前缀 → “鸣 + 短名”连写
+      const hits = toks.map(t => {
+        // 统一兼容完整名、短名、鸣变化连写和契省略写法
+        const k = ypPasteSkillKey(names, t);
+        // 返回原词与 key
+        return { t, k };
+      });
       // 至少认出一个才当词条行；一个都认不出就留给头部逻辑
       if (toks.length && hits.some(h => h.k)) {
         // 逐条写入

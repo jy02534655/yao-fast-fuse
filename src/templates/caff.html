@@ -1,0 +1,45 @@
+<!-- caff：深渊蚀刻页的腐化词条锁；样式使用独立 yp-caff 前缀，不依赖 #yfp 主面板。 -->
+
+<!-- @template row-1 -->
+<button type="button" class="yp-caff-row${sel ? ' on' : ''}" data-caff-pick="${ypEsc(k)}" data-caff-on="${sel ? '0' : '1'}"${!sel && full ? ' disabled' : ''}><b>${ypEsc(name)}</b></button>
+<!-- @endtemplate row-1 -->
+
+<!-- @template empty-1 -->
+<p class="yp-caff-empty">先在蚀刻页选择要洗练的装备</p>
+<!-- @endtemplate empty-1 -->
+
+<!-- @template float-1 -->
+<div class="yp-caff-dialog"><div class="yp-caff-float-body" id="yp-caff-float-body"></div></div>
+<!-- @endtemplate float-1 -->
+
+<!-- @template lock-1 -->
+<button type="button" class="yp-caff-row${on ? ' on' : ''}" data-caff-lock="${ypEsc(k)}" data-caff-on="${on ? '0' : '1'}" title="点击锁定或解锁；锁定的词条下次腐化不会被顶掉">${ypEsc(name)}</button>
+<!-- @endtemplate lock-1 -->
+
+<!-- @template lock-empty-1 -->
+<p class="yp-caff-empty">先在蚀刻页选择装备</p>
+<!-- @endtemplate lock-empty-1 -->
+
+<!-- @template lock-empty-2 -->
+<p class="yp-caff-empty">当前装备还没有腐化词条，先腐化一次</p>
+<!-- @endtemplate lock-empty-2 -->
+
+<!-- @template panel-1 -->
+<section class="yp-caff-box" data-caff-panel="1">
+  <div class="yp-caff-head"><b>腐化词条</b><span>锁定 ${locks.length}/2 · 目标 ${picks.length}/2</span><button type="button" class="btn icon" data-caff-close="1" title="关闭" aria-label="关闭">×</button></div>
+  <div class="yp-caff-sec">
+    <div class="yp-caff-title">当前词条（点击锁定，最多两条）</div>
+    <div class="yp-caff-rows">${lockRows || lockHint}</div>
+  </div>
+  <div class="yp-caff-sec">
+    <div class="yp-caff-title">洗练目标（最多两条，自动反复滴落直到命中）</div>
+    <div class="yp-caff-rows">${rows}</div>
+  </div>
+  <div class="yp-caff-actions">
+    <button type="button" class="btn pri" data-caff-wash="start"${running || !picks.length ? ' disabled' : ''}>开始洗练</button>
+    <button type="button" class="btn" data-caff-wash="stop"${running ? '' : ' disabled'}>停止</button>
+  </div>
+  <p class="yp-caff-status">${ypEsc(status)}</p>
+  ${note ? `<p class="yp-caff-note">${ypEsc(note)}</p>` : ''}
+</section>
+<!-- @endtemplate panel-1 -->

@@ -37,6 +37,31 @@ function countOf(text, needle) {
   return text.split(needle).length - 1;
 }
 
+// 每次构建自动递增补丁号，并同步 mod.json 与 src/00-head.js 的 YP_VER
+function bumpVersion() {
+  // 读发布清单
+  const mod = JSON.parse(fs.readFileSync(MOD_JSON, 'utf8'));
+  // 只接受 x.y.z 三段数字，避免写坏版本号
+  const m = /^(\d+)\.(\d+)\.(\d+)$/.exec(String(mod.version || ''));
+  // 格式不对直接失败
+  if (!m) throw new Error(`mod.json.version 不是 x.y.z 格式：${mod.version}`);
+  // 补丁号 +1
+  const next = `${m[1]}.${m[2]}.${Number(m[3]) + 1}`;
+  // 写回 mod.json，保持两空格缩进与末尾换行
+  mod.version = next;
+  fs.writeFileSync(MOD_JSON, JSON.stringify(mod, null, 2) + '\n', 'utf8');
+  // 源码里的版本声明
+  const headPath = path.join(SRC_DIR, '00-head.js');
+  // 读原文
+  const head = fs.readFileSync(headPath, 'utf8');
+  // 缺声明时不能继续，否则产物版本与清单会不一致
+  if (!/const YP_VER = '[^']*'/.test(head)) throw new Error('src/00-head.js 缺少 YP_VER 声明');
+  // 只替换这一处声明
+  fs.writeFileSync(headPath, head.replace(/const YP_VER = '[^']*'/, `const YP_VER = '${next}'`), 'utf8');
+  // 返回新版本，供构建自检与日志使用
+  return next;
+}
+
 // 递归复制目录（不用 fs.cpSync：当前 Node / Windows 环境下会原生崩溃）
 function copyDir(from, to) {
   // 目标目录
@@ -126,7 +151,7 @@ function checkDocRefs() {
 }
 
 // 写文件、自检并打印体积对照
-function emit(output, srcLen, srcLines, srcVer, srcMarks) {
+function emit(output, srcLen, srcLines, srcVer, srcMarks, markVals) {
   // 压缩版补一个末尾换行，方便命令行查看与 git diff
   const finalText = output.endsWith('\n') ? output : output + '\n';
   // 重建输出目录
@@ -144,11 +169,14 @@ function emit(output, srcLen, srcLines, srcVer, srcMarks) {
   if (srcVer !== modVer) {
     throw new Error(`版本不一致：YP_VER=${srcVer || '(未找到)'}，mod.json=${modVer}`);
   }
-  // 关键标记：所有 data-yp= 属性都是 CSS / 选择器依赖，压缩前后数量必须一致
-  const outMarks = countOf(finalText, 'data-yp=');
-  // 数量对不上说明压缩动了字符串，直接失败
-  if (outMarks !== srcMarks) {
-    throw new Error(`data-yp= 标记数量变化：${srcMarks} → ${outMarks}`);
+  // 关键标记：所有 data-yp 取值都是 CSS / 选择器依赖，压缩后必须逐个仍然存在（允许压缩器合并重复字面量导致总数变化）
+  const outText = finalText;
+  // 缺失的取值
+  const missingMarks = markVals ? [...markVals].filter(v => !outText.includes(`data-yp="${v}"`)) : [];
+  // 有缺失说明压缩动了字符串，直接失败
+  if (missingMarks.length) {
+    // 报出具体缺失项，便于定位
+    throw new Error(`data-yp 取值缺失：${missingMarks.map(v => JSON.stringify(v)).join('、')}`);
   }
   // 输出版本字符串，方便在游戏日志里确认
   if (!finalText.includes(`'${modVer}'`) && !finalText.includes(`"${modVer}"`)) {
@@ -170,11 +198,13 @@ function emit(output, srcLen, srcLines, srcVer, srcMarks) {
   console.log(`  输出 ${outBytes.toLocaleString()} B / ${outLines.toLocaleString()} 行（较源码 ${delta}%）`);
   console.log(`  SHA256 ${hash}`);
   console.log(`  静态文件 ${['mod.json', ...STATIC_FILES.slice(1), ...STATIC_DIRS.map(d => d + '/')].join('、')}`);
-  console.log(`  自检通过：node --check、版本 ${modVer}、data-yp= ${outMarks} 处、文档引用 ${docRefs} 条均有效`);
+  console.log(`  自检通过：node --check、版本 ${modVer}、data-yp= ${countOf(finalText, 'data-yp=')} 处、文档引用 ${docRefs} 条均有效`);
 }
 
 // 主流程：读清单 → 拼接 →（可选压缩）→ 落盘自检
 function main() {
+  // 先递增版本号，后续拼接与自检都用新版本
+  bumpVersion();
   // 读片段清单
   const parts = JSON.parse(fs.readFileSync(MANIFEST, 'utf8'));
   // 清单不能为空
@@ -211,8 +241,10 @@ function main() {
   const srcLines = countOf(code, '\n');
   // 源码版本号：压缩后变量名会被改名，必须在压缩前取值
   const srcVer = (code.match(/const YP_VER = '([^']+)'/) || [])[1];
-  // 源码里的 data-yp= 标记数，压缩后必须保持不变
+  // 源码里的 data-yp= 标记数（只用于报告；压缩器会把条件拼接的两个字面量合并，总数可能减一）
   const srcMarks = countOf(code, 'data-yp=');
+  // 源码里出现的全部静态 data-yp 取值，压缩后每个取值都必须仍可查到（含 ${...} 的运行时拼接不参与比对）
+  const srcMarkVals = new Set([...code.matchAll(/data-yp="([^"]*)"/g)].map(m => m[1]).filter(v => !v.includes('${')));
   // 不压缩：直接落盘（用于逐字节比对与调试）
   if (!MINIFY) return emit(code, srcLen, srcLines, srcVer, srcMarks);
   // 压缩：terser 是异步 API，用 then 链式写（不引入 await / try-catch）
@@ -231,7 +263,7 @@ function main() {
     // terser 没给出代码说明压缩失败
     if (!result.code) throw new Error('terser 没有产出代码');
     // 落盘并自检
-    return emit(result.code, srcLen, srcLines, srcVer, srcMarks);
+    return emit(result.code, srcLen, srcLines, srcVer, srcMarks, srcMarkVals);
   });
 }
 

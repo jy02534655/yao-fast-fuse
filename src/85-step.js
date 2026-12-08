@@ -53,11 +53,7 @@ function ypDoSynth() {
   if (!plan.ok) { YP.note = '合成不可行：' + plan.reason; YP.noteKind = 'bad'; ypRender(); return; }
   // 具体组合
   const best = plan.best;
-  // 执行前按当前全局门槛复核期望品质，避免界面缓存或事件绕过合成计划检查
-  const expectedApt = ypSynthApt(best.trio);
-  const expectedG = ypSynthG(best.trio);
-  const qualityText = ypQualityText({ g: expectedG }, expectedApt);
-  if (qualityText || (YP.gHard && YP.gMin > 0 && expectedG < YP.gMin - 1e-9)) { YP.note = `这组三只材料的期望品质未达标：${qualityText || `成长 ${expectedG.toFixed(3)}/${YP.gMin.toFixed(2)}（材料成长硬排除）`}。请换更高资质 / 成长的材料，或降低目标下限`; YP.noteKind = 'bad'; ypRender(); return; }
+  // 资质 / 成长成品门槛已删除，执行前不再按旧数值拦截定向合成
   // 费用
   const c = typeof yaoSynthCost === 'function' ? yaoSynthCost() : { jade: 20, gold: 0 };
   // 不够
@@ -83,7 +79,7 @@ function ypDoSynth() {
   // 说明
   YP.note = '合成完成'; YP.noteKind = 'good';
   // 进结果页
-  YP.step = 4;
+  YP.step = 3;
   // 音效
   if (typeof sfx === 'function') sfx('legend');
   // 重画

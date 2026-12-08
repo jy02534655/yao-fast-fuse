@@ -27,14 +27,10 @@ function ypIsSoul(s) {
   // 兜底：名称带「之魂」
   return !!(s && String(s.sp).indexOf('之魂') >= 0);
 }
-// 成长是否达标（教程建议线 1.10；传配置时读配置）
+// 材料成长硬排除已随成品门槛一并移除；保留兼容入口，所有材料都通过
 function ypGrowthOk(s, c) {
-  // 下限
-  const gMin = c ? c.gMin : YP.gMin;
-  // 没设下限就都算达标
-  if (!(gMin > 0)) return true;
-  // 比下限低
-  return !!(s && s.g + 1e-9 >= gMin);
+  // 成长只参与排序与期望值提示，不再决定材料是否可用
+  return true;
 }
 // 材料成长权重：0 达标 / 1 不达标（只降权时用来排在后面）
 function ypGrowthPen(s, c) {
@@ -51,8 +47,7 @@ function ypMatOk(s, base, c) {
   if (s.lock) return false;
   // 魂默认不作为炼妖材料：教程里魂是毕业的种子；高级设置里显式开启才会被消耗
   if (!(c ? c.allowSoul : YP.allowSoul) && ypIsSoul(s)) return false;
-  // 材料成长硬门槛；资质是成品期望门槛，不在此淘汰低资质父母
-  if ((c ? c.gHard : YP.gHard) && !ypGrowthOk(s, c)) return false;
+  // 旧材料成长硬排除已废弃，不在此过滤任何低成长材料
   // 种族 / 五行过滤
   if (!ypRaceOk(s, c)) return false;
   // 通过
@@ -70,7 +65,14 @@ function ypMats(base, c) {
 // 壶指纹缓存：不是时间窗口，靠显式失效（每次真正改壶 + 每次重画的 id 集合哈希兜底）
 let ypPotSigGen = 1, ypPotSigCk = '', ypPotSigVal = '', ypPotSigArr = null;
 // 标记壶状态已变：下一次取指纹重算
-function ypPotDirty() { ypPotSigGen++; }
+function ypPotDirty() {
+  // 壶指纹代数增加，下次读取重新扫描全部对象
+  ypPotSigGen++;
+  // 底子候选和续跑建议也必须立即失效；只增加壶代数不会自动清空独立缓存
+  if (typeof ypBasesCk !== 'undefined') ypBasesCk = '';
+  if (typeof ypBasesOut !== 'undefined') ypBasesOut = null;
+  if (typeof ypResumeCk !== 'undefined') ypResumeCk = '';
+}
 // 上次重画时看到的壶 id 集合哈希
 let ypPotTouchFull = '';
 // 单只妖灵参与指纹的串：ypPotSig 与 ypPotTouch 共用，防止两处口径漂移
@@ -88,8 +90,8 @@ function ypPotLine(s) {
 function ypPotTouch() {
   // 壶
   const pot = (A.yao && A.yao.pot) || [];
-  // 是否校验全字段：非运行态才做，避免运行期间每帧多花 1-2ms
-  const fullFields = !YP.running;
+  // 普通炼妖运行态可只看 id；毕业 / 夺魂期间 id 不变但词条会变，也必须检查完整字段
+  const fullFields = !YP.running || !!(YP.grad && (YP.grad.on || YP.grad.paused));
   // FNV 初值
   let h = 2166136261;
   // 逐只

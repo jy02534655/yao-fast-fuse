@@ -98,10 +98,12 @@ function ypGradBox() {
   const mingTx = ms.length ? ms.map(x => x.done
     ? `${ypEsc(ypKn(x.k))}（已夺魂 / 已拥有）`
     : `${ypEsc(ypKn(x.k))}（可用 ${x.n} / 目标 ${x.need} 只${x.short ? `，还差 ${x.short}` : ''}）`).join(' · ') : '未配置';
+  // 自动凑秘技常驻条放在毕业资源缺口清单上方，两个分支都保留
+  const miBox = ypMiBox();
   // 有硬卡点：只列卡点，底部「下一步」不可点
-  if (hard.length) return __YP_HTML__('graduate/ypGradBox-1');
+  if (hard.length) return miBox + __YP_HTML__('graduate/ypGradBox-1');
   // 条件齐：唯一主入口（按钮在底部操作行）
-  return __YP_HTML__('graduate/ypGradBox-2');
+  return miBox + __YP_HTML__('graduate/ypGradBox-2');
 }
 
 
@@ -122,29 +124,39 @@ function ypRiftBox() {
   const groups = ypMythFloorGroups();
   // 表行
   const rows = groups.map(g => __YP_HTML__('graduate/rows-1')).join('');
-  // 当前设置
+  // 当前手动默认层设置
   const cur = YP.riftFloor || 0;
-  // 进度与推荐
+  // 当前自定义上限
+  const maxFloor = YP.riftMaxFloor || 0;
+  // 进度、推荐与最终生效层
   const info = ypRiftInfo();
-  // 当前层是否逢十（统一走 ypRiftGate）
+  // 实际用于自动凑魂 / 前往的层；配置不足时仍显示计算出的上限层，但会阻断启动
+  const effective = info.final || info.rec;
+  // 手动默认层是否逢十（统一走 ypRiftGate）
   const gate = ypRiftGate(cur);
-  // 当前层说明
+  // 实际生效层是否逢十
+  const effectiveGate = ypRiftGate(effective);
+  // 手动层被抬高 / 截取的原因
+  const adjustTx = info.plan ? ypRiftFloorAdjustText(info.plan) : '';
+  // 当前层说明：手动值保留原样，同时补充最终生效层
   const curTx = cur
-    ? (gate ? `${cur} 层是逢十层：神兽刷新率 25%（普通层 8%）` : `${cur} 层是普通层：神兽刷新率 8%；逢十层才是 25%`) + (cur >= 150 ? '；150 层起 30% 真身（收魂 16%、双倍神话掉落）' : '；150 层起才有 30% 真身')
-    : `自动推荐 ${info.rec} 层：${info.why}`;
-  // 最近的下方逢十层
-  const gateLo = Math.floor(cur / 10) * 10;
-  // 最近的上方逢十层；当前层本身逢十时就取它自己
-  const gateHi = gate ? cur : gateLo + 10;
+    ? (gate ? `手动默认 ${cur} 层是逢十层：神兽刷新率 25%（普通层 8%）` : `手动默认 ${cur} 层是普通层：神兽刷新率 8%；逢十层才是 25%`) + (cur >= 150 ? '；150 层起 30% 真身（收魂 16%、双倍神话掉落）' : '；150 层起才有 30% 真身') + (adjustTx || `；本次实际仍选 ${effective} 层`)
+    : `自动推荐 ${info.rec} 层；本次实际选 ${effective} 层：${info.why}${adjustTx}`;
+  // 最近的下方逢十层按实际生效层计算，避免上限截取后仍提示无关的原始输入层
+  const gateLo = Math.floor(effective / 10) * 10;
+  // 最近的上方逢十层；实际层本身逢十时就取它自己
+  const gateHi = effectiveGate ? effective : gateLo + 10;
   // 提示用的最近逢十层（10 层以下没有下方逢十层）
   const gateNear = gateLo > 0 ? `${gateLo} / ${gateHi}` : `${gateHi}`;
-  // 手填了非逢十层：明确提示，不静默取整
-  const offGate = cur > 0 && !gate;
-  // 进度不足
-  const low = info.gate && info.max < info.gate;
+  // 实际生效层为非逢十层：明确提示，不静默取整
+  const offGate = effective > 0 && !effectiveGate && !info.blocked;
+  // 挑战进度或自定义上限不足
+  const low = !!info.blocked;
+  // 仅自定义上限低于目标起始层
+  const capLow = !!info.capLow;
   // 建议层取整说明：有目标神兽时自动推荐已向下取整到逢十层
   const recRuleTx = info.gate
-    ? '自动推荐向下取到 10 的倍数（646 → 640，不足 10 取 10，且不低于目标界起始层）'
+    ? '深层推荐向下取到 10 的倍数（646 → 640，不足 10 取 10，且不低于目标界起始层）；低界目标默认停在起始层'
     : '当前没有目标神兽：推荐层按普通掉落封顶层取，不强制逢十';
   // 返回
   return __YP_HTML__('graduate/ypRiftBox-1');

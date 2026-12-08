@@ -29,7 +29,7 @@
 
 <!-- @template ypGradBox-1 -->
 <div class="box bad" id="yp-grad">
-    <div class="t">一键毕业：还差 ${hard.length} 项，补齐后即可开跑</div>
+    <div class="t">毕业步骤：还差 ${hard.length} 项，补齐后即可开跑</div>
     <div class="d">底子 <b>${ypEsc(yaoName(base))}</b>；计划 ${plan.ling.length} 条已选灵技${plan.qi ? ` + 1 契（${ypEsc(ypKn(plan.qi))}）` : ''} + ${plan.mings.length} 鸣</div>
     ${hard.map(row).join('')}
     ${capTx ? `<div class="hint" style="color:#f0d070">${ypEsc(capTx)}</div>` : ''}
@@ -50,7 +50,7 @@
     ${odds.rows.length ? `<div class="hint"${odds.all < .9 ? ' style="color:#f0d070"' : ''}>当前剩余鸣的夺魂整体成功率约 ${Math.round(odds.all * 100)}%：${odds.rows.map(x => `${ypEsc(ypKn(x.k))} ${Math.round(x.ok * 100)}%（${x.n} 只）`).join(' · ')}。资源目标：剩余鸣整体 ≥90%。${soulMissing.length ? '<button class="btn" data-yp="miresource">继续凑资源</button>' : '<span style="color:#8fd6a4">魂资源已足，无需继续刷；点底部下一步执行。</span>'}</div>` : `<div class="hint" style="color:#8fd6a4">目标鸣均已在底子上，无需再准备夺魂魂。</div>`}
     ${plan.foreignMi.length ? `<div class="hint" style="color:#f0d070">未选旧秘技仍会占格：${plan.foreignMi.map(ypKn).join('、')}；夺魂不会顶替它们</div>` : ''}
     ${soft.map(row).join('')}
-    <div class="hint">${YP.grad.paused ? '毕业当前已暂停：到「3 过程」页点「继续毕业」；若停在入器前，先准备白装宿主再继续。' : '点底部「下一步：执行」开始；按顺序自动跑，可随时停止'}</div>
+    <div class="hint">${YP.grad.paused ? '毕业当前已暂停：到「2 过程」页点「继续毕业」；若停在入器前，先准备白装宿主再继续。' : '点底部「下一步：执行」开始；按顺序自动跑，可随时停止'}</div>
   </div>
 <!-- @endtemplate ypGradBox-2 -->
 
@@ -71,7 +71,7 @@
       ${(G.on || G.paused) ? `<button class="btn danger" data-yp="gradstop">停止毕业</button>` : ''}
       ${G.paused ? `<button class="btn pri" data-yp="gradresume">继续毕业</button>` : ''}
       ${G.paused && G.phase === 'imbue' ? `<button class="btn" data-yp="gradequip">打开装备 / 背包</button>` : ''}
-      ${(G.phase === 'done' && G.result) ? `<button class="btn" data-yp="go" data-v="4">看汇总</button>` : ''}
+      ${(G.phase === 'done' && G.result) ? `<button class="btn" data-yp="go" data-v="3">看汇总</button>` : ''}
     </div>
   </div>
 <!-- @endtemplate ypGradProgressBox-1 -->
@@ -97,14 +97,16 @@
 <div class="box" id="yp-rift">
     <div class="t">秘境层数</div>
     <div class="hint">当前角色最高通过 <b>${info.best}</b> 层（可挑战 <b>${info.max}</b> 层）</div>
-    <div class="hint">推荐层 <b>${info.rec}</b>：${info.why}</div>
-    <div class="hint">建议层取整规则：${recRuleTx}；手填其他层按普通层 8% 生效，不会被自动改写。</div>
-    <div class="hint">普通掉落（装备 ilvl / 宝石 / 魂玉 / 稀有率）在 <b>${info.cap}</b> 层封顶；再高只增加深渊结晶 / 巅峰经验（王庭碎片到 85 层封顶）。想刷这些再手填更高层（当前可填 ${info.max}）。</div>
-    ${low ? `<div class="hint" style="color:#ff8a8a">目标界要 ${info.gate} 层，当前最高只能进 ${info.max} 层；先把秘境纪录推上去</div>` : ''}
-    <div class="row"><span class="nm">默认层数</span><input class="ypnum ypnum-mid" data-yp="riftfloor" type="number" min="0" max="999" step="10" value="${YP.riftFloor}" title="逢十层神兽刷新率 25%、普通层 8%；可手填任意层，不会自动改成别的值"><span class="hint">0 = 自动推荐</span></div>
+    <div class="hint">策略推荐 <b>${info.rec}</b> 层｜本次实际选 <b>${effective}</b> 层：${info.why}</div>
+    <div class="hint">建议层取整规则：${recRuleTx}；手填其他层按普通层 8% 生效，输入框保留原值，实际层以下方说明为准。</div>
+    <div class="hint">普通掉落（装备 ilvl / 宝石 / 魂玉 / 稀有率）在 <b>${info.cap}</b> 层封顶；再高只增加深渊结晶 / 巅峰经验（王庭碎片到 85 层封顶）。想刷这些再手填更高层（当前可挑战 ${info.max}）。</div>
+    ${low ? `<div class="hint" style="color:#ff8a8a">${ypEsc(info.why)}</div>` : ''}
+    ${capLow && !low ? `<div class="hint" style="color:#ffcf6a">选层上限 ${maxFloor} 层低于目标起始层 ${info.gate} 层：自动凑魂和手动前往都会停止，请调高上限或设为 0。</div>` : ''}
+    <div class="row"><span class="nm">默认层数</span><input class="ypnum ypnum-mid" data-yp="riftfloor" type="number" min="0" max="999" step="10" value="${YP.riftFloor}" title="0 = 按目标推荐；大于 0 时优先使用手动层数，但仍会抬到目标界起始层，并受选层上限和可挑战层限制"><span class="hint">0 = 自动推荐</span></div>
+    <div class="row"><span class="nm">选层上限</span><input class="ypnum ypnum-mid" data-yp="riftmaxfloor" type="number" min="0" max="999" step="10" value="${YP.riftMaxFloor}" title="0 = 不额外限制；大于 0 时，自动凑魂和设心愿并前往都不会选择更高层"><span class="hint">0 = 不限制；建议先设 100～140</span></div>
     <div class="hint">${curTx}</div>
-    ${offGate ? `<div class="hint" style="color:#ffcf6a">${cur} 层不是逢十层：随机神兽刷新率 8%（逢十 25%）。但心愿满后，任意 ≥ 目标界起始层的守护者仍必出心愿神兽，不影响定向许愿；最近的逢十层 ${gateNear}${gateHi > info.max ? `（${gateHi} 层还进不去，当前可挑战 ${info.max} 层）` : ''}。</div>` : ''}
-    <div class="hint">手填 = 手动覆盖：高于推荐层就按手填；低于目标界起始层会被抬到起始层，避免神兽根本不出现；超过可挑战上限按上限算；非逢十层保留原值，不会自动取整。</div>
+    ${offGate ? `<div class="hint" style="color:#ffcf6a">实际选层 ${effective} 不是逢十层：随机神兽刷新率 8%（逢十 25%）。但心愿满后，任意 ≥ 目标界起始层的守护者仍必出心愿神兽，不影响定向许愿；最近的逢十层 ${gateNear}${gateHi > info.max ? `（${gateHi} 层还进不去，当前可挑战 ${info.max} 层）` : ''}。</div>` : ''}
+    <div class="hint">最终选层规则：手动默认层（0 用推荐）低于目标界起始层会抬到起始层；超过当前可挑战层或「选层上限」会向下截取。若上限低于目标起始层，则停止并提示，不会进入刷不到目标的层。修改只影响之后的选层，不会退出当前战斗。</div>
     ${rows ? `<details><summary class="hint">每个神兽的起始层 / 许愿生效层（固定数据）</summary>${rows}
       <div class="hint">这些层都是该界最低的逢十层：神兽刷新率 25%（普通层 8%）；许愿也只在 ≥ 该层生效。起点之后每 10 层同样是 25%，但目标界权重不会更高，且怪物更强。</div>
     </details>` : ''}

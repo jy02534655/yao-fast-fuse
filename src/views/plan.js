@@ -180,8 +180,8 @@ function ypStepPlan(d0) {
     const favTag = s.keep ? ' · 收藏' : '';
     // 异族标注：目标成品种族只影响炼妖，一键毕业不会改变底子种族
     const goalSpTag = YP.spGoal && s.sp !== YP.spGoal ? ' · 仅毕业(异族)' : '';
-    // 下拉只保留短状态，详细阻断原因放到 select 的 data-tip，避免超长 option 撑出横向滚动条
-    const gradTag = rating.ok ? ' · 可毕业' : ' · 有冲突';
+    // 空目标时没有「冲突」可言；正常目标下只分可毕业 / 有冲突
+    const gradTag = !ypT().length ? ' · 未设目标' : (rating.ok ? ' · 可毕业' : ' · 有冲突');
     // 完整悬浮说明：名称 + 命中 / 杂词条 / 种族 + 毕业阻断原因
     const fullTip = `${yaoName(s)} · 命中 ${rating.hit}/${ypT().length}${goalSpTag} · ${rating.reason}${tierTag}${tag}`;
     // 返回：option 不支持可靠的逐行 title，把原因同步给外层 select 的当前项提示由事件层读取
@@ -198,16 +198,20 @@ function ypStepPlan(d0) {
   const raceList = YP.showUnfitBases ? ypAllRaceBases() : baseList;
   // 合并收藏与普通底子，统一排序并按 id 去重
   const choiceRows = ypBaseChoiceRows(favAll.concat(raceList));
+  // 空目标时魂没有可写目标，先从候选里隐藏；当前已选魂仍保留，避免选中项凭空消失
+  const pickRows = !ypT().length
+    ? choiceRows.filter(row => !ypIsSoul(row.s) || (curBase && row.s.id === curBase.id))
+    : choiceRows;
   // 可毕业候选数量：为 0 时不能让下拉彻底空白，否则玩家无法选择并处理现有问题底子
-  const readyN = choiceRows.filter(row => row.rating.ok).length;
+  const readyN = pickRows.filter(row => row.rating.ok).length;
   // 没有可毕业候选时自动展示问题项（仍按问题严重程度排序），但最多 60 只
-  const fallbackUnfit = readyN === 0 && choiceRows.length > 0;
+  const fallbackUnfit = readyN === 0 && pickRows.length > 0;
   // 默认只展示可毕业候选；兜底或显示全部时保留前 60 只，避免下拉过长
-  const visibleRows = choiceRows
+  const visibleRows = pickRows
     .filter(row => fallbackUnfit || baseVisible(row))
     .slice(0, (YP.showUnfitBases || fallbackUnfit) ? 60 : 120);
   // 被毕业评级隐藏的数量；兜底展示时不再把这些算作隐藏项
-  const hiddenN = fallbackUnfit ? 0 : choiceRows.filter(row => !baseVisible(row)).length;
+  const hiddenN = fallbackUnfit ? 0 : pickRows.filter(row => !baseVisible(row)).length;
   // 当前未选底子时，直接显示首位候选的完整阻断原因，不依赖鼠标悬浮
   const firstRow = visibleRows[0] || null;
   // 当前已选对象优先显示它的状态；否则显示首位候选
@@ -294,6 +298,7 @@ function ypStepPlan(d0) {
     ypPlanRow('synth', '定向合成收尾', __YP_HTML__('plan/plans-4'), synDesc),
     ypPlanRow('fuse', '炼妖兜底重掷', __YP_HTML__('plan/plans-5'), fuseDesc),
   ].join('');
+  // 自动凑秘技常驻条已并入 ypGradBox 的资源缺口清单上方，这里不再重复挂载
   // 安全阀
   const gd = YP.guard;
   // 未选底子：只显示选底指引，不展示以空底子算出的概率、占位和推荐材料

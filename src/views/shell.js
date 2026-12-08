@@ -53,22 +53,24 @@ function ypRender() {
   // 页面变化：清空旧位置
   if (viewKey !== ypBodyScrollMem.key) ypBodyScrollMem.top = 0;
   // 本次是否为短占位页
-  const nextBusy = !YP.tuoMode && YP.step === 2 && YP.calcBusy;
+  const nextBusy = !YP.tuoMode && YP.step === 1 && YP.calcBusy;
   // 本次重绘应恢复的位置
   const restoreTop = ypBodyScrollMem.top;
   // 记录本次页面与 busy 状态，供下一次重绘判断
   ypBodyScrollMem.key = viewKey; ypBodyScrollMem.busy = nextBusy;
   // 顶栏右侧只留刷新 / 关闭，不再放提示文字
-  // 步骤按钮（拓印模式只留返回炼妖；炼妖模式四步 + 拓印入口，执行中不显示避免打断）
+  // 步骤条只放 0–4 步与执行中返回；拓印放右侧操作区，避免顶部换行和文字裁切
   const steps = YP.tuoMode
     ? __YP_HTML__('shell/steps-1')
-    : [[1, '目标'], [2, '方案'], [3, '过程'], [4, '结果']].map(([v, n]) => __YP_HTML__('shell/steps-2')).join('') + (YP.running ? '' : __YP_HTML__('shell/steps-3')) + ((!YP.tuoMode && YP.running && YP.step !== 3) ? __YP_HTML__('shell/steps-4') : '') + ((!YP.tuoMode && (YP.running || YP.mi.on)) ? __YP_HTML__('shell/steps-5') : '');
+    : [[0, '目标 · 提质'], [1, '方案'], [2, '过程'], [3, '结果']].map(([v, n]) => __YP_HTML__('shell/steps-2')).join('') + ((YP.running || YP.grad.on) && YP.step !== 2 ? __YP_HTML__('shell/steps-4') : '');
+  // 顶部不再提供收起；运行中仍可关闭面板，进度浮层会保留
+  const headExtra = YP.tuoMode ? '' : __YP_HTML__('shell/steps-3');
   // 计算阶段：先画一帧进度条，再让出事件循环做实际重算
   const busyPage = __YP_HTML__('shell/busyPage-1');
   // 方案数据：方案 / 过程 / 结果页共用一份，避免同帧重复重算（拓印模式不需要）
-  const pd = (!YP.tuoMode && (YP.step === 2 || YP.step === 3 || YP.step === 4)) ? ypPlanData() : null;
+  const pd = (!YP.tuoMode && (YP.step === 1 || YP.step === 2 || YP.step === 3)) ? ypPlanData() : null;
   // 页面（拓印模式走拓印页；计算中只画进度条，避免同步重算时没有反馈）
-  const page = YP.tuoMode ? ypTuoPage() : (YP.step === 2 && YP.calcBusy ? busyPage : YP.step === 1 ? ypStepTarget() : YP.step === 2 ? ypStepPlan(pd) : YP.step === 3 ? ypStepRun(pd) : ypStepResult(pd));
+  const page = YP.tuoMode ? ypTuoPage() : (YP.step === 1 && YP.calcBusy ? busyPage : YP.step === 0 ? ypQualityPage() : YP.step === 1 ? ypStepPlan(pd) : YP.step === 2 ? ypStepRun(pd) : ypStepResult(pd));
   // 内容
   root.innerHTML = __YP_HTML__('shell/ypRender-2');
   // 整页重画会换掉旧节点：固定住的 ? 浮层若指向已脱离的节点就收起，避免悬在新界面上

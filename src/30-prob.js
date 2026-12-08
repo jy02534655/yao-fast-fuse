@@ -495,16 +495,17 @@ function ypBestMate(c) {
   }
   // 种族要求
   const sp = ypSpReq(c);
-  // 当前底子是否还有品阶 / 种族 / 品质等非词条门槛需要推进
+  // 当前底子是否还有品阶 / 种族等非词条门槛需要推进；品质门槛已删除
   const metaNeed = (c.kindMin >= 0 && base.kind < c.kindMin)
-    || (!!sp && base.sp !== sp)
-    || ypQualityMissing(base, null, c).length > 0;
+    || (!!sp && base.sp !== sp);
   // 主灵词条
   const bKeys = new Set(base.sk.map(x => x.k));
   // 主灵高级情况
   const bHi = new Map(base.sk.map(x => [x.k, x.hi || 0]));
   // 目标
   const T = ypT(c);
+  // 目标词条是否已经全部满足；只有此时才允许零增益的纯数值优化材料
+  const allHit = T.every(k => ypHit(base, k, c.onlyHi));
   // 粗筛结果
   const rough = [];
   // 扫壶
@@ -537,8 +538,8 @@ function ypBestMate(c) {
     const exApt = ypFuseApt(base.apt, s.apt);
     // 期望成长
     const exG = ypFuseG(base.g, s.g);
-    // 硬门槛：一条缺口都补不上且没有其它门槛可推进，直接排除（展示口径不排除）
-    if (gain <= 0 && !c.forDisplay && !metaNeed) continue;
+    // 词条未齐时仍要求材料能补缺口；已经全命中时允许用高成长 / 高资质材料继续优化
+    if (gain <= 0 && !c.forDisplay && !metaNeed && !allHit) continue;
     // 旧口径系数与加权数值分：一遍遍历同时算，避免重复调 yaoLine
     const vp = ypValPair(exApt, exG, T, c);
     // 成长口径：材料综合分（成长 35 / 下限 25 / 资质 25 / 池重合 15）
@@ -583,8 +584,8 @@ function ypBestMate(c) {
     const exG = ypFuseG(base.g, s.g);
     // 期望成品的品质缺口：只看炼妖后的期望值，不要求材料自身先达标
     const exQuality = ypQualityMissing({ g: exG }, exApt, c).length;
-    // 词条已齐、只缺品质时，把期望品质放在概率与词条增益之前，优先选能抬高双亲平均值的材料
-    const qualityFirst = g === 0 && ypQualityMissing(base, null, c).length > 0;
+    // 全部目标已命中后，把数值期望放在概率与词条增益之前，优先选能抬高双亲平均值的材料
+    const qualityFirst = g === 0 && allHit;
     // 成长口径：通常先看概率 / 补词条；品质优化阶段先看期望缺口，再看概率与成长综合分
     const key = qualityFirst
       ? [-exQuality, p, -ypGrowthPen(s, c), ypMateScore(base, s, T, c), ypValHead(exApt, exG, T, c), -u]
@@ -751,9 +752,9 @@ function ypProgressMate(c) {
       // 材料能补：有这条，且需要高级时要高级
       if (s.sk.some(x => x.k === k && (!needHi || x.hi))) gain++;
     }
-    // 词条已齐但品质未达时，允许零词条增益的材料参与，用高资质 / 高成长双亲继续优化
-    const qualityNeed = ypQualityMissing(base, null, c).length > 0;
-    if (gain <= 0 && !qualityNeed) continue;
+    // 目标全部命中后，允许零词条增益的材料参与，用高资质 / 高成长双亲继续优化
+    const allHit = T.every(k => ypHit(base, k, c.onlyHi));
+    if (gain <= 0 && !allHit) continue;
     // 池大小
     const u = ypPool(base, s).size;
     // 期望成品的资质

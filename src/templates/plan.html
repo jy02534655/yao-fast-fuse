@@ -104,8 +104,7 @@
     ${base && base.keep && !ypBaseFits(base, ypT()) ? '<div class="hint" style="color:#f0d070">当前是收藏底子，但放不下全部目标：请减少秘技 / 鸣目标，或换一只更干净的底子；不要指望夺魂顶掉旧秘技。</div>' : ''}
     ${YP.replan ? `<div class="hint" style="color:#8fd6a4">已按新底子重算：推荐 ${ypEsc(((ypRecommend(d) || {}).pick || {}).name || '—')}</div>` : ''}
     ${base ? `<div class="hint">底子 ${ypAptSpans(ypAptExpParts(base.apt, mate ? mate.apt : null))}<span style="display:inline-block;white-space:nowrap">；成长 ${(+base.g || 0).toFixed(3)}</span>${base && mate ? `<span class="help" data-tip="这对父母：${ypEsc(ypScoreLine(base, mate))}">?</span>` : ''}</div>` : ''}
-    ${base && ypQualityText(base) ? `<div class="hint" style="color:#f0d070">当前底子的成品品质缺口：${ypEsc(ypQualityText(base))}。一键毕业不会提升这些数值；请换底，或先普通炼妖 / 定向合成提升后再毕业。</div>` : ''}
-    ${base && mate ? `<div class="hint">这对父母的炼妖期望：资质约 ${ypFuseApt(base.apt, mate.apt).join(' / ')}，成长约 ${ypFuseG(base.g, mate.g).toFixed(3)}${ypQualityMissing({ g: ypFuseG(base.g, mate.g) }, ypFuseApt(base.apt, mate.apt)).length ? `；按当前成品线仍差 ${ypEsc(ypQualityText({ g: ypFuseG(base.g, mate.g) }, ypFuseApt(base.apt, mate.apt)))}` : '；达到当前成品品质线（期望值，实际结果会浮动）'}</div>` : ''}
+    ${base && mate ? `<div class="hint">这对父母的炼妖期望：资质约 ${ypFuseApt(base.apt, mate.apt).join(' / ')}，成长约 ${ypFuseG(base.g, mate.g).toFixed(3)}（仅作选材参考，实际结果会浮动）</div>` : ''}
     ${base && YP.spGoal && base.sp !== YP.spGoal ? `<div class="hint" style="color:#f0d070">底子种族「${ypEsc(yaoSilentName(base.sp))}」≠ 目标成品种族「${ypEsc(yaoSilentName(YP.spGoal))}」：毕业流程不含炼妖，成品种族不会改变；炼妖时孩子种族为父母各 50%，双亲都为目标种族才是 100%。</div>` : ''}
     ${!baseList.length ? `<div class="hint" style="color:#f0d070">当前手动材料种族 / 五行与容量条件下没有底子：可能是目标超过格位。可点「显示问题底子」查看未通过容量初筛的对象，或减少秘技 / 鸣目标、取消手动材料种族与五行限制。</div>` : ''}
     ${(() => {
@@ -126,17 +125,14 @@
     <div class="row" id="ypfix-host"><span class="nm">宿主</span><select data-yp="host" style="flex:1">${ypHostOption()}</select></div>
     <div class="hint">${ypHosts().length ? `背包里有 ${ypHosts().length} 件可用白装；入器需 10 魂玉` : '没有可用白装（武器 / 戒指 / 护符，未封过器灵）'}</div>
     ${ypSlotBox()}
-    <h3 style="margin-top:8px">秘境 / 终焉</h3>
-    ${ypRiftBox()}
-    ${ypDropInfoBox()}
-    ${ypMiBox()}
-    ${ypUltraBox()}
     <h3 style="margin-top:8px">资源安全阀</h3>
-    <div class="row"><label class="sw"><input type="checkbox" data-yp="guardon"${gd.on ? ' checked' : ''}>低于下限自动停止</label></div>
-    <div class="row"><span class="nm">魂玉 ≥</span><input class="ypnum ypnum-res" data-yp="guard" data-k="jade" type="number" value="${gd.jade}"></div>
-    <div class="row"><span class="nm">金币 ≥</span><input class="ypnum ypnum-res" data-yp="guard" data-k="gold" type="number" value="${gd.gold}"></div>
-    <div class="row"><span class="nm">朱砂 ≥</span><input class="ypnum ypnum-mid" data-yp="guard" data-k="cinnabar" type="number" value="${gd.cinnabar}"></div>
-    <div class="row"><span class="nm">连续无进展</span><input class="ypnum ypnum-mid" data-yp="guard" data-k="stall" type="number" value="${gd.stall}"><span class="hint">次后停止</span></div>
+    <div class="yp-guard">
+      <label class="sw yp-guard-on"><input type="checkbox" data-yp="guardon"${gd.on ? ' checked' : ''}>低于下限自动停止</label>
+      <div class="yp-guard-row"><span class="nm">魂玉 ≥</span><input class="ypnum" data-yp="guard" data-k="jade" type="number" value="${gd.jade}"></div>
+      <div class="yp-guard-row"><span class="nm">金币 ≥</span><input class="ypnum" data-yp="guard" data-k="gold" type="number" value="${gd.gold}"></div>
+      <div class="yp-guard-row"><span class="nm">朱砂 ≥</span><input class="ypnum" data-yp="guard" data-k="cinnabar" type="number" value="${gd.cinnabar}"></div>
+      <div class="yp-guard-row"><span class="nm">连续无进展</span><input class="ypnum" data-yp="guard" data-k="stall" type="number" value="${gd.stall}"><span class="hint">次后停止</span></div>
+    </div>
     <div class="hint">达到任一条件就停下并进结果页说明<span class="help" data-tip="默认：魂玉 120、金币 6000、朱砂不检查、40 次无新增目标词条。">?</span></div>
     <h3 style="margin-top:8px">诊断</h3>
     <div class="row"><button class="btn" data-yp="diag">保存日志</button><span class="hint">导出目标 / 概率中间量 / 不可行原因链</span></div>
@@ -161,9 +157,7 @@ ${grad}<div class="grid">
       ${goal.miss.length ? '缺词条：' + goal.miss.map(k => ypKn(k)).join('、') + '<br>' : ''}
       ${goal.spOk ? '' : '种族不符<br>'}
       ${goal.kindOk ? '' : '品阶不够<br>'}
-      ${goal.aptOk ? '' : '资质不够<br>'}
-      ${goal.growOk ? '' : '成长未达到“成品成长达标才收尾”线<br>'}
-      ${goal.qualityMissing && goal.qualityMissing.length ? `品质缺口：${ypEsc(goal.qualityMissing.map(x => x.type === 'apt' ? `${['攻资', '御资', '灵资'][x.i]} ${Math.round(x.now)}/${x.min}` : `成长 ${x.now.toFixed(3)}/${x.min.toFixed(2)}`).join('；'))}<br>` : ''}
+
       ${hosts.length ? '' : '没有可用的白色宿主装备（武器 / 戒指 / 护符，未封过器灵）<br>'}
       ${goal.jadeOk ? '' : '魂玉不够入器（需要 ' + ((YAO_BAL && YAO_BAL.jade && YAO_BAL.jade.imbue) || 10) + '）<br>'}
       ${goal.bindOk ? '' : '这只誓约之魂和别的角色立过约，不能入器<br>'}
@@ -227,7 +221,7 @@ ${grad}<div class="grid">
     <div class="kv"><span>期望魂玉 / 金币</span><b>${d.p > 0 ? ypNum(d.need * d.cost.jade) + ' / ' + ypNum(d.need * d.cost.gold) : '—'}</b></div>
     <div class="kv"><span>目标 / 底子 / 材料</span><b>${ypT().length} 条 · ${d.base ? ypEsc(yaoName(d.base)) : '—'} · ${d.mats}</b></div>
     <div class="hint">安全阀${gd.on ? '已开' : '已关'}<span class="help" data-tip="魂玉 ≥ ${gd.jade}、金币 ≥ ${gd.gold}${gd.cinnabar ? `、朱砂 ≥ ${gd.cinnabar}` : ''}、连续 ${gd.stall} 次无进展就停。">?</span></div>
-    <div class="hint">要改目标或方案，点「1 目标」「2 方案」回去；执行会在后台继续，过程页只是停止刷新。只有点「停止」才结束本轮。</div>
+    ${YP.grad && YP.grad.on ? '<div class="hint">要改目标或方案，点「0 目标 · 提质」「1 方案」回去；执行会在后台继续，过程页只是停止刷新。只有点「停止」才结束本轮。</div>' : ''}
     <div class="hint">池 ${pool.size} 条；保留条数 ≈ round(池 × 0.4435)，上限 ${capNow} 条。</div>
   </div>
 </div>

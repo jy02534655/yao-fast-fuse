@@ -24,7 +24,7 @@ const ctx = {
 vm.createContext(ctx);
 vm.runInContext(src, ctx, { filename: 'src-bundle.js' });
 // 保存原始词条命中与候选函数，供需要真实筛选 / 排序的回归恢复
-vm.runInContext('globalThis.__realYpHit = ypHit; globalThis.__realYpBases = ypBases;', ctx);
+vm.runInContext('globalThis.__realYpHit = ypHit; globalThis.__realYpBases = ypBases; globalThis.__realYpCfg = ypCfg; globalThis.__realYpMiPlan = ypMiPlan; globalThis.__realYpT = ypT; globalThis.__realYpBase = ypBase; globalThis.__realYpPageShort = ypPageShort;', ctx);
 
 // 断言失败统一收集，最后一次性退出
 const failures = [];
@@ -59,6 +59,8 @@ const stopped = vm.runInContext(`(() => {
   let renders = 0;
   setTimeout = () => { schedules++; return 1; };
   ypRender = () => { renders++; };
+  // 保存真实置脏函数，供末尾缓存回归恢复，避免测试替身污染后续用例
+  globalThis.__realYpPotDirty = ypPotDirty;
   ypPotDirty = () => {};
   // 最小 DOM 桩：更新说明与进度条时不抛错
   document = { querySelectorAll: () => [] };
@@ -129,7 +131,7 @@ const preset = vm.runInContext(`(() => {
   YP.plans = new Set(['book']);
   return ypPresetSnap('测试');
 })()`, ctx);
-check(JSON.stringify(preset.lo) === '["a"]' && JSON.stringify(preset.hi) === '["b"]', '预设快照保存逐条普通 / 高级例外');
+check(JSON.stringify(preset.lo) === '["a"]' && JSON.stringify(preset.hi) === '["b"]' && !('aptMin' in preset) && !('gMin' in preset) && !('growDone' in preset), '预设保留词条档位但不再保存废弃品质门槛');
 
 // 6. 凑秘技必须恢复 contFail，包括启动失败分支
 const ultra = vm.runInContext(`(() => {
@@ -351,6 +353,36 @@ check(raceSearch.byName.join(',') === 'fire', '种族中文名可搜索');
 check(raceSearch.byWx.indexOf('water') >= 0, '种族五行可搜索');
 check(raceSearch.keepSelected[0] === 'fire' && raceSearch.keepSelected.indexOf('water') >= 0, '搜索时保留当前已选种族');
 
+// 12.1 真实目标页的种族选项必须使用表键作为 value，魂族不进入普通种族列表
+const raceOptions = vm.runInContext(`(() => {
+  // 只保留目标页渲染所需的最小数据，避免扫描真实壶与方案
+  ypPlanData = () => ({ cov: { union: new Set() } });
+  ypTargetPool = () => ({ basic: [], special: [], stat: new Map() });
+  ypBase = () => null;
+  ypMingCountMap = () => new Map();
+  ypPickAvail = () => ({ ok: true });
+  ypPresets = () => [];
+  ypReachHtml = () => ({ t: '', d: '', cls: '' });
+  ypCutBox = () => '';
+  yaoSpecies = () => ({
+    ghost: { n: '幽灵', wx: 0 },
+    boss: { n: '首领', wx: 3, ming: true },
+  });
+  YP.spQ = '';
+  YP.spGoalQ = '';
+  YP.useSp = true;
+  YP.sp = 'ghost';
+  YP.spGoal = '';
+  // 目标设置区已并入第 0 步，渲染提质页
+  const html = ypQualityPage();
+  return {
+    ghost: html.includes('value="ghost"'),
+    undefinedValue: /value="undefined"/.test(html),
+    boss: html.includes('>首领'),
+  };
+})()`, ctx);
+check(raceOptions.ghost && !raceOptions.undefinedValue && !raceOptions.boss, '目标页种族下拉 value 来自表键且排除魂族');
+
 // 13. 无宿主时只暂停在入器前，不结束、不消耗底子
 const noHostPause = vm.runInContext(`(() => {
   // 构造毕业流程状态
@@ -412,11 +444,53 @@ const goalNotBaseFilter = vm.runInContext(`(() => {
 check(goalNotBaseFilter.all.length === 2, '目标成品种族不再排除异族毕业底子');
 check(goalNotBaseFilter.material.join(',') === 'other-a', '手动材料种族仍可限定毕业底子范围');
 
-// 15. 无底子时点击凑资源必须给出可见原因，不能被禁用按钮吞掉
+// 14.1 顶部第 0 步不能被 || 1 的默认值吞掉
+const goQuality = vm.runInContext(`(() => {
+  // 从目标页出发，只验证真实 go 事件分发，不执行方案重算
+  YP.step = 1;
+  YP.reached = 1;
+  YP.tuoMode = false;
+  YP.targets = new Set(['dmgPct']);
+  YP.grad.on = false;
+  YP.grad.paused = false;
+  YP.quality.on = false;
+  ypRender = () => {};
+  const el = {
+    getAttribute: name => name === 'data-yp' ? 'go' : (name === 'data-v' ? '0' : ''),
+  };
+  ypClick({ target: { closest: () => el }, preventDefault: () => {}, stopPropagation: () => {} });
+  return YP.step;
+})()`, ctx);
+check(goQuality === 0, '点击 0 提质可以从目标页切回第 0 步');
+
+// 14.2 手动种族开关必须经过保存、读取完整往返，不能只存种族值
+const raceCfgRoundTrip = vm.runInContext(`(() => {
+  // 用内存 localStorage 验证真实持久化函数
+  const data = {};
+  localStorage = {
+    getItem: key => Object.prototype.hasOwnProperty.call(data, key) ? data[key] : null,
+    setItem: (key, value) => { data[key] = String(value); },
+  };
+  YP.useSp = true;
+  YP.sp = 'ghost';
+  YP.wx = 2;
+  // 前面的续跑用例为构造记录替换过 ypCfg，这里必须恢复真实实现才能验证配置读写
+  ypCfg = globalThis.__realYpCfg;
+  ypExecSave();
+  const cfg = ypCfg();
+  const raw = data.yfp_cfg_v1 || '';
+  // 恢复无存储桩，避免影响后续用例
+  localStorage = { getItem: () => null, setItem: () => {} };
+  return { useSp: cfg.useSp, sp: cfg.sp, wx: cfg.wx, rawHasFlag: raw.includes('"useSp":true') };
+})()`, ctx);
+check(raceCfgRoundTrip.useSp === true && raceCfgRoundTrip.sp === 'ghost' && raceCfgRoundTrip.wx === 2, `种族开关、种族值和五行可完整保存恢复（实际 ${JSON.stringify(raceCfgRoundTrip)}）`);
+check(raceCfgRoundTrip.rawHasFlag, '写入的配置 JSON 包含 useSp 开关');
+
+// 15. 无底子且没有可自动刷缺口时，点击仍要给出可见说明，不能被前置选底校验吞掉
 const miNoBase = vm.runInContext(`(() => {
-  // 没有当前底子，但配置一个鸣目标
+  // 没有当前底子，但配置一个只能手动获取的鸣目标
   YP.baseId = 'missing-base';
-  ypMiPlan = () => ({ T: ['x:m.jersey'], base: null, lack: ['x:m.jersey'], farmN: 0, manual: [] });
+  ypMiPlan = () => ({ T: ['x:m.jersey'], base: null, lack: ['x:m.jersey'], farmN: 0, manual: ['x:m.jersey'], myth: [], ultra: [], core: [], pageFams: [], pageShort: [], soulRows: [], cap: 1 });
   YP.open = true;
   YP.step = 3;
   // 避免真实渲染和定时器
@@ -430,22 +504,386 @@ const miNoBase = vm.runInContext(`(() => {
   ypMiStart();
   return { note: YP.note, kind: YP.noteKind, step: YP.step, on: YP.mi.on, scheduled };
 })()`, ctx);
-check(/还没选底子/.test(miNoBase.note) && miNoBase.kind === 'warn', '无底子点击会显示明确原因');
-check(miNoBase.step === 2 && !miNoBase.on && miNoBase.scheduled === 0, '无底子时回到方案页且不启动刷取');
+check(/没有自动路线/.test(miNoBase.note) && miNoBase.kind === 'warn', '无底子点击会显示资源获取说明');
+check(!miNoBase.on && miNoBase.scheduled === 0, '无可刷缺口时不启动任务');
+
+// 15.1 无底子但有可刷资源时允许直接启动，不再强制先选底
+const miNoBaseStart = vm.runInContext(`(() => {
+  // 构造一个终焉鸣缺口，只验证启动状态与底子校验为空
+  ypMiPlan = () => ({ T: ['x:m.u_lamp'], base: null, lack: ['x:m.u_lamp'], farmN: 1, manual: [], myth: [], ultra: [{ k: 'x:m.u_lamp' }], core: [], pageFams: [], pageShort: [], soulRows: [], cap: 10 });
+  YP.grad.on = false;
+  YP.ultra.on = false;
+  YP.running = false;
+  YP.bw = 0;
+  YP.mi.on = false;
+  YP.mi.timer = 0;
+  YP.mi.baseId = 'old-base';
+  ypMiRunUltra = () => {};
+  ypMiStart();
+  return { on: YP.mi.on, baseId: YP.mi.baseId, current: YP.mi.currentKey, note: YP.note };
+})()`, ctx);
+check(miNoBaseStart.on && miNoBaseStart.baseId === '' && miNoBaseStart.current === 'x:m.u_lamp', '无底子也能启动凑资源且不绑定旧底子');
 
 // 16. on=true 但定时器丢失的僵死锁不能让后续点击永远无反应
 const miStaleLock = vm.runInContext(`(() => {
-  // 构造无底子场景即可：若先进入僵死恢复，最终应走到无底子提示而不是“已在运行”
+  // 继续使用无缺口计划：若先进入僵死恢复，最终应走到手动资源说明而不是“已在运行”
   YP.mi.on = true;
   YP.mi.timer = 0;
   YP.mi.report = { reason: '旧报告', met: false, runs: 1 };
+  YP.mi.busyClose = false;
+  YP.mi.mode = '';
+  YP.mi.startedUltra = false;
+  YP.running = false;
+  YP.bw = 0;
+  YP.grad.on = false;
+  YP.ultra.on = false;
   YP.note = '';
+  ypMiPlan = () => ({ T: ['x:m.jersey'], base: null, lack: ['x:m.jersey'], farmN: 0, manual: ['x:m.jersey'], myth: [], ultra: [], core: [], pageFams: [], pageShort: [], soulRows: [], cap: 1 });
   ypMiStop = () => { YP.mi.on = false; YP.mi.report = { reason: '中断', met: false }; };
   // 调用真实入口
   ypMiStart();
   return { note: YP.note, on: YP.mi.on, reportReason: YP.mi.report && YP.mi.report.reason };
 })()`, ctx);
-check(/还没选底子/.test(miStaleLock.note) && !/已在自动凑秘技中/.test(miStaleLock.note), '僵死运行锁会被接管，不会卡在重复点击提示');
+check(/没有自动路线/.test(miStaleLock.note) && !/已在自动凑秘技中/.test(miStaleLock.note), `僵死运行锁会被接管，不会卡在重复点击提示（实际 ${JSON.stringify(miStaleLock)}）`);
+
+// 17. 每条秘技 / 鸣都有独立入口，单条计划只处理自己，运行中显示当前资源
+const miRows = vm.runInContext(`(() => {
+  // 恢复真实计划函数，避免前面无底子用例的桩影响
+  ypMiPlan = globalThis.__realYpMiPlan;
+  ypT = () => ['x:m.a', 'x:m.b', 'page.a'];
+  YP.targets = new Set(['x:m.a', 'x:m.b', 'page.a']);
+  ypIsMi = k => true;
+  ypIsMing = k => String(k).startsWith('x:m.');
+  ypKn = k => ({ 'x:m.a': '鸣十三', 'x:m.b': '鸣何时', 'page.a': '高级必杀' }[k] || k);
+  ypBase = () => ({ id: 'base', sk: [{ k: 'x:m.a' }] });
+  ypHit = (base, k) => k === 'x:m.a';
+  ypMiSoulCount = k => k === 'x:m.b' ? 1 : 0;
+  ypMiSoulNeed = () => 13;
+  ypMiSoulShort = k => k === 'x:m.b' ? 12 : 0;
+  ypMiMingInfo = k => k === 'x:m.b' ? { src: 'ultra', key: 'boss-b' } : { src: 'myth', key: 'boss-a' };
+  ypPageShort = keys => keys.filter(k => k === 'page.a').map(k => ({ pk: k, tier: 1, lack: 2 }));
+  ypPageName = k => '必杀页';
+  ypMythFloorOf = () => 10;
+  YP.onlyHi = false;
+  YP.mi.on = false;
+  YP.mi.currentKey = '';
+  YP.mi.report = null;
+  // 常驻条只显示摘要；逐条目列表在独立弹窗中
+  const compact = ypMiBox();
+  YP.mi.modalOpen = true;
+  // 三个配置区已移入弹窗，使用真实秘境 / 终焉视图验证它们所需的全局数据不会缺失
+  YP.riftMaxFloor = 12;
+  YP.ultra.count = 3;
+  YP.ultra.cont = true;
+  const html = ypMiModalHtml();
+  // 单条计划只包含目标 b，不包含其他鸣或残页
+  const one = ypMiPlan('x:m.b');
+  // 空目标时也必须保留总入口，并在弹窗显示先去目标页添加的引导
+  ypT = () => [];
+  const emptyCompact = ypMiBox();
+  const emptyHtml = ypMiModalHtml();
+  // 恢复本用例的三条目标，避免空目标断言污染后面的启动测试
+  ypT = () => ['x:m.a', 'x:m.b', 'page.a'];
+  return {
+    emptyAll: emptyCompact.includes('data-yp="mifarmstart"') && emptyHtml.includes('还没选择秘技 / 鸣'),
+    compactHasNoRows: !compact.includes('data-yp="mifarmone"'),
+    modalCloseKeepsRunning: html.includes('data-yp="miclose"') && html.includes('关闭弹窗不会停止任务'),
+    hasA: html.includes('data-v="x:m.a"'),
+    hasB: html.includes('data-v="x:m.b"'),
+    hasPage: html.includes('data-v="page.a"'),
+    writtenA: html.includes('已写入底子'),
+    soulB: html.includes('可用魂 1/13') && html.includes('还差 12 只'),
+    page: html.includes('高级·必杀页缺 2'),
+    riftSection: html.includes('data-yp="riftmaxfloor"'),
+    dropSection: html.includes('秘境') && html.includes('对应首领'),
+    ultraSection: html.includes('data-yp="ultrastart"') || html.includes('data-yp="ultrastop"'),
+    allButton: html.includes('一键凑秘技'),
+    oneKeys: one.lack,
+    oneUltra: one.ultra.map(x => x.k),
+  };
+})()`, ctx);
+check(miRows.hasA && miRows.hasB && miRows.hasPage, '已选鸣和秘技每条都显示独立操作入口');
+check(miRows.writtenA && miRows.soulB && miRows.page, '每行分别显示已写入、鸣魂数量和残页缺口');
+check(miRows.allButton && miRows.oneKeys.join(',') === 'x:m.b' && miRows.oneUltra.join(',') === 'x:m.b', `总入口保留，单条计划只规划指定鸣（实际 ${JSON.stringify(miRows)}）`);
+check(miRows.emptyAll, '空目标时常驻条保留总入口，弹窗显示添加目标引导');
+check(miRows.compactHasNoRows && miRows.modalCloseKeepsRunning, '常驻条不铺逐条列表，独立弹窗提供关闭且不停止任务');
+check(miRows.riftSection && miRows.dropSection && miRows.ultraSection, '弹窗真实渲染包含秘境选层、掉落说明和终焉配置');
+
+const miSingleStart = vm.runInContext(`(() => {
+  // 固定定时器，避免真实副本启动；只验证启动范围和状态
+  ypMiSchedule = () => {};
+  ypRender = () => {};
+  YP.open = true;
+  YP.step = 2;
+  YP.running = false;
+  YP.bw = 0;
+  YP.grad.on = false;
+  YP.ultra.on = false;
+  YP.mi = { on: false, timer: 0, report: null, reportSeen: false, mini: false, cap: 0, runs: 0, buyKeys: 0, buySouls: 0, ultraCount: null, ultraContFail: null, startedUltra: false, yinAuto: null, riftAuto: null, riftBuy: null, currentKey: '', scopeKey: '', status: '' };
+  ypMiStart('x:m.b');
+  const started = { on: YP.mi.on, scope: YP.mi.scopeKey, current: YP.mi.currentKey, note: YP.note };
+  // 模拟等待战斗时的状态更新，应自动带上当前资源名
+  ypMiStatus('等待当前战斗结束：秘境');
+  const waiting = YP.mi.status;
+  // 模拟已存在的下一拍定时器；浏览器 / Node 的真实 setTimeout 句柄不会是 0
+  YP.mi.timer = 1;
+  // 运行中尝试切换另一条，不能改掉当前范围，也不能启动第二个定时器链
+  ypMiStart('x:m.a');
+  return { started, waiting, afterSwitch: YP.mi.scopeKey, switchNote: YP.note };
+})()`, ctx);
+check(miSingleStart.started.on && miSingleStart.started.scope === 'x:m.b' && miSingleStart.started.current === 'x:m.b', '单条启动记录正确范围和当前资源');
+check(miSingleStart.started.note.includes('鸣何时') && miSingleStart.waiting.includes('鸣何时'), '启动与等待状态明确显示正在凑的具体词条');
+check(miSingleStart.afterSwitch === 'x:m.b' && /先点「停止」/.test(miSingleStart.switchNote), '运行中切换条目给出停止提示且不改变当前任务');
+
+// 18. 总入口：一局结束先复查，第一条齐后自动切下一条，不受旧 runs/cap 上限误杀
+const miChain = vm.runInContext(`(() => {
+  // 清空旧状态并使用可控计划：a 已完成，b 仍缺；runs 故意超过旧 cap
+  YP.mi = Object.assign(YP.mi, {
+    on: true, timer: 0, scopeKey: '', currentKey: '', runs: 99, cap: 1,
+    pendingAttempt: false, settle: 0, noProgress: 0, noProgressCap: 0,
+    plan: null, planRuns: 0, recheckAt: 0, forceCheck: false,
+    progressKey: '', invSig: '', ultraRoundKey: '', report: null,
+  });
+  YP.running = false; YP.bw = 0; YP.grad.on = false; YP.ultra.on = false;
+  YP.baseId = '';
+  // 测试 document 只有空壳，补齐刻名输入查询
+  if (typeof document !== 'undefined' && !document.getElementById) document.getElementById = () => null;
+  // 不依赖真实战斗 / 游戏接口
+  ypFarmBusy = () => '';
+  ypMiCloseModal = () => {};
+  ypMiRefreshResources = () => {};
+  ypMiSchedule = () => {};
+  ypRender = () => {};
+  ypMiStop = (reason, met) => { YP.mi.on = false; YP.mi.stopReason = reason; YP.mi.stopMet = !!met; };
+  let startedB = 0;
+  ypMiRunMyth = () => { startedB++; YP.mi.currentKey = 'x:m.b'; YP.mi.pendingAttempt = true; };
+  ypMiRunPage = () => { throw new Error('不应先走残页'); };
+  ypMiRunCore = () => { throw new Error('不应先走核心'); };
+  ypMiRunUltra = () => { throw new Error('不应先走终焉'); };
+  // 第一次计划：a 仍缺；第二次计划：a 已齐、b 仍缺，模拟本局奖励入库后重算
+  let calls = 0;
+  ypMiPlan = () => {
+    calls++;
+    if (calls === 1) return {
+      T: ['x:m.a', 'x:m.b'], lack: ['x:m.a', 'x:m.b'], farmN: 2, manual: [],
+      myth: [{ k: 'x:m.a', key: 'a' }], ultra: [], core: [], pageShort: [], pageFams: [], soulRows: [],
+    };
+    return {
+      T: ['x:m.a', 'x:m.b'], lack: ['x:m.b'], farmN: 1, manual: [],
+      myth: [{ k: 'x:m.b', key: 'b' }], ultra: [], core: [], pageShort: [], pageFams: [], soulRows: [],
+    };
+  };
+  // 第一拍：a 还缺，进入 a；但测试把 RunMyth 统一记为 b，仅验证没有因 cap 停止
+  ypMiTick();
+  const first = { on: YP.mi.on, calls, started: startedB, stop: YP.mi.stopReason || '' };
+  // 模拟当前资源到达复查点并完成两拍等待，计划切换为 b
+  YP.mi.runs = YP.mi.recheckAt;
+  YP.mi.pendingAttempt = true; YP.mi.settle = 2;
+  ypMiTick();
+  return {
+    first,
+    secondOn: YP.mi.on,
+    startedB,
+    current: YP.mi.currentKey,
+    progressKey: YP.mi.progressKey,
+    stop: YP.mi.stopReason || '',
+  };
+})()`, ctx);
+check(miChain.first.on && miChain.first.started === 1 && !miChain.first.stop, `超过旧 cap 仍继续当前资源（实际 ${JSON.stringify(miChain.first)}）`);
+check(miChain.secondOn && miChain.startedB === 2 && miChain.current === 'x:m.b' && miChain.progressKey.includes('x:m.b') && !miChain.stop, '第一条完成后下一拍自动切换到第二条并继续');
+
+// 19. 全部备齐后必须停止并报告完成；不能在 farmN=0 时再启动
+const miAllMet = vm.runInContext(`(() => {
+  YP.mi.on = true; YP.mi.timer = 0; YP.mi.scopeKey = ''; YP.mi.currentKey = 'x:m.b';
+  YP.mi.pendingAttempt = false; YP.mi.settle = 0; YP.mi.progressKey = 'myth|x:m.b'; YP.mi.invSig = '';
+  YP.mi.plan = null; YP.mi.planRuns = 0; YP.mi.recheckAt = 0; YP.mi.forceCheck = false;
+  ypMiPlan = () => ({ T: ['x:m.a', 'x:m.b'], lack: [], farmN: 0, manual: [], myth: [], ultra: [], core: [], pageShort: [], pageFams: [], soulRows: [] });
+  ypMiTick();
+  return { on: YP.mi.on, reason: YP.mi.stopReason || '', met: !!YP.mi.stopMet };
+})()`, ctx);
+check(!miAllMet.on && miAllMet.met && /已备齐/.test(miAllMet.reason), '全部资源备齐后复查停止并给出完成报告');
+
+// 20. 同一资源连续无产出不能自动停止；计数到阈值后清零并继续自动刷
+const miNoProgress = vm.runInContext(`(() => {
+  // 固定为神兽缺口，soulRows 数量不变代表没有新魂
+  const plan = {
+    T: ['x:m.a'], lack: ['x:m.a'], farmN: 1, manual: [],
+    myth: [{ k: 'x:m.a', key: 'a' }], ultra: [], core: [], pageShort: [], pageFams: [],
+    soulRows: [{ k: 'x:m.a', have: 0 }],
+  };
+  ypMiPlan = () => plan;
+  ypMiRunMyth = () => { YP.mi.pendingAttempt = true; };
+  ypMiStop = (reason, met) => { YP.mi.on = false; YP.mi.stopReason = reason; YP.mi.stopMet = !!met; };
+  YP.mi.on = true; YP.mi.timer = 0; YP.mi.scopeKey = ''; YP.mi.currentKey = '';
+  YP.mi.progressKey = ''; YP.mi.invSig = ''; YP.mi.noProgress = 0; YP.mi.noProgressCap = 30;
+  YP.mi.plan = null; YP.mi.planRuns = 0; YP.mi.recheckAt = 0; YP.mi.forceCheck = false;
+  YP.mi.runs = 0; YP.mi.lastUltraDone = 0;
+  YP.mi.pendingAttempt = false; YP.mi.settle = 2;
+  // 首轮建立库存基线，之后按实际局数推进；每 25 局或保底窗口才完整复查
+  ypMiTick();
+  for (let i = 0; i < 100 && YP.mi.on; i++) {
+    YP.mi.runs++;
+    YP.mi.pendingAttempt = true;
+    YP.mi.settle = YP.mi.runs >= YP.mi.recheckAt ? 2 : 0;
+    ypMiTick();
+  }
+  return { on: YP.mi.on, runs: YP.mi.runs, noProgress: YP.mi.noProgress, reason: YP.mi.stopReason || '' };
+})()`, ctx);
+check(miNoProgress.on && miNoProgress.runs === 100 && !/连续 .*局没有收到新页/.test(miNoProgress.reason), '连续无产出达到阈值后清零计数并继续自动刷，不会自动停止');
+
+// 20b. 一键凑资源：跨来源优先补还差数量最少的一项，同数量保持目标顺序
+const miShortestFirst = vm.runInContext(`(() => {
+  const p = {
+    lack: ['page.a', 'x:m.myth', 'x:m.core', 'x:m.ultra'],
+    pageShort: [{ pk: 'page.a', tier: 1, lack: 8 }],
+    myth: [{ k: 'x:m.myth', key: 'm' }],
+    core: [{ k: 'x:m.core', key: 'c' }],
+    ultra: [{ k: 'x:m.ultra', key: 'u' }],
+    soulRows: [
+      { k: 'x:m.myth', short: 6 },
+      { k: 'x:m.core', short: 2 },
+      { k: 'x:m.ultra', short: 4 },
+    ],
+  };
+  const first = ypMiSortFarmItems(p)[0];
+  // 把三种鸣都改成 8，与页缺数相同；目标顺序中的页仍应先执行
+  p.soulRows.forEach(row => { row.short = 8; });
+  const tie = ypMiSortFarmItems(p)[0];
+  return { first: first.route + '|' + first.key, tie: tie.route + '|' + tie.key };
+})()`, ctx);
+check(miShortestFirst.first === 'core|x:m.core', '一键凑资源优先选择还差 2 只魂的核心，而不是缺 8 张页的残页');
+check(miShortestFirst.tie === 'page|page.a', '缺数相同时按目标顺序与原来源顺序稳定执行');
+
+// 20c. 普通局不重新扫描完整计划，到 25 局或手动刷新才复查
+const miRecheckCadence = vm.runInContext(`(() => {
+  const plan = {
+    T: ['x:m.a'], lack: ['x:m.a'], farmN: 1, manual: [],
+    myth: [{ k: 'x:m.a', key: 'a' }], ultra: [], core: [], pageShort: [], pageFams: [],
+    soulRows: [{ k: 'x:m.a', have: 0, short: 3 }],
+  };
+  let planCalls = 0;
+  let starts = 0;
+  ypMiPlan = () => { planCalls++; return plan; };
+  ypMiRunMyth = () => { starts++; };
+  ypMiStop = () => {};
+  ypMiSchedule = () => {};
+  YP.mi.on = true; YP.mi.timer = 0; YP.mi.scopeKey = ''; YP.mi.currentKey = '';
+  YP.mi.runs = 0; YP.mi.plan = null; YP.mi.planRuns = 0; YP.mi.recheckAt = 0;
+  YP.mi.forceCheck = false; YP.mi.progressKey = ''; YP.mi.invSig = '';
+  YP.mi.noProgress = 0; YP.mi.noProgressCap = 0; YP.mi.pendingAttempt = false; YP.mi.settle = 0;
+  // 首次建立计划：3 只魂按 12 局保底估算为 36 局，因此下一次复查最迟为第 25 局
+  ypMiTick();
+  const firstAt = YP.mi.recheckAt;
+  // 第 1 局结束但未到复查点：不应再次调用 ypMiPlan，也不应等待两拍
+  YP.mi.runs = 1; YP.mi.pendingAttempt = true; YP.mi.settle = 0;
+  ypMiTick();
+  const afterOne = { calls: planCalls, starts, pending: YP.mi.pendingAttempt, settle: YP.mi.settle };
+  // 第 24 局仍复用计划
+  YP.mi.runs = 24; YP.mi.pendingAttempt = true; YP.mi.settle = 0;
+  ypMiTick();
+  const after24 = planCalls;
+  // 第 25 局到达复查点；测试直接把等待拍数设为 2，模拟奖励已入库
+  YP.mi.runs = 25; YP.mi.pendingAttempt = true; YP.mi.settle = 2;
+  ypMiTick();
+  const at25 = planCalls;
+  // 手动刷新后即使未到下一个节点，也必须重新完整扫描
+  YP.mi.forceCheck = true; YP.mi.pendingAttempt = false; YP.mi.settle = 0;
+  ypMiTick();
+  return { firstAt, afterOne, after24, at25, afterForce: planCalls };
+})()`, ctx);
+check(miRecheckCadence.firstAt === 25, '完整计划安排在第 25 局复查');
+check(miRecheckCadence.afterOne.calls === 1 && miRecheckCadence.afterOne.starts === 2 && !miRecheckCadence.afterOne.pending && miRecheckCadence.afterOne.settle === 0, '普通局结束后不重新扫描、不等待两拍，直接继续');
+check(miRecheckCadence.after24 === 1 && miRecheckCadence.at25 === 2 && miRecheckCadence.afterForce === 3, '第 24 局仍复用计划，第 25 局和手动强制刷新才重新扫描');
+
+const miEarlyRecheck = vm.runInContext(`(() => {
+  const p = {
+    lack: ['x:m.a'], farmN: 1, manual: [], pageShort: [], myth: [], core: [], ultra: [],
+    soulRows: [{ k: 'x:m.a', short: 1 }],
+  };
+  // 核心鸣缺 1 只：5 局保底估算应早于 25 局上限
+  p.core = [{ k: 'x:m.a', key: 'a' }];
+  const info = ypMiRouteInfo(p);
+  YP.mi.noProgress = 0;
+  YP.mi.noProgressCap = info.cap;
+  YP.mi.runs = 0;
+  ypMiArmRecheck(p, info);
+  return { at: YP.mi.recheckAt, estimate: info.estimate, route: info.route };
+})()`, ctx);
+check(miEarlyRecheck.route === 'core' && miEarlyRecheck.at === 5, '缺 1 只核心魂时在第 5 局保底窗口提前复查，不必盲刷到 25 局');
+
+// 21. 弹窗事件：打开 / 关闭只改 modalOpen，不启动凑资源；帮助默认折叠
+const miModalEvents = vm.runInContext(`(() => {
+  let starts = 0;
+  let renders = 0;
+  ypMiStart = () => { starts++; };
+  ypRender = () => { renders++; };
+  YP.open = true;
+  YP.mi.modalOpen = false;
+  YP.mi.helpOpen = false;
+  ypClickPlan('miopen', '', null, { preventDefault() {} });
+  const opened = YP.mi.modalOpen;
+  ypClickPlan('mihelp', '', null, { preventDefault() {} });
+  const helped = YP.mi.helpOpen;
+  // 点击弹窗内部不应被当成点遮罩关闭
+  const mask = { classList: { contains: n => n === 'yp-mi-mask' } };
+  const inside = { target: {}, preventDefault() {} };
+  ypClickPlan('miclose', '', mask, inside);
+  const stayedOpen = YP.mi.modalOpen;
+  // 点击关闭按钮正常关闭
+  ypClickPlan('miclose', '', { classList: { contains: () => false } }, { target: {} });
+  return { opened, helped, stayedOpen, closed: !YP.mi.modalOpen, starts, renders };
+})()`, ctx);
+check(miModalEvents.opened && miModalEvents.helped && miModalEvents.stayedOpen && miModalEvents.closed && miModalEvents.starts === 0, '弹窗打开、折叠和关闭均不启动任务，内部点击不误关遮罩');
+
+// 22. 同 id 妖灵写入技能后必须失效缓存；毕业循环发现壶变化立即重绘
+const potRefresh = vm.runInContext(`(() => {
+  // 恢复被停止任务用例替换的真实置脏函数
+  ypPotDirty = globalThis.__realYpPotDirty;
+  // 恢复真实壶指纹计算，前面的缓存用例曾替换成固定字符串
+  ypPotSig = function () {
+    // 直接复用当前真实的单只字段构造，避免受前置缓存替身影响
+    return A.yao.pot.map(ypPotLine).join('|');
+  };
+  const s = { id: 'same-id', keep: 0, bind: 0, lock: 0, apt: [1, 2, 3], g: 1.2, kind: 1, sk: [] };
+  A.yao.pot = [s];
+  const before = ypPotSig();
+  // 直接给真实词法缓存赋值；前面用例可能留过同名全局替身，不能用 typeof 判断是否存在
+  ypBasesCk = 'stale-base';
+  ypBasesOut = ['stale'];
+  ypResumeCk = 'stale-resume';
+  ypPotDirty();
+  const dirtyCleared = ypBasesCk === '' && ypBasesOut === null && ypResumeCk === '';
+  s.sk = [{ k: 'last-skill', hi: 0 }];
+  const after = ypPotSig();
+  return { changed: before !== after, dirtyCleared };
+})()`, ctx);
+check(potRefresh.changed && potRefresh.dirtyCleared, '同一 id 的技能变化会改变指纹，ypPotDirty 同时清空底子和续跑缓存');
+
+const gradPaint = vm.runInContext(`(() => {
+  // 运行中的毕业 tick 即使未到 150ms 节流时间，也必须因壶指纹变化立即重绘
+  YP.open = true;
+  // 离开过程页会暂停毕业；本用例只验证壶指纹重画，用空桩替换暂停
+  ypGradPause = () => {};
+  ypPotTouch = () => {};
+  YP.grad.on = true;
+  YP.step = 2; YP.tuoMode = false;
+  YP.grad.on = true;
+  YP.grad.paused = false;
+  YP.grad.phase = 'ling';
+  YP.grad.tok = 2;
+  YP.grad.potSig = 'old-pot';
+  YP.grad.paint = Date.now();
+  let renders = 0;
+  let scheduled = 0;
+  ypPotTouch = () => {};
+  ypPotSig = () => 'new-pot';
+  ypGradStep = () => true;
+  ypRender = () => { renders++; };
+  setTimeout = () => { scheduled++; return 2; };
+  ypGradTick();
+  return { renders, scheduled, potSig: YP.grad.potSig, on: YP.grad.on, step: YP.step, open: YP.open };
+})()`, ctx);
+check(gradPaint.renders === 1 && gradPaint.scheduled === 1 && gradPaint.potSig === 'new-pot', `毕业运行中壶指纹变化会立即重绘并继续下一拍（实际 ${JSON.stringify(gradPaint)}）`);
 
 // 统一退出码
 if (failures.length) {

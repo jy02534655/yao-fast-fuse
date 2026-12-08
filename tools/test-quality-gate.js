@@ -57,10 +57,8 @@ const basic = vm.runInContext(`(() => {
     noLimits,
   };
 })()`, ctx);
-check(basic.types.join(',') === 'apt:0,apt:2', '资质下限覆盖所有已填维度，包括目标词条未使用的维度');
-check(basic.text.includes('攻资 1180/1300') && basic.text.includes('灵资 1200/1100') === false, '品质说明显示真实缺口，达标维度不重复报警');
-check(basic.before && basic.growBlocked && basic.growTypes.join(',') === 'g', '成品成长开关启用后，词条与资质之外再检查成长');
-check(basic.zeroOff && basic.noLimits, '成长线为 0 或资质均留空时保持不限制');
+check(basic.types.length === 0 && basic.text === '', '旧资质下限不再产生品质缺口或报警文案');
+check(basic.before && !basic.growBlocked && basic.growTypes.length === 0 && basic.zeroOff && basic.noLimits, '旧成品成长开关和高成长线不再拦截');
 
 const materials = vm.runInContext(`(() => {
   // 主灵与一只低资质、高成长材料
@@ -87,7 +85,7 @@ const materials = vm.runInContext(`(() => {
 })()`, ctx);
 check(materials.mateOk && materials.why === '', '低资质材料不再被错误当成不可用材料');
 check(Array.isArray(materials.expectedApt) && materials.expectedG === 1.25, '选材使用炼妖后的期望资质与平均成长');
-check(materials.growRejected, '可选的材料成长硬排除仍然有效');
+check(!materials.growRejected, '旧材料成长硬排除不再过滤低成长材料');
 
 const graduate = vm.runInContext(`(() => {
   // 最小毕业计划：没有残页、鸣、容量等其它卡点，只保留品质差异
@@ -135,9 +133,7 @@ const graduate = vm.runInContext(`(() => {
     rowRatingOk: rows[0] && rows[0].rating.ok,
   };
 })()`, ctx);
-check(graduate.hard && graduate.title.includes('攻资 1000/1300') && graduate.title.includes('成长 1.000/1.20'), '毕业体检在开跑前列出资质与成长缺口');
-check(!graduate.ratingOk && graduate.ratingReason.includes('品质未达成品要求'), '低品质底子不会进入“可直接毕业”推荐');
-check(graduate.passedQuality && graduate.passedRating && graduate.rowRatingOk, '品质达标后体检、候选评级和列表行口径一致');
+check(!graduate.title && graduate.passedQuality && graduate.passedRating && graduate.rowRatingOk, `旧品质项已消失（title=${graduate.title}, passed=${graduate.passedQuality}, rating=${graduate.passedRating}, row=${graduate.rowRatingOk}；其他资源阻断不计）`);
 
 const preset = vm.runInContext(`(() => {
   // 保存包含成长线与成品开关的预设
@@ -170,7 +166,7 @@ const preset = vm.runInContext(`(() => {
     apt: YP.aptMin.join(','),
   };
 })()`, ctx);
-check(preset.gMin === 1.23 && preset.gHard && preset.growDone && preset.apt === '1300,1200,1100', '预设快照保存并恢复成长线、材料硬排除、成品开关和三维资质');
+check(preset.gMin === 0 && !preset.gHard && !preset.growDone && preset.apt === '0,0,0', '旧预设中的废弃品质门槛不会恢复');
 
 const mateChoice = vm.runInContext(`(() => {
   // 当前底子已无词条缺口，只缺资质：两只材料的词条收益都为 0
@@ -201,7 +197,7 @@ const mateChoice = vm.runInContext(`(() => {
   const prog = ypProgressMate(ypProgCfg(base));
   return { best: pick && pick.mate.id, bestP: pick && pick.p, progress: prog && prog.mate.id };
 })()`, ctx);
-check(mateChoice.best === 'qhigh' && mateChoice.progress === 'qhigh', '词条已齐只差资质时，最优与推进推荐都选择能提高期望品质的材料');
+check(mateChoice.best === 'qhigh' && mateChoice.progress === 'qhigh', `材料推荐仍按期望资质 / 成长排序（best=${mateChoice.best}, progress=${mateChoice.progress}）`);
 check(mateChoice.bestP === 0.5, '品质优先排序不会把缺口数误当成炼妖概率');
 
 const configCancelsGrad = vm.runInContext(`(() => {
@@ -222,7 +218,7 @@ const configCancelsGrad = vm.runInContext(`(() => {
     note: YP.note,
   };
 })()`, ctx);
-check(configCancelsGrad.cancelled && configCancelsGrad.apt === 1300 && configCancelsGrad.note.includes('资质下限已修改'), '暂停中修改资质会作废旧毕业计划并提示重新确认');
+check(!configCancelsGrad.cancelled && configCancelsGrad.apt === 0, '废弃的资质事件不会再恢复门槛或取消毕业');
 
 const imbueGuard = vm.runInContext(`(() => {
   // 低品质产物 + 可用宿主，若没有品质门禁就会调用游戏入器
@@ -236,16 +232,16 @@ const imbueGuard = vm.runInContext(`(() => {
   ypBase = () => child;
   ypHosts = () => [{ id: 'host' }];
   let imbued = 0;
-  yaoImbue = () => { imbued++; return { err: null }; };
+  yaoImbue = () => { imbued++; return { err: null, it: { name: '测试戒指' } }; };
   ypRender = () => {};
   ypDoImbue();
   return { imbued, note: YP.note, kind: YP.noteKind };
 })()`, ctx);
-check(imbueGuard.imbued === 0 && imbueGuard.kind === 'bad' && imbueGuard.note.includes('入器已拦截'), '手动入器执行口不能绕过当前品质门槛');
+check(imbueGuard.imbued === 1, '旧成长 / 资质门槛不再拦截手动入器');
 
 if (failures) {
   console.error(`品质门槛回归失败：${failures} 项`);
   process.exitCode = 1;
 } else {
-  console.log('通过：成长 / 资质按成品口径检查，毕业不会绕过品质门槛');
+  console.log('通过：旧成长 / 资质门槛已停用，不再阻断合成、毕业、候选与入器');
 }

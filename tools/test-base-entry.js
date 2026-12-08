@@ -18,7 +18,7 @@ vm.createContext(ctx);
 vm.runInContext(src, ctx);
 // 覆盖用例需要的依赖，避免扫描真实壶
 vm.runInContext(`
-  YP.step = 1;
+  YP.step = 0;
   YP.baseId = 'fav1';
   YP.targets = new Set(['k1']);
   ypResumeBest = () => null;
@@ -46,18 +46,18 @@ function check(ok, msg) {
 
 // 目标页：换底指引必须指向方案页
 const s1 = vm.runInContext('ypResumeBar()', ctx);
-check(s1.includes('2 方案'), '目标页换底指引指向「2 方案」');
+check(s1.includes('1 方案'), '目标页换底指引指向「1 方案」');
 check(!s1.includes('下方「底子」'), '目标页不再说「下方」底子下拉');
 
 // 方案页：指引仍指向下方
-vm.runInContext('YP.step = 2', ctx);
+vm.runInContext('YP.step = 1', ctx);
 const s2 = vm.runInContext('ypResumeBar()', ctx);
 check(s2.includes('下方「底子」'), '方案页仍提示下方底子下拉');
 
 // 当前收藏若有残留灵技 / 容量冲突，不能再显示“继续这只”作为可达推荐
 const blockedFav = vm.runInContext(`(() => {
   // 当前仍是收藏底子
-  YP.step = 2;
+  YP.step = 1;
   // 模拟完整毕业评级失败
   ypBaseGradRating = () => ({ ok: false, hit: 8, reason: '有未选灵技：主属性、金币寻获、体能' });
   // 渲染提示条
@@ -193,8 +193,8 @@ const scrollResult = vm.runInContext(`(() => {
   ypFavPickerHtml = () => '';
   ypProgress = () => {};
   YP.mini = false; YP.running = false; YP.confirm = null; YP.mi.on = false;
-  YP.tuoMode = false; YP.step = 2; YP.calcBusy = false; YP.open = true;
-  // 首次进入第 2 步：按切页规则从顶部开始，并初始化页面记忆
+  YP.tuoMode = false; YP.step = 1; YP.calcBusy = false; YP.open = true;
+  // 首次进入方案页：按切页规则从顶部开始，并初始化页面记忆
   ypRender();
   // 模拟玩家已滚到 640，再发生一次普通重绘
   body.scrollTop = 640;
@@ -261,7 +261,7 @@ const miClose = vm.runInContext(`(() => {
   };
 })()`, ctx);
 check(miClose.stops === 0 && miClose.on && miClose.mini, '关闭面板不停止凑资源并保留浮层状态');
-check(!miClose.open && miClose.step === 2 && miClose.rootOn && miClose.rootMini, '关闭后浮层仍显示，重开定位方案页');
+check(!miClose.open && miClose.step === 1 && miClose.rootOn && miClose.rootMini, '关闭后浮层仍显示，重开定位方案页');
 
 // 汇总
 if (process.exitCode) console.log('失败：底子入口或指引不符合预期');

@@ -17,3 +17,7 @@ backup/
 node_modules/
 
 /.trae/
+
+# 临时上传/截图素材
+.uploads/
+

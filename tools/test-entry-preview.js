@@ -88,6 +88,64 @@ const cats = vm.runInContext(`(() => {
 check(!cats.includes('>特效<'), '基础词条不再显示“特效”空分类');
 check(cats.includes('>攻击<') && cats.includes('>防御<'), '基础词条保留攻击 / 防御分类');
 
+// 成品装备文本导入：头部和属性描述不能阻断末尾鸣 / 契名单
+const paste = vm.runInContext(`(() => {
+  // 构造与用户文本同名的鸣 / 契表，验证真实名称反查而非写死业务 key
+  YAO_MI = {
+    'x:m.tanuki': { kind: 'ming', n: '变化' },
+    'x:m.c_queen': { kind: 'ming', n: '女王' },
+    'x:m.xiangliu': { kind: 'ming', n: '毒泽' },
+    'x:q.dingshu': { kind: 'qi', n: '定数' },
+  };
+  // 让 ypKn 在测试环境返回表中的中文名
+  yaoSkName = k => YAO_MI[k] ? YAO_MI[k].n : k;
+  // 普通伤害与暴击伤害用于验证属性行仍能导入
+  AFF = Object.assign({}, AFF, {
+    critDmg: { n: '暴击伤害', p: 1, cat: 'off', f: () => 1 },
+    lightDmg: { n: '闪电伤害', p: 1, cat: 'off', f: () => 1 },
+    area: { n: '范围伤害', p: 1, cat: 'off', f: () => 1 },
+    eliteDmg: { n: '对精英伤害', p: 1, cat: 'off', f: () => 1 },
+    skill: { n: '技能伤害', p: 1, cat: 'off', f: () => 1 },
+    physDmg: { n: '物理伤害', p: 1, cat: 'off', f: () => 1 },
+    fireDmg: { n: '火焰伤害', p: 1, cat: 'off', f: () => 1 },
+    coldDmg: { n: '冰霜伤害', p: 1, cat: 'off', f: () => 1 },
+    holyDmg: { n: '神圣伤害', p: 1, cat: 'off', f: () => 1 },
+    poisonDmg: { n: '毒素伤害', p: 1, cat: 'off', f: () => 1 },
+  });
+  // 用户给出的文本格式
+  const text = [
+    '虚空守望者 · 戒指 +15',
+    '戒指 · 戒指 · iLv 100',
+    '+263 敏捷',
+    '+272% 伤害',
+    '+215% 暴击伤害',
+    '+234% 闪电伤害',
+    '+86% 范围伤害',
+    '+107% 对精英伤害',
+    '+250% 技能伤害',
+    '+234% 物理伤害',
+    '+234% 火焰伤害',
+    '+234% 冰霜伤害',
+    '+234% 神圣伤害',
+    '+234% 毒素伤害',
+    '鸣变化，女王，毒泽，契定数',
+  ].join('\\n');
+  const parsed = ypPasteParse(text);
+  const colon = ypPasteParse('鸣：变化，女王\\n契：定数');
+  return {
+    keys: parsed.keys.slice(),
+    unknown: parsed.unknown.slice(),
+    name: parsed.name,
+    slot: parsed.slot,
+    colonKeys: colon.keys.slice(),
+  };
+})()`, ctx);
+check(paste.keys.includes('dmgPct') && paste.keys.includes('critDmg') && paste.keys.includes('lightDmg'), '装备文本的普通属性行正常导入');
+check(['x:m.tanuki', 'x:m.c_queen', 'x:m.xiangliu', 'x:q.dingshu'].every(k => paste.keys.includes(k)), '末尾鸣变化 / 女王 / 毒泽 / 契定数全部识别');
+check(paste.unknown.length === 0, `装备文本全部识别（未识别：${paste.unknown.join('；')}）`);
+check(paste.slot.includes('戒指') && !paste.name.includes('iLv'), '装备部位保留且 iLv 行不会误作名称');
+check(paste.colonKeys.join(',') === 'x:m.tanuki,x:m.c_queen,x:q.dingshu', '带“鸣：/ 契：”前缀的名单不会误判为宝石');
+
 // 设置退出码
 process.exitCode = failed;
 // 结束输出

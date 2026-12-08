@@ -12,11 +12,11 @@
    · 批量只走 yaoFuse，批内 yaoNoSave++，每 20 次一段，段末 save() 一次；
    · yaoBook / yaoLock / yaoSynth 内部直接 save()，只做单步；
    · 默认不消耗 收藏 / 誓约 / 魂 / 画押 材料；魂需在高级设置里显式开启并二次确认才会当炼妖材料；
-   · 最终产出自送 yaoKeep。
+   · 普通炼妖 / 毕业达标产物按配置收藏；第 0 步提质产物只在本批保护，由玩家手动收藏。
    ============================================================ */
 
 // 界面版本，方便在游戏日志里确认加载的是哪一版
-const YP_VER = '2.12.0';
+const YP_VER = '2.17.1';
 // UI 样式由构建脚本从 src/ui.css 注入；测试直接拼接源码时该占位保持普通字符串
 const YP_UI_CSS = '__YP_UI_CSS__';
 // 终焉自动循环默认轮数：0 = 持续到手动停，1 = 默认只打一轮（唯一默认值来源）
@@ -65,7 +65,7 @@ const YP = {
   // 成品资质下限，[攻, 御, 灵]，0 = 不限；不是材料自身门槛
   aptMin: [0, 0, 0],
   // 目标选择器：打开状态 / 当前 Tab / 特殊子类 / 搜索 / 分类 / 帮助 / 已选置顶 / 草稿
-  picker: { open: false, tab: 'basic', sub: 'all', q: '', cat: 'all', help: false, pinSel: false, limit: false, draft: new Set() },
+  picker: { open: false, tab: 'basic', sub: 'all', q: '', cat: 'all', help: false, pinSel: true, limit: false, draft: new Set() },
   // 当前底子 id
   baseId: null,
   // 玩家手动指定并要求保持的底子 id；自动推荐 / 炼妖产物不写这里
@@ -74,6 +74,41 @@ const YP = {
   showUnfitBases: false,
   // 是否展开收藏底子列表：只展开，不自动替玩家选择
   favOpen: false,
+  // 选底弹窗的本地搜索、排序与品质筛选，不影响目标词条
+  basePicker: { q: '', sort: 'grad', qualityOnly: false },
+  // 第 0 步批量提质：逐组执行，产物只进入候选列表，不覆盖普通炼妖结果
+  quality: {
+    // 是否仍在逐组执行
+    on: false,
+    // 作业令牌：停止或离开页面后，旧定时器不得再合成
+    tok: 0,
+    // 下一组定时器
+    timer: 0,
+    // 本次计划每只主灵合成的轮数，每轮消耗 1 只主灵 + 2 只副灵
+    goal: 3,
+    // 并行主灵数：每只各跑 goal 轮，一次产出多只底子
+    parallel: 1,
+    // 已执行组数与成功组数
+    done: 0,
+    ok: 0,
+    // 失败次数与停止原因
+    fail: 0,
+    stop: '',
+    // 选材倾向：overall 目标优先 / growth 成长 / apt 资质
+    mode: 'overall',
+    // 本批候选显示排序：grad / growth / apt / hit
+    sort: 'grad',
+    // 开工时锁定的保留种子，避免执行过程中保护对象随排序变化
+    seedIds: [],
+    // 种子对应的目标签名；增删目标或切换档位后自动重选
+    targetSig: '',
+    // 本次面板已经真实提交给合成接口的材料 id，防止壶数据尚未刷新时重复分组
+    usedIds: [],
+    // 本面板批次产出的候选；同时加入后续组的保护集合
+    outputs: [],
+    // 仅从本批列表隐藏的 id；不删除游戏对象，也不解除本批材料保护
+    hidden: [],
+  },
   // 用户手动指定的材料 id
   mateId: null,
   // 选中的宿主装备 id
@@ -120,8 +155,8 @@ const YP = {
   sortMode: 'default',
   // 勾选的方案：sp 兑换 / book 批命 / lock 画押 / synth 合成 / fuse 炼妖
   plans: new Set(['sp', 'book', 'lock', 'synth', 'fuse']),
-  // 当前步骤：1 目标 / 2 方案 / 3 过程 / 4 结果
-  step: 1,
+  // 当前步骤：0 目标 · 提质 / 1 方案 / 2 过程 / 3 结果；首次从目标 · 提质开始
+  step: 0,
   // 是否收成悬浮进度条
   mini: false,
   // 推荐卡是否展开
@@ -177,11 +212,11 @@ const YP = {
   best: 0,
   // 连续没进展的次数
   stall: 0,
-  // 成长线：默认 1.10；用于材料建议 / 硬排除，勾选 growDone 后也作为成品成长门槛
-  gMin: 1.1,
-  // 成长不合格的材料：false 只降权，true 直接排除
+  // 旧版成长 / 资质硬门槛已移除，仅保留中性兼容值
+  gMin: 0,
+  // 不再硬排除低成长材料
   gHard: false,
-  // 成品成长达标才收尾 / 入器：独立于材料成长建议线，默认不改变旧流程
+  // 不再要求成品成长达标才收尾 / 入器
   growDone: false,
   // 允许拿「魂」当炼妖材料（默认关；开启后会被炼妖不可逆消耗）
   allowSoul: false,
@@ -320,12 +355,18 @@ const YP = {
     // 最近一次重画时间（节流用）
     paint: 0,
   },
-  // 秘境层数：0 = 按目标神兽的最佳层（该界最低的逢十层）；大于 0 时取 max(最佳层, 手填层)
+  // 秘境默认层：0 = 按目标神兽推荐；大于 0 时仍不低于目标界起始层
   riftFloor: 0,
+  // 自动选层上限：0 = 不额外限制；手动默认层和推荐层都不能超过它
+  riftMaxFloor: 0,
   // 自动凑秘技：只补目标里缺的秘技（秘技页 / 带鸣的魂），普通残页 / 魂玉不碰
   mi: {
     // 是否在跑
     on: false,
+    // 独立资源详情弹窗是否打开；与主面板 / 浮层状态分离
+    modalOpen: false,
+    // 帮助说明是否展开，默认折叠
+    helpOpen: false,
     // 面板关闭后是否保留独立进度浮层
     mini: false,
     // 唯一的下一拍定时器
@@ -338,9 +379,34 @@ const YP = {
     mode: '',
     // 状态文案
     status: '',
-    // 已尝试次数与上限
+    // 当前正在补的具体目标 key；总流程切换条目时更新，单条流程固定为该条
+    currentKey: '',
+    // 本次范围：空 = 全部缺口；否则只补这一条目标
+    scopeKey: '',
+    // 已尝试次数与初始估算上限；cap 仅用于展示 / 报告，不再提前中断多目标流程
     runs: 0,
     cap: 0,
+    // 当前资源路线与库存签名：用于判断一轮结束后是否真的有进展
+    progressKey: '',
+    invSig: '',
+    noProgress: 0,
+    noProgressCap: 0,
+    // 最近一次完整缺口计划，两次复查之间直接复用，避免每局扫描全部资源
+    plan: null,
+    // 最近一次完整计划时的已完成局数
+    planRuns: 0,
+    // 下一次必须完整复查的累计局数
+    recheckAt: 0,
+    // 手动刷新要求下一拍立即完整复查
+    forceCheck: false,
+    // 刚完成的一局等待奖励入库 / 存档刷新的拍数
+    settle: 0,
+    // 是否有一局已提交、尚未做结束复查
+    pendingAttempt: false,
+    // 最近一次看到的终焉完成轮数，用来把终焉战斗计入总局数
+    lastUltraDone: 0,
+    // 终焉最近一次完成轮数与库存签名，避免按等待拍数误算空转
+    ultraRoundKey: '',
     // 结束报告
     report: null,
     // 结束报告是否已展开看过：已读后仍保留“上次”内容，但不再强制重开回方案页
@@ -361,6 +427,8 @@ const YP = {
     ultraContFail: null,
     // 是否是本流程启动的终焉循环
     startedUltra: false,
+    // 终焉已请求停止、等待退出后强制完整复查一次
+    ultraExitPending: false,
   },
   // 终焉本自动循环：状态全部只在内存里，关面板也继续跑，直到手动停 / 次数到 / 条件失效
   ultra: {

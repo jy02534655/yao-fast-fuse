@@ -1,4 +1,4 @@
-<!-- targets：按视图模块维护；@template 是构建分区标记，不会进入运行时 HTML。 -->
+﻿<!-- targets：按视图模块维护；@template 是构建分区标记，不会进入运行时 HTML。 -->
 
 <!-- @template action-1 -->
 <button class="btn pri" data-yp="resume">继续这只</button>
@@ -17,7 +17,7 @@
 <!-- @endtemplate changeTx-2 -->
 
 <!-- @template empty-1 -->
-<div class="empty">${favAll.length ? '收藏里没有可直接毕业的其他底子；当前问题底子如已选中仍会保留。可点下方「显示全部问题底子」查看。' : '收藏里没有符合当前种族筛选的底子。可先取消目标种族限制，或从下方全壶可毕业候选中选择。'}</div>
+<div class="empty">${YP.targets.size ? '当前筛选下没有候选。可尝试清空搜索或显示全部问题底子。' : '当前种族 / 五行筛选下没有候选。可调整筛选条件，或先取消目标种族限制。'}</div>
 <!-- @endtemplate empty-1 -->
 
 <!-- @template head-1 -->
@@ -41,11 +41,26 @@
 <!-- @endtemplate preOpt-1 -->
 
 <!-- @template rows-1 -->
-<button class="favpickrow${cur ? ' on' : ''}${rating.ok ? ' ok' : ' bad'}" data-yp="favpickone" data-v="${ypEsc(s.id)}">
-      <span class="favpickname">${ypEsc(yaoName(s))} · ${s.sk.length} 条</span>
-      <span class="favpickmeta">${ypEsc(meta)}</span>
-      <b>${tag}</b>
+<div class="basecard-wrap">
+<button class="basecard${cur ? ' on' : ''}${rating.ok ? ' ok' : ' bad'}" data-yp="favpickone" data-v="${ypEsc(s.id)}" title="${ypEsc(reason)}">
+      <span class="basecard-head">
+        <span class="basecard-title"><b class="basecard-name">${ypEsc(yaoName(s))}</b><small>${ypEsc(ypKind(s.kind))} · ${(s.sk || []).length} 条</small></span>
+        <span class="basecard-tags">${isNew ? '<i class="basetag new">本批新产</i>' : ''}${isSeed ? '<i class="basetag new">当前主灵</i>' : ''}${isHidden ? '<i class="basetag">已移出列表</i>' : ''}${s.keep ? '<i class="basetag">已收藏</i>' : ''}${s.lock ? '<i class="basetag">画押</i>' : ''}<i class="basetag ${rating.ok ? 'good' : 'warn'}">${tag}</i></span>
+      </span>
+      <span class="basecard-stats">
+        <span class="stat grow"><small>成长</small><b>${g.toFixed(3)}</b></span>
+        <span class="stat"><small>攻</small><b>${Math.round(Number(apt[0]) || 0)}</b></span>
+        <span class="stat"><small>御</small><b>${Math.round(Number(apt[1]) || 0)}</b></span>
+        <span class="stat"><small>灵</small><b>${Math.round(Number(apt[2]) || 0)}</b></span>
+      </span>
+      <span class="basecard-foot"><span>${ypEsc(progress)} · ${ypEsc(junk)}</span><em>${cur ? '已选好' : action}</em></span>
     </button>
+    ${canManualKeep || canSetCore || canHideOutput ? `<span class="basecard-tools">
+      ${canManualKeep ? `<button class="btn tiny" data-yp="qualitykeep" data-v="${ypEsc(s.id)}" title="${s.keep ? '这只已经收藏' : '只收藏这只；模组不会在合成成功时自动收藏'}">${s.keep ? '已收藏' : '收藏'}</button>` : ''}
+      ${canSetCore ? `<button class="btn tiny" data-yp="qualitycore" data-v="${ypEsc(s.id)}" title="${isSeed ? '从并行主灵中移出；不会删除妖灵，执行计数会重置' : '加入并行主灵；最多与「并行主灵」数量一致'}">${coreText}</button>` : ''}
+      ${canHideOutput ? `<button class="btn tiny" data-yp="qualityhide" data-v="${ypEsc(s.id)}" title="${isHidden ? '恢复显示到第 0 步本批候选；不会删除妖灵或解除材料保护' : '只从本批列表移除，不删除妖灵；它仍不会被后续轮次自动消耗'}">${isHidden ? '恢复显示' : '移出列表'}</button>` : ''}
+    </span>` : ''}
+</div>
 <!-- @endtemplate rows-1 -->
 
 <!-- @template rows-2 -->
@@ -106,18 +121,134 @@ ${lead}「${ypEsc(yaoName(best.s))}」${favTag}：已带 <b>${best.hit}</b>/${be
 <div class="ypmask" data-yp="favpickclose">
     <div class="ypmodal favpickmodal" data-yp="pickstop">
       <div class="pickhead">
-        <div class="ttl"><b>选择底子：可毕业的排在前面</b></div>
-        <span class="sel">候选 ${list.length} 只 · 按有效命中与毕业成本排序</span>
-        <button class="btn icon" data-yp="favpickclose" title="关闭">×</button>
+        <div class="ttl"><b>选择合适的底子</b><small>成长与资质决定最终属性</small></div>
+        <span class="sel">显示 ${list.length} / ${allN} 只${hiddenN ? ` · 已筛掉 ${hiddenN}` : ''}</span>
+        <button class="btn icon" data-yp="favpickclose" title="关闭" aria-label="关闭">×</button>
+      </div>
+      <div class="favpicktoolbar">
+        <label class="basesearch"><span>搜索</span><input data-yp="baseq" value="${ypEsc(YP.basePicker.q)}" maxlength="40" placeholder="名字或底子 id"></label>
+        <label class="basesort"><span>排序</span><select data-yp="basesort"><option value="grad"${YP.basePicker.sort === 'grad' ? ' selected' : ''}>毕业 / 命中优先</option><option value="growth"${YP.basePicker.sort === 'growth' ? ' selected' : ''}>成长从高到低</option><option value="apt"${YP.basePicker.sort === 'apt' ? ' selected' : ''}>资质总和从高到低</option><option value="hit"${YP.basePicker.sort === 'hit' ? ' selected' : ''}>有效命中优先</option></select></label>
+        <button class="pill${showBad ? ' on' : ''}" data-yp="showunfit">${showBad ? '隐藏问题底子' : '显示问题底子'}</button>
       </div>
       <div class="picklist favpicklist">
-        <div class="favpickgroup">收藏与全壶候选合并排序（默认仅可毕业与当前；其余问题底子已隐藏）</div>
         ${rows || empty}
       </div>
-      <footer><button class="pill${showBad ? ' on' : ''}" data-yp="showunfit">${showBad ? '隐藏问题底子' : '显示全部问题底子'}</button><span class="hint">「可毕业」表示容量与未选词条检查通过；残页、魂和画押仍需满足。</span><span class="sp" style="margin-left:auto"></span><button class="btn" data-yp="favpickclose">取消</button></footer>
+      <footer><span class="hint">「可毕业」表示容量与未选词条检查通过。点击卡片只选用，不会自动跳转；选好后点底部「下一步」。</span><span class="sp" style="margin-left:auto"></span><button class="btn" data-yp="favpickclose">取消</button></footer>
     </div>
   </div>
 <!-- @endtemplate ypFavPickerHtml-1 -->
+
+<!-- @template ypQualityPage-1 -->
+<div class="quality-page">
+    <section class="quality-hero">
+      <div class="quality-hero-copy"><span class="eyebrow">第 0 步 · 先设目标，再提质选底子</span><h2>先定要凑的装备词条，再培养一只干净的高数值底子</h2><p>先在下块勾选目标词条（或粘贴装备文本导入）；目标决定提质时优先保留哪些技能、副灵怎么挑。之后按成长 / 资质选主灵，每轮带两只目标来源合适的副灵合成，新产物继续作为主灵。无法指定顶掉哪一条杂技能，也不承诺每次必定替换成功。</p></div>
+    </section>
+    <section class="quality-targets">
+      <div class="quality-section-head"><div><h3>设置目标词条</h3><p>目标越明确，提质选副灵越准；没有目标时只按技能干净程度和成长 / 资质选底子。</p></div></div>
+      <div class="grid">
+        <div>
+          <h3>粘贴装备文本（最快）</h3>
+          <textarea data-yp="paste" rows="6" maxlength="${YP_INPUT_MAX}" placeholder="把装备描述整段粘进来，例如：
+骸骨君王 · 炼妖古壶 +15
+终焉 · 副手 · 炼妖古壶 · iLv 100
++104% 伤害
++288% 冰霜伤害
+鸣十三，熄灯，何时，方舟" style="width:100%;box-sizing:border-box;font:inherit;background:#101418;color:#dfe6ee;border:1px solid #2c3540;border-radius:4px;padding:6px">${ypEsc(YP.paste)}</textarea>
+          <div class="hint" data-yp="pastecount">最多 ${YP_INPUT_MAX} 字；超出会截断</div>
+          <div class="row">
+            <button class="btn pri" data-yp="pastego">解析并导入</button>
+            <span class="hint">基础属性行按名称反查；特殊词条名可整行逗号分隔（鸣十三 / 十三 都认）</span>
+          </div>
+          ${YP.pasteMsg ? `<div class="hint">${ypEsc(YP.pasteMsg)}</div>` : ''}
+          ${ypCutBox()}
+          <h3 style="margin-top:9px">目标预设</h3>
+          <div class="yp-preset-grid">
+            <select data-yp="preset" aria-label="选择预设"><option value="">选择预设…</option>${preOpt}</select>
+            <button class="btn" data-yp="presetload">载入</button>
+            <span class="yp-preset-spacer" aria-hidden="true"></span>
+            <input data-yp="presetname" maxlength="${YP_INPUT_MAX}" placeholder="新预设名" value="${ypEsc(YP.presetName)}" aria-label="新预设名">
+            <button class="btn" data-yp="presetsave">保存当前</button>
+            <button class="btn danger" data-yp="presetdel">删除</button>
+          </div>
+          <div class="hint">预设含词条集合 + 附加条件 + 方案勾选，保存在本地配置；载入不会改底子与宿主。</div>
+        </div>
+        <div>
+          <h3>已选目标 <span class="cnt">${sel.length}</span> <span class="hint">基础 ${selBasic.length} · 特殊 ${selSpecial.length}</span></h3>
+          <div class="row"><span class="nm">目标上限</span><span class="hint">普通 <b class="readonly-value">${L.basic}</b> · 秘技 <b class="readonly-value">${L.mi}</b>；已选 ${sn.basic}/${L.basic} · ${sn.mi}/${L.mi}，这里是选择器上限，当前底子能承载多少条请看下方容量提醒</span></div>
+          <div class="addrow">
+            <button class="btn pri addbtn" data-yp="pickopen" data-v="basic">+ 基础词条${pool.basic.length ? `<small>${pool.basic.length}</small>` : ''}</button>
+            <button class="btn addbtn" data-yp="pickopen" data-v="special">+ 特殊词条${spOk ? `<small>可写 ${spOk}</small>` : ''}</button>
+          </div>
+          <div class="hint">基础来自装备 / 壶内，特殊按残页写入。</div>
+          ${sel.length ? `<div class="tgtgroups">${TGT_GROUPS}</div>` : `<div class="box"><div class="t">还没有目标</div><div class="d">点上面的按钮添加，或把装备描述整段粘到左边（基础属性行、特殊词条名、鸣的名字都能识别）。</div></div>`}
+        </div>
+        <div>
+          <h3>品质与筛选要求（可选）</h3>
+          <div class="row"><label class="sw"><input type="checkbox" data-yp="hi"${YP.onlyHi ? ' checked' : ''}>只认高级灵技</label><span class="hint">只作新勾选词条的默认档位；已勾选的用已选目标各自档位，不随开关变</span></div>
+          <div class="row"><button class="btn" data-yp="retier" ${YP.targets.size ? '' : 'disabled'} title="把已勾词条一次性改成当前开关对应的档位">按当前开关重刷档位</button><span class="hint">全部按「${YP.onlyHi ? '需高级' : '普通即可'}」重算，会改变批命预算</span></div>
+          <div class="row"><span class="nm">品阶</span>
+            <select data-yp="kind">
+              <option value="-1"${YP.kindMin < 0 ? ' selected' : ''}>不限</option>
+              <option value="1"${YP.kindMin === 1 ? ' selected' : ''}>幼灵以上</option>
+              <option value="2"${YP.kindMin === 2 ? ' selected' : ''}>异色</option>
+            </select></div>
+          <div class="row"><label class="sw"><input type="checkbox" data-yp="usesp"${YP.useSp ? ' checked' : ''}>限制材料 / 毕业选底种族</label></div>
+          ${YP.useSp ? `<div class="row yp-race-row"><span class="nm">材料种族</span><input class="yp-race-q" data-yp="spq" type="search" maxlength="40" value="${ypEsc(YP.spQ)}" placeholder="搜索种族名 / 五行…" aria-label="过滤材料种族"><select class="yp-race-select" data-yp="sp"><option value="">选择种族…</option>${spOpt}</select></div>` : ''}
+          <div class="row yp-race-row"><span class="nm">目标成品种族（炼妖）</span><input class="yp-race-q" data-yp="spgoalq" type="search" maxlength="40" value="${ypEsc(YP.spGoalQ)}" placeholder="搜索种族名 / 五行…" aria-label="过滤目标成品种族"><select class="yp-race-select" data-yp="spgoal"><option value="">不指定（按手动种族 / 五行筛材料）</option>${spGoalOpt}</select></div>
+          <div class="hint">${YP.spGoal ? `当前炼妖 / 定向合成 / 妖魄兑换只按「目标成品种族」筛选，会覆盖下方手动材料种族与五行；一键毕业选底不按目标成品种族硬过滤，同族仅优先排序。` : `未指定目标成品种族时，炼妖 / 定向合成 / 妖魄兑换按手动种族与五行筛选；一键毕业选底${YP.useSp && YP.sp ? '受手动种族限制' : (YP.wx >= 0 ? '受手动五行限制' : '目前没有额外种族 / 五行限制')}，不受目标成品种族限制。`}粘贴装备文本可自动识别目标成品种族。</div>
+          <div class="row"><span class="nm">五行</span><select data-yp="wx" style="flex:1"><option value="-1"${YP.wx < 0 ? ' selected' : ''}>不限</option>${[0, 1, 2, 3, 4].map(w => `<option value="${w}"${YP.wx === w ? ' selected' : ''}>${ypWxName(w)}行</option>`).join('')}</select></div>
+          <div class="hint">五行由种族固定（种族下拉里已标出，如「骸骨君王 · 金」）；五行本身不改变炼妖随机结果，这里的下拉只用于筛选底子、材料与定向合成。指定材料种族时以种族为准，不再叠加五行条件。</div>
+          <div class="box ${rh.cls}" data-yp-reach>
+            <div class="t">${rh.t}</div>
+            <div class="d">${rh.d}</div>
+          </div>
+        </div>
+      </div>
+    </section>
+    <section class="quality-grid">
+      <div class="quality-card">
+        <div class="quality-card-head"><h3>批量定向合成</h3><span class="status ${q.on ? 'run' : ''}">${q.on ? '执行中' : ypEsc(q.stop || '未运行')}</span></div>
+        <div class="quality-controls">
+          <label>并行主灵<select data-yp="qualityparallel" ${q.on ? 'disabled' : ''}>${[1, 2, 3, 4].map(n => `<option value="${n}"${(q.parallel || 1) === n ? ' selected' : ''}>${n} 只（一次出 ${n} 个底子）</option>`).join('')}</select></label>
+          <label>每只轮数<select data-yp="qualitygoal" ${q.on ? 'disabled' : ''}>${[1, 3, 5, 10].map(n => `<option value="${n}"${q.goal === n ? ' selected' : ''}>${n} 轮（每只配 ${n * 2} 只副灵）</option>`).join('')}</select></label>
+          <label>优先方向<select data-yp="qualitymode" ${q.on ? 'disabled' : ''}><option value="overall"${q.mode === 'overall' ? ' selected' : ''}>成长 + 资质综合</option><option value="growth"${q.mode === 'growth' ? ' selected' : ''}>成长优先</option><option value="apt"${q.mode === 'apt' ? ' selected' : ''}>资质优先</option></select></label>
+        </div>
+        <div class="quality-progress"><i style="width:${pct}%"></i></div>
+        <div class="quality-stats"><span>已执行 <b>${q.done}/${plan.totalGoal}</b> 次</span><span>并行主灵 <b>${plan.seed.length}</b> 只</span><span>成功 <b>${q.ok}</b> 次</span><span>可用副灵 <b>${plan.materials.length}</b> 只</span><span>还可连续 <b>${plan.available}</b> 轮</span></div>
+        <div class="quality-cost">每轮（全部主灵合计）费用：魂玉 <b>${plan.roundJade}</b> · 金币 <b>${plan.roundGold}</b>；当前魂玉 ${plan.jadeNow} / 金币 ${plan.goldNow}。按当前材料预计本次还需魂玉 ${totalJade}、金币 ${totalGold}，以逐轮执行时复核为准。</div>
+        ${nt ? `<div class="quality-expect"><b>按目标选词：</b>本组可确保继承 ${nt.ensuredN}/${plan.T.filter(k => !ypIsMing(k)).length} 条目标 key（共同自动 ${nt.auto.length} + 手选 ${nt.manual.length}，不代表高级档位已保证）。<br>自动：${ypEsc(autoTx)}<br>手选：${ypEsc(manualTx)}${nt.mingN ? `<br>另有 ${nt.mingN} 条鸣只能后续夺魂，不计入普通合成。` : ''}${missingTx ? `<br><span style="color:#ff9fb2">三只无来源：${ypEsc(missingTx)}；需靠批命 / 其他路线补齐。</span>` : ''}${hiMissTx ? `<br><span style="color:#f0d070">缺少所需高级来源：${ypEsc(hiMissTx)}；合成后需复核档位。</span>` : ''}${overflowTx ? `<br><span style="color:#f0d070">有来源但超过 3 条手选上限：${ypEsc(overflowTx)}；不会由本组全部带入。</span>` : ''}</div><div class="quality-expect">下一组期望：成长 <b>${plan.exG.toFixed(3)}</b>（取三只最高，不会突破最高成长）；攻 ${plan.exApt[0]} / 御 ${plan.exApt[1]} / 灵 ${plan.exApt[2]}（三只最高 ×1.00–1.05 的区间中点，实际会浮动）。</div>` : `<div class="quality-empty">${ypEsc(plan.reason || '暂无可执行组合')}</div>`}
+        <div class="quality-actions">
+          <button class="btn pri" data-yp="qualitystart" data-yp-confirm="quality" ${q.on || !plan.ok || (YP.confirm && YP.confirm.act === 'quality' && ypArmLeft() > 0) ? 'disabled' : ''} title="${ypEsc(startTip)}">${YP.confirm && YP.confirm.act === 'quality' ? (ypArmLeft() ? `确认（${ypArmLeft()}s）` : '点击确认批量合成') : startText}</button>
+          ${q.on ? '<button class="btn danger" data-yp="qualitystop">停止并保留产物</button>' : ''}
+          ${canRestart && !q.on ? '<button class="btn" data-yp="qualityagain">重置计数，再来一批</button>' : ''}
+          <button class="btn" data-yp="favpick">从全壶选底</button>
+          <button class="btn" data-yp="go" data-v="1">不用提质，直接下一步 →</button>
+        </div>
+        <div class="hint">并行主灵各自独立成链：每只按「优先方向」选最高成长 / 资质作为核心，两次副灵先看目标来源，再看杂秘技 / 杂灵技数量；各跑设定的轮数，一次可产出多只底子。每轮的新产物只作为该行下一轮主灵，不会自动收藏；只有点产物卡上的「收藏这只」才会收藏；候选卡上的「设为主灵 / 移出主灵」可手动调整并行主灵。缺副灵 / 魂玉 / 金币、接口失败或手动停止后不会开下一轮，离开本页或关闭面板也会停止。</div>
+      </div>
+      <aside class="quality-card protect-card">
+        <details data-yp="protecttoggle">
+          <summary><h3>保护与筛选规则</h3><span class="protect-more">展开</span></summary>
+          <ul>
+          <li>不消耗收藏、绑定 / 誓约、画押和魂。</li>
+          <li>不消耗当前底子、手动材料、毕业流程对象和普通结果。</li>
+          <li><b>主灵只看成长 / 资质：</b>每行按所选方向锁定数值最高的一只，并行数由上方下拉决定；技能目标优先用于挑选两只副灵，不让低数值对象因为命中多而抢走主灵位置。</li>
+          <li>每组只自动继承三只共有的目标，其余从已有来源中最多手选 3 条；鸣不参与普通合成手选，仍需后续夺魂。</li>
+          <li>每行新产物继续作为该行下一轮主灵；历史产物和已消耗副灵仍受本批保护，不会重复作为副灵。重置计数后会清除本批保护，旧产物可重新作为主灵。</li>
+          <li><b>不会自动收藏产物：</b>只在本批候选中保护。你点击「收藏这只」后才写入游戏收藏；一旦收藏，后续也不会自动消耗它。</li>
+          <li>沿用当前种族 / 五行筛选；目标成品种族不会阻止你选择异族毕业底子。</li>
+          <li>成长取三只最大值，因此这一步能集中高成长，却不能凭空突破材料最高成长。</li>
+          </ul>
+        </details>
+        ${plan.seed.length ? `<div class="seedbox"><small>当前主灵（下一轮继续培养）</small>${plan.seed.map(s => `<b>${ypEsc(yaoName(s))} · 秘技 ${ypQualityMiCount(s)} 条 · 成长 ${(Number(s.g) || 0).toFixed(3)}</b>`).join('')}</div>` : '<div class="hint">可用妖灵达到 3 只后，会按成长 / 资质选出主灵，其余作为副灵。</div>'}
+      </aside>
+    </section>
+    <section class="quality-outputs">
+      <div class="quality-section-head"><div><h3>本批候选（${candidateRows.length}）</h3><p>包含当前主灵和历史产物；点卡片只选用，「收藏这只」需手动点击。选好底子后点底部「下一步」。</p></div><label class="basesort"><span>排序</span><select data-yp="qualitysort"><option value="grad"${q.sort === 'grad' ? ' selected' : ''}>毕业 / 命中优先</option><option value="growth"${q.sort === 'growth' ? ' selected' : ''}>成长从高到低</option><option value="apt"${q.sort === 'apt' ? ' selected' : ''}>资质总和从高到低</option><option value="hit"${q.sort === 'hit' ? ' selected' : ''}>有效命中优先</option></select></label><button class="btn" data-yp="favpick">比较全壶候选</button></div>
+      ${outputCards ? `<div class="basecard-list">${outputCards}</div>` : '<div class="quality-empty wide">还没有本批产物。可先开始一组，或从全壶已有底子中选择。</div>'}
+    </section>
+  </div>
+<!-- @endtemplate ypQualityPage-1 -->
 
 <!-- @template ypGapBtn-1 -->
 <button class="btn" data-yp="gapgo" data-v="book" title="高级残页只能靠精英 / 秘境 / 幽冥掉落；朱批可把已写的普通灵技升成高级，或把这条降为普通">看获取途径</button>
@@ -168,7 +299,7 @@ ${lead}「${ypEsc(yaoName(best.s))}」${favTag}：已带 <b>${best.hit}</b>/${be
       ${p.q ? '<button class="sclr" data-yp="pickclear" title="清空搜索">×</button>' : ''}
     </div>
     <div class="filters"><span class="flabel">类型</span>
-      ${[['all', '全部'], ['off', '攻击'], ['def', '防御']].concat(hasFx ? [['fx', '其他']] : []).map(([v, n]) => `<button class="pill${cat === v ? ' on' : ''}" data-yp="pickcat" data-v="${v}">${n}</button>`).join('')}
+      ${[['all', '全部'], ['off', '攻击'], ['def', '防御']].map(([v, n]) => `<button class="pill${cat === v ? ' on' : ''}" data-yp="pickcat" data-v="${v}">${n}</button>`).join('')}
       ${ypPinPill()}
       <span class="flabel" style="margin-left:8px">共 ${list.length} 条</span>
     </div>
@@ -180,23 +311,22 @@ ${lead}「${ypEsc(yaoName(best.s))}」${favTag}：已带 <b>${best.hit}</b>/${be
 <div class="ypmask" data-yp="pickclose">
     <div class="ypmodal" data-yp="pickstop">
       <div class="pickhead">
-        <span class="ico">${basic ? '灵' : '秘'}</span>
         <div class="ttl"><b>添加词条</b></div>
         <div class="seg">
           <button class="tab${basic ? ' on' : ''}" data-yp="picktab" data-v="basic">基础词条</button>
           <button class="tab${basic ? '' : ' on'}" data-yp="picktab" data-v="special">特殊词条</button>
         </div>
         <span class="sel" data-yp-pickn>${ypPickSelTx()}</span>
-        <button class="btn icon" data-yp="pickclose" title="关闭">×</button>
+        <button class="btn icon" data-yp="pickclose" title="关闭" aria-label="关闭">×</button>
       </div>
       ${basic ? ypPickBasicHtml() : ypPickSpecialHtml()}
-      <footer><span class="hint">${p.limit ? `已达 ${YP_INPUT_MAX} 字上限，超出部分已截断` : '保存后写回第 1 步目标'}</span><span class="sp" style="margin-left:auto"></span><button class="btn" data-yp="pickcancel">放弃</button><button class="btn pri" data-yp="pickconfirm" data-yp-pickbtn>${n ? `保存目标（${n} 条）` : '清空目标'}</button></footer>
+      <footer><span class="hint">${p.limit ? `已达 ${YP_INPUT_MAX} 字上限，超出部分已截断` : '保存后写回第 0 步目标'}</span><span class="sp" style="margin-left:auto"></span><button class="btn" data-yp="pickcancel">放弃</button><button class="btn pri" data-yp="pickconfirm" data-yp-pickbtn>${n ? `保存目标（${n} 条）` : '清空目标'}</button></footer>
     </div>
   </div>
 <!-- @endtemplate ypPickerHtml-1 -->
 
 <!-- @template ypPickSelTx-1 -->
-已选 <b>${pd.size}</b> 条（${lim}）：${sum}
+已选 <b>${pd.size}</b> 条（${lim}）
 <!-- @endtemplate ypPickSelTx-1 -->
 
 <!-- @template ypPickSpecialHtml-1 -->
@@ -212,7 +342,7 @@ ${lead}「${ypEsc(yaoName(best.s))}」${favTag}：已带 <b>${best.hit}</b>/${be
 <!-- @endtemplate ypPickSpecialHtml-1 -->
 
 <!-- @template ypPinPill-1 -->
-<button class="pill${on ? ' on' : ''}" data-yp="pickpin" style="margin-left:auto" title="默认关闭：点选后不改变列表顺序；开启后已选词条排到最前">已选置顶：${on ? '开' : '关'}</button>
+<button class="pill${on ? ' on' : ''}" data-yp="pickpin" style="margin-left:auto" title="默认开启：已选词条排到最前；关闭后点选不改变列表顺序">已选置顶：${on ? '开' : '关'}</button>
 <!-- @endtemplate ypPinPill-1 -->
 
 <!-- @template ypResumeBar-1 -->
@@ -266,92 +396,16 @@ ${lead}「${ypEsc(yaoName(best.s))}」${favTag}：已带 <b>${best.hit}</b>/${be
   </div>
 <!-- @endtemplate ypSrcHelpHtml-1 -->
 
+<!-- @template tgtGroup-1 -->
+<div class="tgtgroup"><div class="tgthead"><span>基础</span><b class="n">${selBasic.length}</b></div><div class="chipwrap">${basicChips}</div></div>
+<!-- @endtemplate tgtGroup-1 -->
+
+<!-- @template tgtGroup-2 -->
+<div class="tgtgroup"><div class="tgthead"><span>特殊</span><b class="n">${selSpecial.length}</b></div><div class="chipwrap">${specialChips}</div></div>
+<!-- @endtemplate tgtGroup-2 -->
+
 <!-- @template ypStepTarget-1 -->
-<div class="grid">
-  <div>
-    <h3>粘贴装备文本（最快）</h3>
-    <textarea data-yp="paste" rows="6" maxlength="${YP_INPUT_MAX}" placeholder="把装备描述整段粘进来，例如：
-骸骨君王 · 炼妖古壶 +15
-终焉 · 副手 · 炼妖古壶 · iLv 100
-+104% 伤害
-+288% 冰霜伤害
-鸣十三，熄灯，何时，方舟" style="width:100%;box-sizing:border-box;font:inherit;background:#101418;color:#dfe6ee;border:1px solid #2c3540;border-radius:4px;padding:6px">${ypEsc(YP.paste)}</textarea>
-    <div class="hint" data-yp="pastecount">最多 ${YP_INPUT_MAX} 字；超出会截断</div>
-    <div class="row">
-      <button class="btn pri" data-yp="pastego">解析并导入</button>
-      <span class="hint">基础属性行按名称反查；特殊词条名可整行逗号分隔（鸣十三 / 十三 都认）</span>
-    </div>
-    ${YP.pasteMsg ? `<div class="hint">${ypEsc(YP.pasteMsg)}</div>` : ''}
-    ${ypCutBox()}
-    <h3 style="margin-top:9px">目标预设</h3>
-    <div class="row"><select data-yp="preset" style="flex:1"><option value="">选择预设…</option>${preOpt}</select>
-      <button class="btn" data-yp="presetload">载入</button></div>
-    <div class="row"><input data-yp="presetname" maxlength="${YP_INPUT_MAX}" placeholder="新预设名" value="${ypEsc(YP.presetName)}" style="flex:1">
-      <button class="btn" data-yp="presetsave">保存当前</button>
-      <button class="btn danger" data-yp="presetdel">删除</button></div>
-    <div class="hint">预设含词条集合 + 附加条件 + 方案勾选，保存在本地配置；载入不会改底子与宿主。</div>
-  </div>
-  <div>
-    <h3>已选目标 <span class="cnt">${sel.length}</span> <span class="hint">基础 ${selBasic.length} · 特殊 ${selSpecial.length}</span></h3>
-    <div class="row"><span class="nm">目标上限（只读）</span>
-      <span class="hint">普通</span><input class="ypnum ypnum-sm" type="number" value="${L.basic}" readonly tabindex="-1" aria-label="普通目标上限 12">
-      <span class="hint">秘技</span><input class="ypnum ypnum-sm" type="number" value="${L.mi}" readonly tabindex="-1" aria-label="秘技目标上限 4">
-      <span class="hint">已选 ${sn.basic}/${L.basic} · ${sn.mi}/${L.mi}；这里是选择器上限，当前底子能承载多少条请看下方容量提醒</span></div>
-    <div class="addrow">
-      <button class="btn pri addbtn" data-yp="pickopen" data-v="basic">+ 基础词条${pool.basic.length ? `<small>${pool.basic.length}</small>` : ''}</button>
-      <button class="btn addbtn" data-yp="pickopen" data-v="special">+ 特殊词条${spOk ? `<small>可写 ${spOk}</small>` : ''}</button>
-    </div>
-    <div class="hint">基础来自装备 / 壶内，特殊按残页写入。</div>
-    ${sel.length ? `<div class="tgtgroups">
-      ${selBasic.length ? `<div class="tgtgroup"><div class="tgthead"><span>基础</span><b class="n">${selBasic.length}</b></div><div class="chipwrap">${selBasic.map(k => ypTargetChip(k, stat, baseNow, mingMap)).join('')}</div></div>` : ''}
-      ${selSpecial.length ? `<div class="tgtgroup"><div class="tgthead"><span>特殊</span><b class="n">${selSpecial.length}</b></div><div class="chipwrap">${selSpecial.map(k => ypTargetChip(k, stat, baseNow, mingMap)).join('')}</div></div>` : ''}
-    </div>` : `<div class="box"><div class="t">还没有目标</div><div class="d">点上面的按钮添加，或把装备描述整段粘到左上角（基础属性行、特殊词条名、鸣的名字都能识别）。</div></div>`}
-  </div>
-  <div>
-    <h3>附加要求（可选）</h3>
-    <div class="row"><label class="sw"><input type="checkbox" data-yp="hi"${YP.onlyHi ? ' checked' : ''}>只认高级灵技</label><span class="hint">只作新勾选词条的默认档位；已勾选的用已选目标各自档位，不随开关变</span></div>
-    <div class="row"><button class="btn" data-yp="retier" ${YP.targets.size ? '' : 'disabled'} title="把已勾词条一次性改成当前开关对应的档位">按当前开关重刷档位</button><span class="hint">全部按「${YP.onlyHi ? '需高级' : '普通即可'}」重算，会改变批命预算</span></div>
-    <div class="row"><span class="nm">品阶</span>
-      <select data-yp="kind">
-        <option value="-1"${YP.kindMin < 0 ? ' selected' : ''}>不限</option>
-        <option value="1"${YP.kindMin === 1 ? ' selected' : ''}>幼灵以上</option>
-        <option value="2"${YP.kindMin === 2 ? ' selected' : ''}>异色</option>
-      </select></div>
-    <div class="row yp-config-row"><span class="nm">资质 ≥</span>
-      <input class="ypnum ypnum-apt" data-yp="apt" data-i="0" type="number" min="0" step="10" value="${YP.aptMin[0] || ''}" placeholder="攻，如 1300" title="攻击资质下限；0 或留空表示不限">
-      <input class="ypnum ypnum-apt" data-yp="apt" data-i="1" type="number" min="0" step="10" value="${YP.aptMin[1] || ''}" placeholder="御，如 1300" title="防御资质下限；0 或留空表示不限">
-      <input class="ypnum ypnum-apt" data-yp="apt" data-i="2" type="number" min="0" step="10" value="${YP.aptMin[2] || ''}" placeholder="灵，如 1300" title="灵力资质下限；0 或留空表示不限"></div>
-    <div class="hint">三项均为 0 / 留空表示不限；填了哪维就检查哪维，不再只看目标词条类别。它是<b>成品门槛</b>：普通炼妖的产物、定向合成结果和一键毕业入器都要达标；选材会优先推荐能把期望值带到线的双亲，而不是先淘汰资质较低的材料。</div>
-    <div class="row yp-config-row"><span class="nm">成长 ≥</span>
-      <input class="ypnum ypnum-g" data-yp="gmin" type="number" min="0" max="1.5" step="0.01" value="${YP.gMin}" title="成长线，默认 1.10；0 表示不限">
-      <label class="sw"><input type="checkbox" data-yp="ghard"${YP.gHard ? ' checked' : ''}>材料低于线直接排除</label></div>
-    <div class="row"><label class="sw"><input type="checkbox" data-yp="growdone"${YP.growDone ? ' checked' : ''}>成品成长达标才收尾 / 入器</label></div>
-    <div class="hint">“材料低于线直接排除”只过滤炼妖材料，默认关闭，低成长材料仍可作为提升双亲平均值的另一方。勾选“成品成长达标才收尾 / 入器”后，词条全齐但成长低于 ${YP.gMin.toFixed(2)} 也不会自动结束，一键毕业同样不会入器。毕业的写词条 / 升高级 / 夺魂不会提升成长或资质；要提升品质，请先普通炼妖或使用三只高成长 / 高资质妖灵定向合成。</div>
-    <div class="row"><label class="sw"><input type="checkbox" data-yp="usesp"${YP.useSp ? ' checked' : ''}>限制种族（未指定目标成品种族时生效）</label></div>
-    ${YP.useSp ? `<div class="row yp-race-row"><span class="nm">材料种族</span><input class="yp-race-q" data-yp="spq" type="search" maxlength="40" value="${ypEsc(YP.spQ)}" placeholder="搜索种族名 / 五行…" aria-label="过滤材料种族"><select class="yp-race-select" data-yp="sp"><option value="">选择种族…</option>${spOpt}</select></div>` : ''}
-    <div class="row yp-race-row"><span class="nm">目标成品种族（炼妖）</span><input class="yp-race-q" data-yp="spgoalq" type="search" maxlength="40" value="${ypEsc(YP.spGoalQ)}" placeholder="搜索种族名 / 五行…" aria-label="过滤目标成品种族"><select class="yp-race-select" data-yp="spgoal"><option value="">不指定（按限制种族 / 五行筛）</option>${spGoalOpt}</select></div>
-    <div class="hint">这里决定炼妖 / 合成要追求的成品种族，不会硬排除一键毕业的底子；毕业不改变种族，异族底子仅用于写词条 / 夺魂 / 入器。</div>
-    <div class="hint">指定后，炼妖材料 / 定向合成 / 妖魄兑换只认这个种族；粘贴装备文本会自动识别。一键毕业选底不按它硬过滤，但会把同族排在前面。</div>
-    ${YP.spGoal ? (() => {
-      // 全部可毕业候选与同族候选分别计数，避免把异族误报成不可用
-      const bs = ypBases();
-      // 目标同族数量
-      const sameSp = bs.filter(s => s.sp === YP.spGoal).length;
-      // 无杂技的候选数
-      const clean = bs.filter(s => ypBaseJunk(s).clean).length;
-      // 首领种族必带天生秘技
-      const boss = String(YP.spGoal).indexOf('首领·') === 0;
-      // 说明
-      return `<div class="hint"${clean ? '' : ' style="color:#f0d070"'}>当前容量下可选底子 ${bs.length} 只，其中目标同族 ${sameSp} 只、无杂技 ${clean} 只${bs.length && !clean ? `：自带非目标词条的底子会被一键毕业拦下，需先把保留项加入目标或换干净底子${boss ? '（首领种通常自带天生秘技）' : ''}` : ''}</div>`;
-    })() : ''}
-    <div class="row"><span class="nm">五行</span><select data-yp="wx" style="flex:1"><option value="-1"${YP.wx < 0 ? ' selected' : ''}>不限</option>${[0, 1, 2, 3, 4].map(w => `<option value="${w}"${YP.wx === w ? ' selected' : ''}>${ypWxName(w)}行</option>`).join('')}</select></div>
-    <div class="hint">五行由种族固定（种族下拉里已标出，如「骸骨君王 · 金」）；它只影响入器后的灵器五行环，<b>不改变炼妖结果</b>。筛选会同时限制底子候选、材料与定向合成。</div>
-    <div class="box ${rh.cls}" data-yp-reach>
-      <div class="t">${rh.t}</div>
-      <div class="d">${rh.d}</div>
-    </div>
-  </div>
-</div>
+<div class="box"><div class="t">目标已在第 0 步设置</div><div class="d">目标词条与提质共用「第 0 步 · 目标 · 提质」页面，点下方按钮回到第 0 步查看或修改。</div><div class="row"><button class="btn pri" data-yp="go" data-v="0">回到第 0 步</button></div></div>
 <!-- @endtemplate ypStepTarget-1 -->
 
 <!-- @template ypTargetChip-1 -->

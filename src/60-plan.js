@@ -29,8 +29,8 @@ function ypSynthPlan() {
   const T = ypT();
   // 没目标
   if (!T.length) return ypSynthSave(ck, { ok: false, reason: '先勾目标词条', best: null });
-  // 合成材料要求
-  let cands = A.yao.pot.filter(s => !s.keep && !s.bind && !(typeof yaoIsSoul === 'function' && yaoIsSoul(s)));
+  // 合成材料要求：收藏 / 誓约 / 画押 / 魂都不能作为定向合成候选
+  let cands = A.yao.pot.filter(s => !s.keep && !s.bind && !s.lock && !(typeof yaoIsSoul === 'function' && yaoIsSoul(s)));
   // 有五行 / 种族要求就只留符合的
   cands = cands.filter(s => ypRaceOk(s));
   // 不够三只
@@ -74,7 +74,7 @@ function ypSynthPlan() {
         // 还需要手选的
         const manual = T.filter(x => !auto.has(x));
         // 目标种族：优先用户要求的，否则取品阶最高的材料
-        const spId = ypSpReq() || trio.slice().sort((a, b) => b.kind - a.kind)[0].sp;
+        const spId = ypSynthSp(trio);
         // 记录最接近的组合
         if (!near || auto.size > near.auto.length) near = { trio, auto: [...auto], manual, spId, near: true };
         // 有目标拿不到
@@ -91,17 +91,7 @@ function ypSynthPlan() {
         const kindOk = YP.kindMin < 0 || Math.max(...trio.map(m => m.kind || 0)) >= YP.kindMin;
         // 高级来源与品阶的综合标记，只用于优先推荐和风险提示，不阻断补词条路线
         const metaOk = !hiMiss.length && kindOk;
-        // 用户设的资质下限：这一组做不出达标成品就跳过
-        if (!ypAptGate(null, exApt)) { if (gateWhy !== 'apt') gateWhy = 'apt'; continue; }
-        // 成品品质：资质按所有已填维度；成长在“材料硬排除”或“成品达标”任一开启时作为合成可行线
-        const quality = ypQualityMissing({ g: exG }, exApt);
-        const growHard = (YP.gHard || YP.growDone) && YP.gMin > 0 && exG < YP.gMin - 1e-9;
-        if (quality.some(x => x.type === 'apt') || growHard) {
-          // 记录具体被哪类门槛拦截，供无可行组合时解释
-          if (quality.some(x => x.type === 'apt')) { if (gateWhy !== 'apt') gateWhy = 'apt'; }
-          else if (!gateWhy) gateWhy = 'g';
-          continue;
-        }
+        // 资质 / 成长成品门槛已删除；期望数值只参与评分，不再跳过任何组合
         // 期望数值：成长口径用封顶降权后的加权值，旧口径用原系数
         const val = ypScoreNew() ? ypValHead(exApt, exG, T) : ypValF(exApt, exG, T);
         // 数值偏移夹到 ±0.5，只在基础分相近时微调，不能翻转「自动必带 / 手选余量」的主导地位

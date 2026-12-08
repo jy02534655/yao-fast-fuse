@@ -539,6 +539,18 @@ function ypSpReq(c) {
   // 没启用就是空
   return on && sp ? sp : '';
 }
+// 炼妖目标种族：目标成品种族是普通种族时直接当目标；首领种族不能作为炼妖目标，退回材料自身种族
+function ypSynthSp(trio) {
+  // 目标成品种族优先
+  const goal = ypSpReq();
+  // 首领成品种族只用于入器判定，传给 yaoSynth 会被游戏拒绝（先挑目标种族）
+  if (goal && !/^首领/.test(goal)) return goal;
+  // 退回三只材料里第一个有种族的值
+  const own = (trio || []).map(s => s && s.sp).find(Boolean);
+  // 有材料种族就用材料种族，否则保持原目标，避免传空
+  return own || goal || '';
+}
+
 // 五行显示名：0 木 / 1 火 / 2 土 / 3 金 / 4 水
 function ypWxName(wx) {
   // 游戏自带的五行名优先（木行 / 火行…）
@@ -792,42 +804,15 @@ function ypQualityGMin(c) {
   // 下限夹到非负
   return Math.max(0, Number(v) || 0);
 }
-// 成品成长硬条件是否启用：勾选“成品达标才收尾”且成长线大于 0
+// 成品成长门槛已移除；保留兼容函数，旧流程统一视为未启用
 function ypGrowDoneOn(c) {
-  // 显式布尔值优先；缺字段时回退全局开关，避免旧配置对象意外绕过
-  const on = c && typeof c.growDone === 'boolean' ? c.growDone : YP.growDone;
-  // 开关与下限同时有效才拦截
-  return !!on && ypQualityGMin(c) > 0;
+  // 不再读取旧存档里的 growDone，避免隐藏条件卡住毕业 / 入器
+  return false;
 }
-// 列出当前对象未达到的品质项：资质检查所有已填下限的维度，成长只在 growDone 开启时检查
+// 成品资质与成长硬门槛已移除；保留空缺口接口兼容旧调用和预设
 function ypQualityMissing(s, apt0, c) {
-  // 没有对象时由调用方单独处理，这里不伪造品质缺口
-  if (!s && !Array.isArray(apt0)) return [];
-  // 资质数组优先使用显式传入值，兼容虚拟炼妖结果
-  const apt = Array.isArray(apt0) ? apt0 : (s && s.apt);
-  // 资质下限配置；显式配置缺 aptMin 时回退全局，兼容只改成长字段的旧测试桩
-  const lim = c && Array.isArray(c.aptMin) ? c.aptMin : YP.aptMin;
-  // 缺口列表
-  const out = [];
-  // 三个维度逐一检查：填了哪维就检查哪维，不再受目标词条类别限制
-  for (let i = 0; i < 3; i++) {
-    // 0 / 空值表示该维不限；没有资质数据时保持兼容，不凭空拦截
-    if (lim[i] > 0 && Array.isArray(apt) && !(Number(apt[i]) >= lim[i])) {
-      // 记录当前值与下限，供界面显示具体差值
-      out.push({ type: 'apt', i, now: Number(apt[i]) || 0, min: lim[i] });
-    }
-  }
-  // 成长线：只有明确作为成品门槛时才检查
-  if (ypGrowDoneOn(c)) {
-    // 当前成长；缺失按 0 处理，开启门槛后不能放过无数据对象
-    const g = Number(s && s.g) || 0;
-    // 下限
-    const min = ypQualityGMin(c);
-    // 低于线就记录
-    if (g + 1e-9 < min) out.push({ type: 'g', i: -1, now: g, min });
-  }
-  // 返回全部缺口
-  return out;
+  // 资质和成长只用于展示、评分与排序，不再产生阻断项
+  return [];
 }
 // 品质是否满足当前成品要求
 function ypQualityOk(s, apt0, c) {
@@ -1028,13 +1013,11 @@ function ypGFloo(base, mate) {
   // 1.3 以上视为满分
   return Math.min(1, Math.max(0, g / 1.3));
 }
-// 资质项得分：按最终期望系数给分（期望相对下限 0.7 的进度），不按增量（传配置时读配置）
+// 资质项得分：按目标词条对应维度的期望资质评分，不再要求用户填写下限
 function ypAptGain(base, mate, c) {
-  // 门槛与目标：传配置时读配置，否则读全局
-  const lim = c ? c.aptMin : YP.aptMin;
-  // 有效维度：目标词条映射到的维度 ∩ 用户填了门槛的维度
-  const dims = [...ypAptDims(ypT(c))].filter(i => lim[i] > 0);
-  // 一维都没填，该项记 0
+  // 有效维度只由当前目标词条决定；没有目标时该项记 0
+  const dims = [...ypAptDims(ypT(c))];
+  // 没有目标维度时不产生资质收益
   if (!dims.length) return 0;
   // 炼妖后的期望资质
   const a = ypFuseApt(base.apt, mate.apt);

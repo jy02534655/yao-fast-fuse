@@ -152,40 +152,61 @@ function ypSelfLine() {
 
 /* ---- ypMiBox（原 76-mifarm.js） ---- */
 
-// 自动凑秘技卡：缺口 / 获取路线 / 进度 / 开始与停止
-function ypMiBox() {
+// 自动凑秘技的数据构建：常驻条和独立弹窗共用，避免两处缺口口径不一致
+function ypMiData() {
   // 状态
   const M = YP.mi;
   // 当前缺口
   const p = ypMiPlan();
-  // 没有缺口、没在跑、也没报告：不占地方
-  if (!M.on && !M.report && (!p.T.length || !p.lack.length)) return '';
-  // 逐条缺口说明
+  // 每条已选秘技 / 鸣都保留独立入口，已写入或已备齐也不隐藏；空目标时只显示总入口和引导
   const rows = [];
-  // 逐条缺
-  for (const k of p.lack) {
-    // 鸣：看壶里有没有带这条鸣的魂
+  // 遍历全部目标，而不是只遍历当前缺口
+  for (const k of p.T) {
+    // 底子是否已经写入这条目标
+    const written = !!(p.base && ypHit(p.base, k, YP.onlyHi));
+    // 当前这条是否正在执行
+    const current = !!(M.on && M.currentKey === k);
+    // 状态与获取路线
+    let state = '';
+    let how = '';
+    // 是否还有可自动刷的缺口
+    let canFarm = false;
     if (ypIsMing(k)) {
+      // 鸣魂库存与整体 90% 方案要求
+      const have = ypMiSoulCount(k);
+      const need = ypMiSoulNeed(k);
+      const short = ypMiSoulShort(k);
       // 来源
       const info = ypMiMingInfo(k);
-      // 是否已有魂
-      const done = ypMiHasSoul(k);
-      // 路线
-      let how = '只能手动（王庭 / 誓约等）';
+      // 路线默认手动
+      how = '只能手动（王庭 / 誓约等）；点右侧查看具体说明';
       // 神兽
       if (info && info.src === 'myth' && typeof MYTH !== 'undefined' && MYTH && MYTH[info.key]) how = `秘境 ${ypMythFloorOf(info.key)} 层起（8%/次，12 次保底）`;
       // 终焉
       else if (info && info.src === 'ultra') how = '终焉对应首领（25%/次，4 次保底）';
       // 饕餮
       else if (info && info.src === 'core') how = '幽冥森罗殿饕餮（50%/次，5 次保底）';
-      // 加一行
-      rows.push(__YP_HTML__('common/ypMiBox-1'));
+      // 已写入时不再要求备魂；否则显示实际魂数与缺口
+      state = written ? '已写入底子' : `可用魂 ${have}/${need}${short ? ` · 还差 ${short} 只` : ' · 已达准备量'}`;
+      // 是否可自动刷取以总计划的真实来源分桶为准；来源表缺失时仍显示手动状态
+      canFarm = !written && p.myth.concat(p.ultra, p.core).some(it => it.k === k);
     } else {
-      // 页类：看残页库存
-      const has = ypKeyHasPage(k);
-      // 加一行
-      rows.push(__YP_HTML__('common/ypMiBox-2'));
+      // 每条目标单独计算残页缺口，诀会拆成诀页和术页
+      const ownShort = ypPageShort([k]);
+      // 缺口明细
+      const pageTx = ownShort.map(x => `${x.tier ? '高级' : '普通'}·${ypPageName(x.pk)}缺 ${x.lack}`).join('、');
+      // 已写入优先显示完成；没有底子时不能判断写入状态
+      state = written ? '已写入底子' : (ownShort.length ? `残页不足：${pageTx}` : '残页已备，可直接写入');
+      how = '幽冥逢十层区域首领掉对应秘技页；普通 / 高级页不能互相替代';
+      // 未写入且确实缺页时可自动刷
+      canFarm = !written && ownShort.length > 0;
     }
+    // 没有底子时给出明确状态，避免把全部目标误报为已齐
+    if (!p.base) state = '未选底子 · ' + state;
+    // 按钮文案：可刷取时显示只凑这条；已写入 / 已备齐 / 手动条目仍保留入口，点击查看具体原因
+    const actTx = current ? '正在凑这条' : (canFarm ? '只凑这条' : '查看状态');
+    // 当前行使用独立命名空间，避免影响其他列表
+    rows.push(__YP_HTML__('common/ypMiRow-1'));
   }
   // 页缺口细目（诀会拆成诀页 + 术页）
   const pageLine = p.pageShort.length
@@ -203,14 +224,32 @@ function ypMiBox() {
   const keyLine = p.myth.length
     ? __YP_HTML__('common/keyLine-1')
     : '';
-  // 上次是否撞到尝试上限：撞到后按钮改成「重新尝试」，并说明次数会重置
-  const capHit = !!(M.report && !M.report.met && M.cap && M.report.runs >= M.cap);
+  // 上次是否因连续无进展 / 资源不足而中断：保留“重新尝试”入口，但不再宣称总次数有硬上限
+  const capHit = !!(M.report && !M.report.met && /连续|上限|不足|失败/.test(M.report.reason || ''));
   // 上次失败报告：已齐时不再显示旧的未凑齐，避免误导
   const rep = (M.report && !done) ? __YP_HTML__('common/rep-1') : '';
-  // 按钮文案：运行中 / 撞上限重试 / 再试一次 / 一键凑；已齐时不渲染禁用按钮
-  const btnTx = M.on ? '自动凑秘技中' : (!p.base ? '先选底子' : (p.farmN ? (capHit ? '重新尝试' : (M.report && !M.report.met ? '再试一次' : '一键凑秘技')) : '查看原因'));
+  // 总按钮始终保留；没有可刷缺口时点击会解释已备齐或只能手动，不用禁用状态吞掉反馈
+  const btnTx = M.on ? '自动凑秘技中' : (capHit || (M.report && !M.report.met) ? '重新尝试一键凑' : '一键凑秘技');
   // 已齐状态使用绿色文字标签，避免“灰色禁用按钮”被误解为下一步仍不可执行
   const doneTag = done && !M.on ? __YP_HTML__('common/miDoneTag-1') : '';
-  // 返回
-  return __YP_HTML__('common/ypMiBox-3');
+  // 帮助说明默认折叠，只有玩家点击后才展开
+  const helpOpen = !!M.helpOpen;
+  // 返回模板需要的全部数据；rows 已经是逐条目 HTML
+  return { M, p, rows, pageLine, done, keys, keyBuyTx, keyLine, capHit, rep, btnTx, doneTag, helpOpen };
+}
+// 常驻资源条：配置和主操作一直显示，详细缺口收进弹窗
+function ypMiBox() {
+  // 解构模板所需字段，保持与完整弹窗相同的数据口径
+  const { M, p, rows, pageLine, done, keys, keyBuyTx, keyLine, capHit, rep, btnTx, doneTag, helpOpen } = ypMiData();
+  // 渲染常驻摘要条
+  return __YP_HTML__('common/ypMiCompact-1');
+}
+// 独立资源弹窗：只有点击「自动凑秘技」或查看详情时才挂载
+function ypMiModalHtml() {
+  // 关闭时不产生遮罩
+  if (!YP.mi.modalOpen) return '';
+  // 解构弹窗所需全部字段
+  const { M, p, rows, pageLine, done, keys, keyBuyTx, keyLine, capHit, rep, btnTx, doneTag, helpOpen } = ypMiData();
+  // 渲染独立弹窗
+  return __YP_HTML__('common/ypMiModal-1');
 }

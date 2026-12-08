@@ -92,8 +92,8 @@ function ypMingCountMap(base) {
   if (typeof A === 'undefined' || !A || !A.yao || !A.yao.pot) return m;
   // 扫一遍壶
   for (const s of A.yao.pot) {
-    // 排除非魂、当前底子与誓约之魂
-    if (!ypIsSoul(s) || (base && s.id === base.id) || s.bind) continue;
+    // 排除非魂、当前底子与誓约 / 收藏 / 画押之魂，与 ypMingSouls 选材口径一致
+    if (!ypIsSoul(s) || (base && s.id === base.id) || s.bind || s.keep || s.lock) continue;
     // 逐条词条
     for (const x of (s.sk || [])) {
       // 只统计鸣
@@ -382,7 +382,7 @@ function ypGradReady(base0) {
   // 没有底子：后面的检查都没意义
   if (!base) {
     // 加入卡点
-    add({ id: 'base', phase: 'ling', hard: true, title: '没有可当主灵的底子', detail: '在「1 目标」里选一只普通妖灵当底子（魂不能当主灵）' });
+    add({ id: 'base', phase: 'ling', hard: true, title: '没有可当主灵的底子', detail: '在「0 目标 · 提质」里选一只普通妖灵当底子（魂不能当主灵）' });
     // 返回
     return { base: null, plan, P, items, hard: true, soft: false, hostOk: false, jadeOk: false, jadeNeed: 10, odds: { rows: [], all: 1 }, bud: null, askKey: '' };
   }
@@ -401,7 +401,7 @@ function ypGradReady(base0) {
   // 任何未选灵技都可能成为最终成品里的杂词条；一键毕业不做随机洗词条，要求开跑前处理干净
   if (plan.foreignLing.length) add({ id: 'foreignling', phase: 'ling', hard: true, title: `底子有 ${plan.foreignLing.length} 条未选灵技：${plan.foreignLing.map(ypKn).join('、')}`, detail: '后续升级不会删除它们，批命顶掉哪条也是随机的。请换一只只带目标灵技的底子；若这些词条确实要保留，就把它们加入目标', keys: plan.foreignLing });
   // 目标里没有基础灵技时，不强制补满 12 条；只有完全没有目标才拦截
-  if (!plan.ling.length && !plan.qi && !plan.mings.length && !plan.unsupported.length) add({ id: 'ling0', phase: 'ling', hard: true, title: '没有可执行的目标', detail: '去「1 目标」勾选要写的灵技、契或鸣' });
+  if (!plan.ling.length && !plan.qi && !plan.mings.length && !plan.unsupported.length) add({ id: 'ling0', phase: 'ling', hard: true, title: '没有可执行的目标', detail: '去「0 目标 · 提质」勾选要写的灵技、契或鸣' });
   // 品质不会被写词条 / 升高级 / 夺魂改变：开跑前直接拦截，避免投入资源后才发现不能入器
   const qualityMissing = ypQualityMissing(base);
   if (qualityMissing.length) add({ id: 'quality', phase: 'imbue', hard: true, title: `当前底子品质未达成品要求：${ypQualityText(base)}`, detail: '批命、升高级、夺魂和入器都不会提高成长 / 资质。请换一只达标的底子，或先通过普通炼妖 / 三只定向合成提升品质，再重新启动毕业。资质检查所有已填下限的维度；成长需勾选“成品达标才收尾 / 入器”', key: 'quality' });
@@ -524,32 +524,26 @@ function ypFarm(v) {
     const k = arg;
     // 神兽表
     const T = (typeof MYTH !== 'undefined' && MYTH) ? MYTH[k] : null;
-    // 这只神兽的起始层（该界最低的逢十层）
-    const bestFloor = ypMythFloorOf(k);
-    // 当前能进的最高层
-    const max = ypRiftMaxNow();
+    // 统一计算目标起始层、可挑战层、自定义上限和最终层
+    const plan = ypRiftFloorPlan(k);
+    // 无论是挑战层不足还是自定义上限不足，都在改心愿 / 进本前停止
+    if (plan.blocked) { YP.note = ypRiftFloorBlockText(plan, T ? T.n : k); YP.noteKind = 'bad'; ypRender(); return; }
+    // 最终生效层必须同时满足目标界、可挑战层和自定义上限
+    const floor = plan.floor;
     // 许愿是否成功（没击败过会失败）
     let wished = false;
     // 先设心愿：满格换目标也能立刻算成就绪
     if (typeof mythSetWish === 'function') wished = mythSetWish(k);
-    // 心愿是否已满
-    const wishReady = ypMythReadyFor(k);
-    // 自动推荐 / 手动覆盖
-    let floor = YP.riftFloor > 0 ? YP.riftFloor : ypOptimalRiftFloor(k);
-    // 低于目标界：抬到起始层，否则目标根本不会出现
-    if (floor < bestFloor) floor = bestFloor;
-    // 超过上限就按上限算
-    if (floor > max) floor = max;
-    // 上限不够：低于目标界起始层时目标根本不会出现（心愿满也一样）
-    if (max < bestFloor) { YP.note = `「${T ? T.n : k}」只在传奇秘境 ${bestFloor} 层以上出现，你现在最高只能进 ${max} 层；先把秘境纪录推上去`; YP.noteKind = 'bad'; ypRender(); return; }
     // 层数来源
     const bestNow = ypRiftBestNow();
-    // 四象深层
+    // 四象深层仍保留高层收益策略
     const deep4 = !!(T && T.realm >= 4 && bestNow >= 150);
-    // 来源文案
-    const floorWhy = YP.riftFloor > 0 ? '手动覆盖' : (wishReady ? '心愿已就绪，取最高稳定层' : (deep4 ? '四象深层：权重固定，真身 / 结晶 / 经验更多' : '目标界起始层，权重最高'));
+    // 基础来源文案
+    let floorWhy = YP.riftFloor > 0 ? '手动默认层' : (deep4 ? '四象深层：权重固定，真身 / 结晶 / 经验更多' : '目标界起始层，权重最高且战斗压力更低');
+    // 手动层过低、被上限截取时补充实际调整原因
+    floorWhy += ypRiftFloorAdjustText(plan);
     // 把层数调到目标层
-    if (typeof S !== 'undefined' && S && S.rift) S.rift.pick = Math.min(max, Math.max(1, floor));
+    if (typeof S !== 'undefined' && S && S.rift) S.rift.pick = Math.min(plan.max, Math.max(1, floor));
     // 存档
     ypSaveGame();
     // 先关面板，再打开秘境面板
@@ -671,6 +665,14 @@ function ypRefresh() {
   ypProgCk = ''; ypProgVal = null; ypProgAt = 0;
   // 资质 / 数值基准缓存
   ypAptDimKey = ''; ypAptDimVal = null; ypValKey = ''; ypValBase = 0;
+  // 凑资源运行中手动刷新：下一拍强制完整复查，不等待 25 局节点
+  if (YP.mi && YP.mi.on) {
+    // 清除计划缓存与复查局数，确保下一拍重新读取全部页 / 魂
+    YP.mi.forceCheck = true;
+    YP.mi.recheckAt = 0;
+    // 若定时器异常缺失，手动刷新也尝试恢复同一条任务链
+    if (!YP.mi.timer && typeof ypMiSchedule === 'function') ypMiSchedule(600);
+  }
   // 方案标记重算
   YP.replan = true;
   // 蒙特卡洛 / 不可行原因缓存
@@ -858,7 +860,7 @@ function ypUltraTick() {
   // 没在跑
   if (!U.on) { ypUltraFloat(); return; }
   // 面板开着且停在方案页时顺便刷状态（节流重画，保住滚动位置）
-  if (YP.open && YP.step === 2 && !YP.tuoMode) ypRenderSoon();
+  if (YP.open && YP.step === 1 && !YP.tuoMode) ypRenderSoon();
   // 清旧定时器
   if (U.timer) { clearTimeout(U.timer); U.timer = 0; }
   // 排下一拍
@@ -1122,7 +1124,7 @@ function ypRiftCapFloor() {
   // 至少 1 层
   return Math.max(1, Math.floor(c));
 }
-// 单只神兽的最优层：心愿就绪取最高稳定层；四象 150+ 取最高；其他界取起始层
+// 单只神兽的推荐层：低界无论心愿是否就绪都优先起始层；只有四象深层保留高层收益策略
 function ypOptimalRiftFloor(k) {
   // 当前最高 / 可挑战
   const best = ypRiftBestNow(), max = ypRiftMaxNow();
@@ -1132,12 +1134,65 @@ function ypOptimalRiftFloor(k) {
   if (!gate) return Math.max(1, Math.min(best || 1, ypRiftCapFloor()));
   // 建议层统一向下取整到 10 的倍数，且不低于目标界起始层
   const snap = v => ypRiftSnapFloor(v, gate);
-  // 心愿已就绪：目标必出，取最高稳定层（向下取整到逢十层）
-  if (ypMythReadyFor(k)) return snap(Math.max(gate, Math.min(best || gate, max)));
   // 四象：140 起权重固定，150 起 30% 真身（收魂 16%、双倍神话掉落），取最高稳定层（向下取整）
   if (MYTH[k].realm >= 4 && best >= 150) return snap(Math.min(best, max));
-  // 其他界：起始层本来就是逢十层
+  // 低界 / 心愿已就绪：起始层目标权重最高、怪物最弱，不再为了结晶和经验默认冲深层
   return gate;
+}
+// 统一计算秘境最终选层：手动默认层或推荐层 → 抬到目标起始层 → 受可挑战层和自定义上限约束
+function ypRiftFloorPlan(k, gateOverride) {
+  // 目标界起始层；多目标展示时可显式传入最高起始层
+  const gate = gateOverride == null ? ypMythFloorOf(k) : Math.max(0, Math.floor(+gateOverride || 0));
+  // 官方允许挑战的最高层
+  const max = ypRiftMaxNow();
+  // 自定义上限：0 表示不额外限制
+  const cap = ypRiftFloorClamp(typeof YP !== 'undefined' ? YP.riftMaxFloor : 0);
+  // 实际可用天花板取可挑战层与自定义上限的较小值
+  const ceiling = cap > 0 ? Math.min(max, cap) : max;
+  // 手动默认层：0 表示使用推荐层
+  const manual = ypRiftFloorClamp(typeof YP !== 'undefined' ? YP.riftFloor : 0);
+  // 自动推荐只负责基础策略，不在此处提前应用自定义上限
+  const rec = gate > 0 ? (k ? ypOptimalRiftFloor(k) : gate) : ypOptimalRiftFloor(k);
+  // 本次原始请求层
+  const requested = manual > 0 ? manual : rec;
+  // 是否因为低于目标起始层而需要抬高
+  const raised = gate > 0 && requested < gate;
+  // 是否被自定义上限截取
+  const customCapped = cap > 0 && requested > cap && cap <= max;
+  // 没有自定义上限或上限不低于可挑战层时，是否被可挑战层截取
+  const challengeCapped = requested > max && (!cap || cap >= max);
+  // 先保证不低于目标界，再同时应用可挑战层和自定义上限
+  const floor = Math.max(1, Math.min(max, cap > 0 ? cap : max, Math.max(gate, requested || gate, 1)));
+  // 上限低于目标起始层：即使心愿已满也不会遇到目标，必须停止而不是偷偷换层
+  const blocked = gate > 0 && ceiling < gate;
+  // 返回统一选层结果和调整原因
+  return { gate, max, cap, ceiling, manual, rec, requested, raised, customCapped, challengeCapped, floor, blocked };
+}
+// 选层被抬高或截取时的补充说明
+function ypRiftFloorAdjustText(p) {
+  // 没有调整时返回空串
+  if (!p) return '';
+  // 可用天花板低于目标起始层：本次不会进本，不能显示成已经抬到或压到某个有效层
+  if (p.blocked) return '；可用层数上限低于目标起始层，已阻止启动';
+  // 低于目标起始层：说明实际会抬到哪里
+  if (p.raised) return `；低于目标起始层，已抬到 ${p.gate} 层`;
+  // 自定义上限生效：说明最终层来自上限
+  if (p.customCapped) return `；超过选层上限，已压到 ${p.floor} 层`;
+  // 可挑战层生效：说明最终层来自进度上限
+  if (p.challengeCapped) return `；超过当前可挑战层，已压到 ${p.floor} 层`;
+  // 无调整
+  return '';
+}
+// 上限不足时的统一停止文案，区分进度不足和自定义上限过低
+function ypRiftFloorBlockText(p, name) {
+  // 目标显示名
+  const who = name || '目标神兽';
+  // 自定义上限和挑战进度都不足：两个条件都要说明
+  if (p.cap > 0 && p.cap < p.gate && p.max < p.gate) return `「${who}」只在秘境 ${p.gate} 层以上出现；当前可挑战 ${p.max} 层、选层上限 ${p.cap} 层，都低于目标起始层 ${p.gate}。先把最高纪录推到 ${Math.max(p.gate - 1, 1)} 层，再把选层上限设到至少 ${p.gate} 层或 0（不限制）`;
+  // 仅自定义上限不足：提示调高上限，不要求冲层
+  if (p.cap > 0 && p.cap < p.gate) return `「${who}」只在秘境 ${p.gate} 层以上出现；当前选层上限 ${p.cap} 层低于目标起始层 ${p.gate}，已停止以免刷不到目标。请把上限设到至少 ${p.gate} 层或 0（不限制）`;
+  // 其余情况是可挑战进度不足
+  return `「${who}」只在秘境 ${p.gate} 层以上出现，你现在最高只能进 ${p.max} 层；先把秘境最高纪录打到 ${Math.max(p.gate - 1, 1)} 层，再回来一键凑`;
 }
 // 某只神兽在指定层的「每只守护者出现率」百分比（含 25% / 8% 换算）
 function ypMythSharePct(k, lv) {
@@ -1206,33 +1261,56 @@ function ypRiftInfo() {
   }
   // 没有目标：普通掉落封顶层
   if (!targets.length) {
-    return { best, max, cap, rec: Math.max(1, Math.min(best || 1, cap)), why: `普通掉落 ${cap} 层封顶：再高只多深渊结晶 / 巅峰经验，词条和残页不涨`, gate: 0, targets };
+    // 无目标时也允许手动默认层和上限参与最终层数计算
+    const plan = ypRiftFloorPlan('', 0);
+    // 普通掉落推荐层
+    const rec = plan.rec;
+    // 返回无目标状态；没有神兽起始层，因此不触发目标界阻断
+    return { best, max, cap, rec, final: plan.floor, plan, capLow: false, blocked: false, why: `普通掉落 ${cap} 层封顶：再高只多深渊结晶 / 巅峰经验，词条和残页不涨`, gate: 0, targets };
   }
   // 单目标：按目标界 + 心愿状态算
   if (targets.length === 1) {
     // 单目标
     const t = targets[0];
-    // 推荐
-    const rec = ypOptimalRiftFloor(t.k);
+    // 统一选层结果：rec 是策略推荐，final 是考虑手动层和上限后的实际层
+    const plan = ypRiftFloorPlan(t.k);
+    // 策略推荐层
+    const rec = plan.rec;
+    // 自定义上限是否低于目标起始层
+    const capLow = plan.cap > 0 && plan.cap < t.floor;
     // 起始层出现率
     const pg = +ypMythSharePct(t.k, t.floor).toFixed(2);
     // 最高层出现率
     const pb = best > t.floor ? +ypMythSharePct(t.k, best).toFixed(2) : 0;
-    // 目标界未解锁
-    if (max < t.floor) return { best, max, cap, rec: t.floor, why: `目标界要 ${t.floor} 层，当前最高只能进 ${max} 层；先冲层`, gate: t.floor, targets };
-    // 心愿就绪
-    if (ypMythReadyFor(t.k)) return { best, max, cap, rec, why: `心愿「${t.name}」已就绪：目标必出，取最高稳定层，真身 / 结晶 / 巅峰经验更多`, gate: t.floor, targets };
+    // 挑战进度或自定义上限不足
+    if (plan.blocked) {
+      // 两种限制同时存在时使用统一说明
+      const why = ypRiftFloorBlockText(plan, t.name);
+      // 返回阻断状态，界面单独显示红色警告
+      return { best, max, cap, rec: t.floor, final: plan.floor, plan, capLow, blocked: true, why, gate: t.floor, targets };
+    }
+    // 心愿就绪：低界也优先起始层，避免为了额外资源承受深层战斗压力
+    if (ypMythReadyFor(t.k)) return { best, max, cap, rec, final: plan.floor, plan, capLow, blocked: false, why: `心愿「${t.name}」已就绪：目标必出，但仍优先 ${t.floor} 层起始层，怪物更弱且目标权重更高；想刷深层资源可手填更高默认层`, gate: t.floor, targets };
     // 四象深层
-    if (MYTH[t.k].realm >= 4 && best >= 150) return { best, max, cap, rec, why: `四象 140 起权重固定（140 层约 ${pg}%/守护者，${best} 层约 ${pb}%）；150 起 30% 真身（收魂 16%、双倍神话掉落），取最高稳定层`, gate: t.floor, targets };
+    if (MYTH[t.k].realm >= 4 && best >= 150) return { best, max, cap, rec, final: plan.floor, plan, capLow, blocked: false, why: `四象 140 起权重固定（140 层约 ${pg}%/守护者，${best} 层约 ${pb}%）；150 起 30% 真身（收魂 16%、双倍神话掉落），推荐最高稳定层`, gate: t.floor, targets };
     // 其他界
-    return { best, max, cap, rec, why: `${t.floor} 层约 ${pg}% / 守护者；${best > t.floor ? `${best} 层约 ${pb}%（${(pg / (pb || 1)).toFixed(1)} 倍差距）；` : ''}起始层权重最高${best > t.floor ? '，再往上只会稀释目标权重' : ''}`, gate: t.floor, targets };
+    return { best, max, cap, rec, final: plan.floor, plan, capLow, blocked: false, why: `${t.floor} 层约 ${pg}% / 守护者；${best > t.floor ? `${best} 层约 ${pb}%（${(pg / (pb || 1)).toFixed(1)} 倍差距）；` : ''}起始层权重最高且战斗压力更低${best > t.floor ? '，再往上只会稀释目标权重' : ''}`, gate: t.floor, targets };
   }
   // 多目标：取最高起始层，保证每只都能出现
   const gate = Math.max(...targets.map(x => x.floor));
-  // 目标界未解锁
-  if (max < gate) return { best, max, cap, rec: gate, why: `目标界要 ${gate} 层，当前最高只能进 ${max} 层；先冲层`, gate, targets };
-  // 多目标建议分开刷
-  return { best, max, cap, rec: gate, why: `${gate} 层能同时容下这些神兽；目标多时建议按每只的起始层分别跑，权重更高`, gate, targets };
+  // 多目标统一按最高起始层推荐，不套用某一只的深层策略
+  const plan = ypRiftFloorPlan('', gate);
+  // 自定义上限是否低于共同起始层
+  const capLow = plan.cap > 0 && plan.cap < gate;
+  // 挑战进度或自定义上限不足
+  if (plan.blocked) {
+    // 统一阻断说明
+    const why = ypRiftFloorBlockText(plan, '这些目标');
+    // 返回阻断状态
+    return { best, max, cap, rec: gate, final: plan.floor, plan, capLow, blocked: true, why, gate, targets };
+  }
+  // 多目标统一按最高起始层刷：高层守护者池也含低界神兽，可顺带刷出低层目标
+  return { best, max, cap, rec: gate, final: plan.floor, plan, capLow, blocked: false, why: `${gate} 层能同时容下这些神兽；高层池也含低界神兽，一键凑会先按 ${gate} 层刷，低层目标有概率顺带出`, gate, targets };
 }
 // 阶段中文名
 const YP_GRAD_PHASE = { ling: '写灵技', qi: '写契', up: '升高级', soul: '夺魂补鸣', imbue: '入器', done: '完成' };
@@ -1411,9 +1489,9 @@ function ypGradFinish(reason) {
   // 正常完成给个音效
   if (!reason && typeof sfx === 'function') sfx('legend');
   // 进结果页
-  YP.step = 4;
+  YP.step = 3;
   // 记到过的最远步骤
-  YP.reached = 4;
+  YP.reached = 3;
   // 壶内容变了
   ypPotDirty();
   // 重画
@@ -1480,8 +1558,9 @@ function ypGradLing(G, base) {
   if (r && r.err) { ypGradFinish('批命写入被拒：' + r.err); return false; }
   // 计数
   G.used.pages++;
-  // 壶内容变了
+  // 壶内容与底子候选缓存都已改变；强制下一次读取新词条，避免最后一条后画面停在旧状态
   ypPotDirty();
+  ypBasesCk = ''; ypBasesOut = null; ypResumeCk = '';
   // 继续
   return true;
 }
@@ -1770,9 +1849,11 @@ function ypGradTick() {
   // 不在跑
   if (!G.on) return;
   // 不在过程页（拓印模式 / 其他页 / 面板关掉）就暂停，避免不可见地继续消耗
-  if (!YP.open || YP.step !== 3 || YP.tuoMode) { ypGradPause('离开过程页'); return; }
+  if (!YP.open || YP.step !== 2 || YP.tuoMode) { ypGradPause('离开过程页'); return; }
   // 本拍令牌
   const tok = G.tok;
+  // 每拍都检查同 id 妖灵的词条 / 画押等字段，不能只在手动刷新时发现最后一条已写入
+  ypPotTouch();
   // 同步异常兜底：必须能收尾，否则按钮会永久卡住
   try {
     // 一拍做 3 个动作
@@ -1788,8 +1869,12 @@ function ypGradTick() {
   if (!G.on || tok !== G.tok) return;
   // 没结束：节流重画后排下一步
   if (G.phase !== 'done') {
-    // 距上次重画超过 150ms 才重画，避免拖慢流程
-    if (Date.now() - (G.paint || 0) > 150) { G.paint = Date.now(); ypRender(); }
+    // 每次写入 / 夺魂后都强制重画；同时保留 150ms 节流，避免拖慢连续动作
+    const changed = G.potSig !== ypPotSig();
+    // 记录本次壶指纹
+    G.potSig = ypPotSig();
+    // 有变化或距上次重画超过 150ms 就立即刷新，最后一条完成后不再停在旧界面
+    if (changed || Date.now() - (G.paint || 0) > 150) { G.paint = Date.now(); ypRender(); }
     // 排下一步
     G.timer = setTimeout(ypGradTick, 0);
   }
@@ -1886,9 +1971,9 @@ function ypGradStart() {
   // 记底子
   YP.baseId = base.id;
   // 切到过程页
-  YP.step = 3;
+  YP.step = 2;
   // 记到过的最远步骤
-  if (YP.reached < 3) YP.reached = 3;
+  if (YP.reached < 2) YP.reached = 2;
   // 说明
   YP.note = `一键毕业开始：${G.ling.length} 灵技 + ${G.qi ? 1 : 0} 契 + ${G.mings.length} 鸣`
     + (ultraParallel ? '；终焉循环仍在后台跑，两个进度独立' : '');
@@ -1915,6 +2000,8 @@ function ypGradPause(why) {
   // 说明：区分离开过程页与关闭面板
   YP.note = '毕业流程已暂停' + (why ? `（${why}）` : '') + '，点「继续毕业」接着跑';
   YP.noteKind = '';
+  // 暂停后立即重绘，避免界面停留在“运行中”
+  if (typeof ypRender === 'function') ypRender();
 }
 // 继续
 function ypGradResume() {
@@ -1963,6 +2050,8 @@ function ypReset() {
   YP.note = ''; YP.noteKind = ''; YP.last = null;
   // 图表
   YP.mc = null; YP.mcKey = ''; YP.arm = '';
+  // 清空目标 / 重开时同步停止批量提质并丢弃旧候选 id
+  ypQualityReset(true);
   // 无条件作废当前批写作业：清空目标后不能继续按旧目标消耗残页
   ypBookTok++;
   // 清空作业引用、询问态与进度，不能依赖要求 bw>0 的 ypBookStop
@@ -2008,7 +2097,7 @@ function ypRedo() {
   // 清缓存
   YP.mc = null; YP.mcKey = '';
   // 直接进执行页
-  YP.step = 3;
+  YP.step = 2;
   // 重画
   ypRender();
   // 立即开始（安全阀、预算、目标达成停止条件都保留）

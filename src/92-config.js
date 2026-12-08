@@ -4,7 +4,7 @@ const YP_CFG = 'yfp_cfg_v1';
 // 读配置
 function ypCfg() {
   // 默认（cfgVer 2：魂默认保护）
-  const def = { presets: [], guard: null, lastRun: null, scoreMode: 'growth', allowCoverLoss: true, onlyHi: true, allowSoul: false, cfgVer: 2, autoBookUp: true, autoBookWrite: true, autoSoul: true, autoPageBuy: false, estPlus: true, estAbyss: true, autoDown: true, loSet: [], hiSet: [], riftFloor: 0, ultraCount: YP_ULTRA_DEF, ultraContFail: true, ultraSkipStory: true };
+  const def = { presets: [], guard: null, lastRun: null, scoreMode: 'growth', allowCoverLoss: true, onlyHi: true, allowSoul: false, cfgVer: 2, autoBookUp: true, autoBookWrite: true, autoSoul: true, autoPageBuy: false, estPlus: true, estAbyss: true, autoDown: true, loSet: [], hiSet: [], useSp: false, sp: '', wx: -1, riftFloor: 0, riftMaxFloor: 0, ultraCount: YP_ULTRA_DEF, ultraContFail: true, ultraSkipStory: true };
   try {
     // 没有 storage
     if (typeof localStorage === 'undefined') return def;
@@ -53,16 +53,20 @@ function ypCfg() {
       // 目标选择器上限固定为 12 / 4，不读取旧版本保存的较小上限
       // 附加筛选默认不限；init 时还会做一次范围清洗
       kindMin: Number.isFinite(+(o && o.kindMin)) ? Math.max(-1, Math.min(5, Math.floor(+o.kindMin))) : -1,
-      aptMin: Array.isArray(o && o.aptMin) && o.aptMin.length === 3 ? o.aptMin.map(v => Math.max(0, Math.floor(+v || 0))) : [0, 0, 0],
+      // 资质成品下限已废弃，旧配置中的数值不再载入
+      aptMin: [0, 0, 0],
+      // 是否启用手动材料种族；必须与具体种族一起持久化
+      useSp: (o && o.useSp) === true,
       sp: typeof (o && o.sp) === 'string' ? o.sp : '',
       wx: Number.isFinite(+(o && o.wx)) ? +o.wx : -1,
-      // 成长默认 1.10 只参与排序，不直接排除；显式保存过硬门槛才启用
-      gMin: Number.isFinite(+(o && o.gMin)) ? Math.max(0, Math.min(1.5, +o.gMin)) : 1.1,
-      gHard: (o && o.gHard) === true,
-      // 成品成长达标才收尾 / 入器：老配置缺字段时保持旧的宽松行为
-      growDone: (o && o.growDone) === true,
+      // 旧版成长 / 资质门槛已废弃，只保留中性值兼容旧配置结构
+      gMin: 0,
+      gHard: false,
+      growDone: false,
       // 秘境默认层数：0 = 按目标神兽最佳层；非逢十层原样保留，由界面提示
       riftFloor: ypRiftFloorClamp(o && o.riftFloor),
+      // 自动选层上限：老配置没有该字段时为 0，保持过去不额外限制的行为
+      riftMaxFloor: ypRiftFloorClamp(o && o.riftMaxFloor),
       // 终焉自动循环轮数：0 = 持续到手动停；老配置缺字段按默认轮数，不漂成 0
       ultraCount: ypUltraCount(o && o.ultraCount),
       // 终焉自动循环：失败也继续
@@ -294,7 +298,7 @@ function ypPresets() {
 // 当前目标配置的完整预设快照：手动保存与粘贴自动保存共用，避免字段漂移
 function ypPresetSnap(name) {
   // 不存 onlyHi：全局开关是用户偏好，载入时也不恢复，见 ypPresetLoad
-  return { name, targets: [...YP.targets], lo: [...YP.loSet], hi: [...YP.hiSet], kindMin: YP.kindMin, aptMin: YP.aptMin.slice(), gMin: YP.gMin, gHard: YP.gHard, growDone: YP.growDone, useSp: YP.useSp, sp: YP.sp, spGoal: YP.spGoal, plans: [...YP.plans] };
+  return { name, targets: [...YP.targets], lo: [...YP.loSet], hi: [...YP.hiSet], kindMin: YP.kindMin, useSp: YP.useSp, sp: YP.sp, wx: YP.wx, spGoal: YP.spGoal, plans: [...YP.plans] };
 }
 // 保存当前为预设
 function ypPresetAdd(name) {
@@ -347,16 +351,18 @@ function ypPresetLoad() {
   YP.loSet = new Set(Array.isArray(p.lo) ? p.lo : []);
   YP.hiSet = new Set(Array.isArray(p.hi) ? p.hi : []);
   YP.kindMin = Number.isFinite(+p.kindMin) ? +p.kindMin : -1;
-  YP.aptMin = Array.isArray(p.aptMin) ? p.aptMin.slice(0, 3) : [0, 0, 0];
-  // 成长线与品质门槛随预设恢复；旧预设没有这些字段时保留当前全局设置，避免意外清空
-  if (Number.isFinite(+p.gMin)) YP.gMin = Math.max(0, Math.min(1.5, +p.gMin));
-  if (typeof p.gHard === 'boolean') YP.gHard = p.gHard;
-  if (typeof p.growDone === 'boolean') YP.growDone = p.growDone;
-  // 资质 / 成长下限随预设变化，材料、毕业评级与方案缓存作废
+  // 旧预设中的资质 / 成长门槛不再恢复，统一清空
+  YP.aptMin = [0, 0, 0];
+  YP.gMin = 0;
+  YP.gHard = false;
+  YP.growDone = false;
+  // 目标与筛选变化后，材料、毕业评级与方案缓存作废
   ypBestCk = ''; ypBestVal = null;
   ypBasesCk = ''; ypResumeCk = ''; YP.replan = true;
   YP.useSp = !!p.useSp;
   YP.sp = p.sp || '';
+  // 五行随预设一起恢复；旧预设没有该字段时保留当前设置
+  if (Number.isFinite(+p.wx)) YP.wx = +p.wx;
   // 目标成品种族：预设里存过就恢复（强制底子 / 材料同族）
   YP.spGoal = typeof p.spGoal === 'string' ? p.spGoal : '';
   // 方案勾选
@@ -430,13 +436,19 @@ function ypExecSave() {
   // 目标选择器上限为游戏规则常量，不再持久化或接受旧配置缩小
   delete c.tgtMaxBasic;
   delete c.tgtMaxMi;
-  // 附加筛选：品阶、三项资质、材料种族与五行
+  // 附加筛选只保留品阶、材料种族 / 五行；废弃资质门槛不再写回
   c.kindMin = YP.kindMin;
-  c.aptMin = YP.aptMin.slice();
+  delete c.aptMin;
+  delete c.gMin;
+  delete c.gHard;
+  delete c.growDone;
+  c.useSp = YP.useSp;
   c.sp = YP.sp;
   c.wx = YP.wx;
-  // 秘境默认层数
+  // 秘境默认层数：0 = 自动推荐
   c.riftFloor = YP.riftFloor;
+  // 秘境选层上限：0 = 不额外限制；必须随默认层一起落盘
+  c.riftMaxFloor = YP.riftMaxFloor;
   // 终焉循环轮数 / 失败继续
   c.ultraCount = YP.ultra.count;
   c.ultraContFail = YP.ultra.contFail;
@@ -453,10 +465,10 @@ function ypScoreSave() {
   c.scoreMode = YP.scoreMode;
   // 覆盖容忍
   c.allowCoverLoss = YP.allowCoverLoss;
-  // 成长建议线与是否硬排除
-  c.gMin = YP.gMin;
-  c.gHard = YP.gHard;
-  c.growDone = YP.growDone;
+  // 成长硬门槛已删除，清理旧存档字段，避免外部手工配置重新启用
+  delete c.gMin;
+  delete c.gHard;
+  delete c.growDone;
   // 写回
   ypCfgSet(c);
 }

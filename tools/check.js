@@ -41,6 +41,10 @@ const REVIEW_TEST = path.join(ROOT, 'tools', 'test-review-regressions.js');
 const FLOW_TEST = path.join(ROOT, 'tools', 'test-user-flow.js');
 // 成长 / 资质成品门槛与毕业拦截
 const QUALITY_TEST = path.join(ROOT, 'tools', 'test-quality-gate.js');
+// 第 0 步批量提质、产物保护与竖向选底交互
+const WORKSHOP_TEST = path.join(ROOT, 'tools', 'test-quality-workshop.js');
+// 深渊腐化词条锁、护肝替换兼容与读档恢复
+const CAFF_TEST = path.join(ROOT, 'tools', 'test-caff-lock.js');
 
 // 运行环境 / 游戏侧提供的全局名：源码里不声明，但运行时一定存在
 const RUNTIME_GLOBALS = new Set([
@@ -52,9 +56,11 @@ const RUNTIME_GLOBALS = new Set([
   'document', 'window', 'localStorage', 'console', 'setTimeout', 'clearTimeout',
   'setInterval', 'clearInterval', 'requestAnimationFrame', 'navigator', 'location',
   'Date', 'Math', 'JSON', 'Object', 'Array', 'String', 'Number', 'Boolean',
-  'RegExp', 'Error', 'Map', 'Set', 'Promise', 'parseInt', 'parseFloat', 'isNaN',
+  'RegExp', 'Error', 'Map', 'Set', 'WeakSet', 'Promise', 'parseInt', 'parseFloat', 'isNaN',
   'isFinite', 'encodeURIComponent', 'decodeURIComponent', 'globalThis', 'undefined', 'Infinity',
   'Blob', 'URL',
+  // 深渊蚀刻与物品模组接口：由游戏原版脚本和 MOD 注入
+  'ABYSS_CAFF', 'MOD', 'IAP', 'S', 'A', 't', 'smithItem', 'markAll', 'refreshStats',
 ]);
 
 // 失败项：全部检查完再统一退出，方便一次看到所有问题
@@ -338,7 +344,7 @@ function checkUndefined(src) {
 // 跑回归用例：炼妖批量循环 + 底子入口 + 秘境层数 + 毕业容量
 function checkRegressionTests() {
   // 逐个用例执行
-  [FUSE_TEST, BASE_TEST, RIFT_TEST, GRAD_TEST, PREVIEW_TEST, TEMPLATE_TEST, REVIEW_TEST, FLOW_TEST, QUALITY_TEST].forEach(test => {
+  [FUSE_TEST, BASE_TEST, RIFT_TEST, GRAD_TEST, PREVIEW_TEST, TEMPLATE_TEST, REVIEW_TEST, FLOW_TEST, QUALITY_TEST, WORKSHOP_TEST, CAFF_TEST].forEach(test => {
     // 用例缺失说明门禁不完整
     if (!fs.existsSync(test)) return fail(`缺少回归用例 ${path.relative(ROOT, test)}`);
     // 用子进程跑，失败时把输出带出来
@@ -356,8 +362,8 @@ function checkRegressionTests() {
   });
 }
 
-// dist 存在时核对产物：语法、版本、data-yp 数量与完整源码输入哈希
-function checkDist(srcMarks, expectedSourceHash) {
+// dist 存在时核对产物：语法、版本、data-yp 取值与完整源码输入哈希
+function checkDist(src, expectedSourceHash) {
   // 干净 clone 没有 dist 属于正常情况
   if (!fs.existsSync(DIST_LATE)) {
     // 明确提示已跳过
@@ -391,10 +397,14 @@ function checkDist(srcMarks, expectedSourceHash) {
   }
   // 压缩后的 late.js 也必须包含当前版本，防止只复制了新 mod.json
   if (!out.includes(`"${expectedVer}"`) && !out.includes(`'${expectedVer}'`)) fail(`dist/late.js 里找不到当前版本 ${expectedVer}，产物过期`);
-  // data-yp= 数量必须与源码一致（压缩不能改字符串）
+  // 源码里的全部静态 data-yp 取值；压缩器会合并重复字面量，所以不能按出现次数比对
+  const wantMarks = new Set([...src.matchAll(/data-yp="([^"]*)"/g)].map(m => m[1]).filter(v => !v.includes('${')));
+  // 逐个取值都必须在产物里仍可查到
+  const lostMarks = [...wantMarks].filter(v => !out.includes(`data-yp="${v}"`));
+  // 有缺失说明产物不是由当前源码构建
+  if (lostMarks.length) fail(`dist/late.js 缺少 data-yp 取值 ${lostMarks.join('、')}，产物过期`);
+  // 产物里的标记数，仅用于日志展示
   const outMarks = countOf(out, 'data-yp=');
-  // 不一致说明产物不是由当前源码构建
-  if (outMarks !== srcMarks) fail(`dist/late.js 的 data-yp= 数量 ${outMarks} 与源码 ${srcMarks} 不一致，产物过期`);
   // 构建信息缺失时不能再凭弱标记认定产物新鲜
   const infoPath = path.join(DIST_DIR, 'build-info.json');
   // 旧版构建没有该文件：明确要求重建一次以建立哈希基线
@@ -431,7 +441,7 @@ function main() {
   // 回归用例
   checkRegressionTests();
   // 产物核对：源码哈希覆盖模板、样式和清单
-  checkDist(countOf(src, 'data-yp='), sourceHash());
+  checkDist(src, sourceHash());
   // 有失败就非零退出
   if (fails.length) {
     // 汇总失败数

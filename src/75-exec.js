@@ -508,7 +508,7 @@ function ypSelfRun(base) {
   // 有阻断就停：不进执行态，running / attempts 都不动
   if (blocks.length) {
     // 回方案页
-    YP.step = 1;
+    YP.step = 2;
     // 清单展开
     YP.selfOpen = true;
     // 说明
@@ -545,7 +545,7 @@ function ypStart() {
     if (YP.autoKeep) ypKeep(doneBase);
     // 说明与结果页
     YP.note = '目标已达成：当前底子已经满足全部目标，不需要再炼'; YP.noteKind = 'good';
-    YP.reached = 3; YP.step = 3;
+    YP.reached = 4; YP.step = 4;
     // 重画并结束
     ypRender();
     return;
@@ -567,9 +567,9 @@ function ypStart() {
   // 底子
   const base = ypBase();
   // 没底子
-  if (!base) { YP.note = '请先在方案页选择一只底子，再开始执行'; YP.noteKind = 'bad'; YP.step = 1; ypRender(); return; }
+  if (!base) { YP.note = '请先在方案页选择一只底子，再开始执行'; YP.noteKind = 'bad'; YP.step = 2; ypRender(); return; }
   // 没目标（可能一条都没勾）
-  if (!ypT().length) { YP.note = '先勾至少一条目标词条'; YP.noteKind = 'bad'; YP.step = 1; ypRender(); return; }
+  if (!ypT().length) { YP.note = '先勾至少一条目标词条'; YP.noteKind = 'bad'; YP.step = 2; ypRender(); return; }
   // 本轮自动兑换计数归零
   YP.soulBuy = { n: 0, soul: 0 };
   // 本轮换残页计数归零
@@ -618,7 +618,7 @@ function ypStart() {
     // 标记为警告
     YP.noteKind = 'bad';
     // 回方案页
-    YP.step = 1;
+    YP.step = 2;
     // 重画
     ypRender();
     // 结束
@@ -643,9 +643,9 @@ function ypStart() {
     // 自动收藏
     if (YP.autoKeep) ypKeep(base);
     // 记到过的最远步骤
-    YP.reached = 3;
+    YP.reached = 4;
     // 进结果页
-    YP.step = 3;
+    YP.step = 4;
     // 重画
     ypRender();
     // 结束
@@ -676,7 +676,7 @@ function ypStart() {
     // 展开原因
     YP.why = true;
     // 回方案页
-    YP.step = 1;
+    YP.step = 2;
     // 重画
     ypRender();
     // 结束
@@ -687,7 +687,7 @@ function ypStart() {
     // 推进材料
     const g = ypProgressMate(ypProgCfg(base));
     // 连一步都推不动
-    if (!g) { YP.note = '没有能补目标词条的材料'; YP.noteKind = 'bad'; YP.step = 1; ypRender(); return; }
+    if (!g) { YP.note = '没有能补目标词条的材料'; YP.noteKind = 'bad'; YP.step = 2; ypRender(); return; }
   }
   // 记底子
   YP.baseId = base.id;
@@ -712,7 +712,7 @@ function ypStart() {
   // 进入运行
   YP.running = true;
   // 切到过程页
-  YP.step = 2;
+  YP.step = 3;
   // 存基线
   ypSaveGame();
   // 重画
@@ -832,7 +832,7 @@ function ypTick() {
   // 本段没跑满，让出事件循环
   if (YP.running && YP.segDone < YP_CHUNK) {
     // 只在过程页刷进度；在别的页就不动 DOM，避免打断阅读
-    if (YP.step === 2 || YP.mini) ypProgress();
+    if (YP.step === 3 || YP.mini) ypProgress();
     // 下一步
     YP.timer = setTimeout(ypTick, 0);
     // 结束
@@ -841,7 +841,7 @@ function ypTick() {
   // 跑满一段：正在看过程页才停下来展示；在别的页继续跑（离开视图不等于暂停）
   if (YP.running) {
     // 过程页 / 悬浮条：段末停下看一眼
-    if (YP.step === 2 || YP.mini) ypPause();
+    if (YP.step === 3 || YP.mini) ypPause();
     // 其他页：清段计数继续，后台不中断
     else {
       // 新段
@@ -874,7 +874,7 @@ function ypWin(r) {
   // 自动收藏
   if (YP.autoKeep) ypKeep(r.child);
   // 切到结果页
-  YP.step = 3;
+  YP.step = 4;
   // 音效
   if (typeof sfx === 'function') sfx('legend');
 }
@@ -938,7 +938,7 @@ function ypContinue() {
   // 清说明
   YP.note = ''; YP.noteKind = '';
   // 回过程页
-  YP.step = 2;
+  YP.step = 3;
   // 重画
   ypRender();
   // 跑
@@ -978,7 +978,7 @@ function ypStop(reason) {
     if (YP.autoKeep) ypKeep(YP.last.child);
   }
   // 停止后：正看过程页 / 悬浮条才跳结果；在别的页就留在原页，只给说明
-  if (YP.step === 2 || YP.mini) YP.step = 3;
+  if (YP.step === 3 || YP.mini) YP.step = 4;
 }
 // 手动停止：达成优先；无论从哪个页面触发，都结束本轮并进结果页
 function ypStopManual() {
@@ -999,7 +999,7 @@ function ypStopManual() {
     // 自动收藏
     if (YP.autoKeep) ypKeep(b);
     // 进结果页
-    YP.step = 3;
+    YP.step = 4;
     // 续跑记录已不需要
     ypRunClear();
     // 完成
@@ -1010,7 +1010,7 @@ function ypStopManual() {
   // 用户主动放弃，清掉续跑
   ypRunClear();
   // 停止后无论从哪个页面触发，都跳到结果页
-  YP.step = 3;
+  YP.step = 4;
   // 完成
   return 'stop';
 }

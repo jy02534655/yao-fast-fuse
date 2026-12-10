@@ -17,7 +17,7 @@
 <!-- @endtemplate steps-3 -->
 
 <!-- @template steps-4 -->
-<button class="btn pri" data-yp="go" data-v="2" title="执行在后台继续，过程页只是停止刷新">执行中 · 回过程页</button>
+<button class="btn pri" data-yp="go" data-v="3" title="执行在后台继续，过程页只是停止刷新">执行中 · 回过程页</button>
 <!-- @endtemplate steps-4 -->
 
 <!-- @template ypMountBtn-1 -->
@@ -43,11 +43,11 @@
       <div class="head-actions">${headExtra}<button class="btn icon-btn" data-yp="refresh" title="重新读取魂玉 / 金币 / 朱砂 / 壶与残页，清掉旧缓存">刷新</button>
       <button class="btn icon-btn icon-close" data-yp="close" title="关闭（Ctrl+Y 也可开关）" aria-label="关闭">×</button></div></header>
     ${(!YP.tuoMode && YP.mi.on) ? `<div class="box" style="margin:6px 10px 0"><div class="row" style="align-items:center"><span style="flex:1">自动凑资源：${ypEsc(YP.mi.status || '运行中')} · 已尝试 ${YP.mi.runs} 局</span><button class="btn danger" data-yp="mifarmstop">停止</button></div><div class="hint">只补秘技页 / 带鸣的魂；每条目标可在资源弹窗中单独启动，关闭面板后会保留进度浮层并继续执行。</div></div>` : ''}
-    ${(!YP.tuoMode && YP.step !== 0 && !YP.running && !YP.mi.on) ? ypResumeBar() : ''}
-    <div class="body">${YP.tuoMode || YP.step === 0 || YP.step === 1 ? '' : ypSelfLine() + ypSelfList()}${page}</div>
+    ${(!YP.tuoMode && YP.step > 1 && !YP.running && !YP.mi.on) ? ypResumeBar() : ''}
+    <div class="body">${YP.tuoMode || YP.step <= 2 ? '' : ypSelfLine() + ypSelfList()}${page}</div>
     ${YP.tuoMode ? '' : ypFoot(pd)}
     ${YP.picker.open && !YP.tuoMode ? ypPickerHtml() : ''}
-    ${YP.favOpen && !YP.tuoMode && YP.step <= 1 ? ypFavPickerHtml() : ''}
+    ${YP.favOpen && !YP.tuoMode && YP.step <= 2 ? ypFavPickerHtml() : ''}
     ${!YP.tuoMode ? ypMiModalHtml() : ''}
   </div>
 <!-- @endtemplate ypRender-2 -->

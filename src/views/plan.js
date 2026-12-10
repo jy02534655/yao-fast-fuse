@@ -30,7 +30,7 @@ function ypGoalBox() {
 
 /* ---- ypStepResult（原 94-paste.js） ---- */
 
-// 第四步：结果
+// 第五步：结果
 function ypStepResult(d0) {
   // 结果
   const res = YP.result;

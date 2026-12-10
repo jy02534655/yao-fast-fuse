@@ -142,7 +142,7 @@ function ypMiSortFarmItems(p) {
   // 目标原始顺序用于稳定排序，避免每次扫描对象键导致路线跳动
   const order = new Map((p.lack || []).map((k, i) => [k, i]));
   // 来源顺序只在缺数和目标顺序都相同时兜底
-  const sourceRank = { page: 0, myth: 1, core: 2, ultra: 3 };
+  const sourceRank = { page: 0, myth: 1, core: 2, ultra: 3, court: 4 };
   // 统一构造待执行项；每项记录来源、目标 key、缺数和原始来源下标
   const items = [];
   // 残页按页 key / 档位拆分；同一目标的诀页和术页可能是两个待获取项
@@ -168,6 +168,12 @@ function ypMiSortFarmItems(p) {
     // 当前鸣的缺魂数
     const row = (p.soulRows || []).find(x => x.k === it.k);
     items.push({ route: 'ultra', key: it.k, index: i, short: Math.max(1, Number(row && row.short) || 1), data: it });
+  });
+  // 王庭鸣同样按还差多少只魂排序
+  (p.court || []).forEach((it, i) => {
+    // 当前鸣的缺魂数
+    const row = (p.soulRows || []).find(x => x.k === it.k);
+    items.push({ route: 'court', key: it.k, index: i, short: Math.max(1, Number(row && row.short) || 1), data: it });
   });
   // 稳定比较：缺数 → 目标顺序 → 来源 → 原来源内下标
   items.sort((a, b) => (a.short - b.short)
@@ -207,7 +213,7 @@ function ypMiPlan(scopeKey) {
     if (pageFams.indexOf(f) < 0) pageFams.push(f);
   }
   // 来源分桶
-  const myth = [], ultra = [], core = [], manual = [];
+  const myth = [], ultra = [], core = [], court = [], manual = [];
   // 逐条缺鸣
   for (const k of mingNeed) {
     // 来源
@@ -218,17 +224,19 @@ function ypMiPlan(scopeKey) {
     else if (info && info.src === 'ultra') ultra.push({ k, key: info.key });
     // 饕餮核心
     else if (info && info.src === 'core') core.push({ k, key: info.key });
-    // 王庭 / 誓约等没有安全自动路线
+    // 王庭残魂：单人挑战对应首领收魂
+    else if (info && info.src === 'court') court.push({ k, key: info.key });
+    // 誓约等没有安全自动路线
     else manual.push(k);
   }
   // 初始估算只用于界面展示和诊断，不再作为整批任务的硬停止次数
-  const soulRuns = it => Math.max(1, ypMiSoulShort(it.k)) * (it.src === 'myth' ? 48 : it.src === 'ultra' ? 8 : 10);
+  const soulRuns = it => Math.max(1, ypMiSoulShort(it.k)) * (it.src === 'myth' ? 48 : it.src === 'ultra' ? 8 : it.src === 'court' ? 5 : 10);
   // 各来源的初始估算次数
-  const cap = Math.max(8, pageShort.length * 20 + myth.reduce((n, it) => n + soulRuns(it), 0) + ultra.reduce((n, it) => n + soulRuns(it), 0) + core.reduce((n, it) => n + soulRuns(it), 0));
+  const cap = Math.max(8, pageShort.length * 20 + myth.reduce((n, it) => n + soulRuns(it), 0) + ultra.reduce((n, it) => n + soulRuns(it), 0) + core.reduce((n, it) => n + soulRuns(it), 0) + court.reduce((n, it) => n + soulRuns(it), 0));
   // 可自动刷的条目数
-  const farmN = pageShort.length + myth.length + ultra.length + core.length;
+  const farmN = pageShort.length + myth.length + ultra.length + core.length + court.length;
   // 返回
-  return { T: g.T, base: g.base, lack: g.lack, pageShort, mingNeed, soulRows, pageFams, myth, ultra, core, manual, cap, farmN };
+  return { T: g.T, base: g.base, lack: g.lack, pageShort, mingNeed, soulRows, pageFams, myth, ultra, core, court, manual, cap, farmN };
 }
 // 官方钥匙单价：优先读游戏函数，其次读熔炉平衡表，兜底 3
 function ypMiKeyCost() {
@@ -361,9 +369,9 @@ function ypMiRouteInfo(p) {
   // 不同来源使用不同保底容错；神兽保底 12 次，给两倍窗口再加余量
   const cap = item.route === 'page'
     ? Math.max(20, (p.pageShort || []).length * 20)
-    : item.route === 'myth' ? 30 : item.route === 'core' ? 16 : 20;
+    : item.route === 'myth' ? 30 : item.route === 'core' ? 16 : item.route === 'court' ? 20 : 20;
   // 按当前缺数和各来源保底次数估算接近完成所需局数，到这个“小轮次”结束时提前复查
-  const perRun = item.route === 'myth' ? 12 : item.route === 'core' ? 5 : item.route === 'ultra' ? 4 : 20;
+  const perRun = item.route === 'myth' ? 12 : item.route === 'core' ? 5 : item.route === 'ultra' ? 4 : item.route === 'court' ? 5 : 20;
   // 残页没有稳定的单项目保底，按 20 局窗口；鸣魂按缺数 × 保底局数估算，且最迟 25 局复查
   const estimate = item.route === 'page' ? 20 : Math.max(1, item.short * perRun);
   // 返回路线、具体目标、熔断阈值和执行项
@@ -588,6 +596,7 @@ function ypMiTick() {
   if (route.item && route.item.route === 'myth') { ypMiRunMyth(p, route.item); return; }
   if (route.item && route.item.route === 'core') { ypMiRunCore(p, route.item); return; }
   if (route.item && route.item.route === 'ultra') { ypMiRunUltra(p, route.item); return; }
+  if (route.item && route.item.route === 'court') { ypMiRunCourt(p, route.item); return; }
   // 只剩手动
   ypMiStop('剩下的秘技没有自动路线：' + p.manual.map(ypKn).join('、'));
 }
@@ -649,19 +658,32 @@ function ypMiRunMyth(p, item) {
   if (!T) { ypMiStop('神兽表里找不到「' + it.key + '」：当前游戏版本可能没有这只，先手动确认'); return; }
   // 没有入口
   if (typeof riftStart !== 'function') { ypMiStop('这个版本没有秘境入口：先确认模组加载完整'); return; }
-  // 统一选层：优先按本次待刷神兽里最高的起始层；高层守护者池也含低界神兽，先刷高层能顺带命中低层目标
+  // 统一选层：按全部目标鸣里最高的起始层进本，不只看向还缺魂的那几只
   let topGate = 0;
   // 最高起始层对应的神兽名，用于选层阻断提示
   let topName = T.n;
-  // 逐个比较待刷神兽；没有 p.myth 时至少包含当前目标
-  for (const x of ((p.myth && p.myth.length) ? p.myth : [{ key: it.key }])) {
+  // 候选神兽 key：本次缺魂项 + 全部目标鸣（目标已备够魂也参与抬层）
+  const mythKeys = ((p.myth && p.myth.length) ? p.myth : []).map(x => x.key);
+  // 遍历全部目标鸣，补上未进入缺魂列表的高层目标
+  for (const k of ypT()) {
+    // 只看神兽来源的鸣
+    const info = ypIsMing(k) ? ypMiMingInfo(k) : null;
+    // 非秘境来源跳过
+    if (!info || info.src !== 'myth') continue;
+    // 记录这只神兽
+    mythKeys.push(info.key);
+  }
+  // 一只候选都没有时至少包含当前目标
+  if (!mythKeys.length) mythKeys.push(it.key);
+  // 逐个比较起始层
+  for (const key of mythKeys) {
     // 这一只的起始层
-    const f = ypMythFloorOf(x.key);
+    const f = ypMythFloorOf(key);
     // 更高就替换，提示名同步
-    if (f > topGate) { topGate = f; topName = (typeof MYTH !== 'undefined' && MYTH[x.key] && MYTH[x.key].n) || topName; }
+    if (f > topGate) { topGate = f; topName = (typeof MYTH !== 'undefined' && MYTH[key] && MYTH[key].n) || topName; }
   }
   // 目标界起始层
-  const gate = topGate || ypMythFloorOf(it.key);
+  const gate = topGate;
   // 统一选层：自动凑魂也读取手动默认层，并应用可挑战层与自定义上限
   const plan = ypRiftFloorPlan(it.key, gate);
   // 挑战进度或自定义上限低于起始层：停止，不购买钥匙、不许愿、不进本
@@ -728,6 +750,88 @@ function ypMiRunCore(p, item) {
   const ok = yinStart(floor);
   // 进不去
   if (!ok) { M.runs--; ypMiStop(`进不去幽冥第 ${floor} 层：可能正在战斗 / 幽冥未解锁。先清掉当前战斗，或手动进一次幽冥确认能进，再点「一键凑秘技」`); return; }
+  // 记录已提交一局，战斗结束后强制复查库存
+  ypMiMarkAttempt();
+  // 面板开着就刷一次状态
+  if (YP.open) ypRender();
+  // 下一拍探活
+  ypMiSchedule(8000);
+}
+// 刷王庭鸣：单人挑战对应首领收残魂（20%/次，5 次保底）
+function ypMiRunCourt(p, item) {
+  // 状态
+  const M = YP.mi;
+  // 统一队列选中的鸣优先；旧调用未传 item 时取第一只
+  const it = (item && item.data) || (p.court && p.court[0]) || null;
+  // 没有可选目标
+  if (!it) { ypMiStop('王庭路线没有可刷的目标'); return; }
+  // 记录当前具体鸣，供卡片、顶部进度条和浮层共用
+  M.currentKey = it.k;
+  // 没有入口：这个游戏版本没有团本模块
+  if (typeof raidStart !== 'function') { ypMiStop('这个版本没有王庭单人入口：先确认游戏已更新到带王庭的版本'); return; }
+  // 首领表读不到
+  if (typeof raidBosses !== 'function') { ypMiStop('读不到王庭首领表：先确认游戏已更新到带王庭的版本'); return; }
+  // 在首领表里找目标首领下标：YAO_MING 的 court 条目 key 即首领 id
+  const idx = raidBosses().findIndex(b => b && b.id === it.key);
+  // 找不到首领
+  if (idx < 0) { ypMiStop('王庭首领表里找不到「' + it.key + '」：当前游戏版本可能没有这个首领'); return; }
+  // 选难度：单人允许的难度里挑一个能进的；优先普通，其次按表顺序
+  const diffs = (typeof RAID_BAL !== 'undefined' && RAID_BAL && RAID_BAL.solo && Array.isArray(RAID_BAL.solo.diffs)) ? RAID_BAL.solo.diffs : ['n'];
+  // 先放普通，再放表里其余难度，保证最低门槛优先
+  const order = ['n'].concat(diffs.filter(d => d !== 'n'));
+  // 逐个难度探测能否进入
+  let diff = '';
+  // 逐个尝试
+  for (const d of order) {
+    // 没有官方探测函数时直接选普通难度
+    if (typeof raidCanEnter !== 'function') { diff = 'n'; break; }
+    // 探测
+    const r = raidCanEnter(d);
+    // 能进就选它
+    if (r && r.ok) { diff = d; break; }
+  }
+  // 全部难度都进不去
+  if (!diff) { ypMiStop('王庭单人挑战进不去：可能等级 / 装备未达标，或本周资格未开放；先手动进一次王庭确认条件'); return; }
+  // 单人队伍照官方 raidSoloStart 构造：只有自己，战力取当前底子总效能
+  const team = [{
+    // 固定 self
+    id: 'self',
+    // 当前职业
+    cls: S.cls,
+    // 职业名
+    name: (typeof CLASSES !== 'undefined' && CLASSES && CLASSES[S.cls] && CLASSES[S.cls].hero) || '',
+    // 总效能
+    eff: Math.max(1, Math.round((R.st && (R.st.effAll || R.st.eff)) || 1)),
+    // 不是打工队友
+    worker: false,
+  }];
+  // 临时关自动幽冥 / 秘境，避免王庭期间其它自动流程抢着开本
+  ypMiLockAuto();
+  // 记状态
+  M.mode = 'court';
+  // 局数 +1
+  M.runs++;
+  // 状态文案：带目标首领短名，方便确认是哪个首领
+  const boss = raidBosses()[idx] || {};
+  // 短名表读不到时用全名
+  const bossName = boss.name || it.key;
+  // 写入状态
+  M.status = `当前资源「${ypKn(it.k)}」｜单人王庭打「${bossName}」收残魂：20%/次，5 次保底`;
+  // 面板日志
+  YP.note = M.status;
+  // 颜色
+  YP.noteKind = 'good';
+  // 进本：从目标首领开始打，失败则回收局数并停止
+  const ok = raidStart(diff, team, { solo: true, startIdx: idx });
+  // 进不去
+  if (!ok) {
+    // 回收局数
+    M.runs--;
+    // 停止并说明原因
+    ypMiStop(`进不去王庭：可能正在战斗 / 本周资格未开放 / 团本模块未加载。先清掉当前战斗，或手动进一次王庭确认能进，再点「一键凑秘技」`);
+    // 结束
+    return;
+  }
   // 记录已提交一局，战斗结束后强制复查库存
   ypMiMarkAttempt();
   // 面板开着就刷一次状态
@@ -831,10 +935,10 @@ function ypMiStart(scopeKey) {
     return;
   }
   // 没选秘技目标
-  if (!p.T.length) { YP.note = '没有选秘技目标：先去「0 目标 · 提质」勾选要补的秘技（缺十三 / 何时等），再回来点「一键凑秘技」'; YP.noteKind = 'warn'; if (YP.open) ypRender(); return; }
+  if (!p.T.length) { YP.note = '没有选秘技目标：先去「0 目标」勾选要补的秘技（缺十三 / 何时等），再回来点「一键凑秘技」'; YP.noteKind = 'warn'; if (YP.open) ypRender(); return; }
   // 没有底子也允许先刷秘技页 / 鸣魂；写入进度等选底后再判断，运行期间只在已选底子时校验 id
   // 一键毕业正在跑：先别抢资源，并回到过程页让玩家看到毕业状态
-  if (YP.grad.on) { YP.note = '一键毕业正在跑，等它结束或先暂停毕业，再点「一键凑秘技」'; YP.noteKind = 'warn'; YP.step = 2; if (YP.open) ypRender(); return; }
+  if (YP.grad.on) { YP.note = '一键毕业正在跑，等它结束或先暂停毕业，再点「一键凑秘技」'; YP.noteKind = 'warn'; YP.step = 3; if (YP.open) ypRender(); return; }
   // 终焉循环正在跑，但缺口里没有终焉鸣：先让终焉停，避免两条自动流程互相等
   if (YP.ultra.on && !p.ultra.length) { YP.note = '终焉循环正在跑；先点浮动条「打完退出」或「马上退出」，等它结束后再一键凑秘技'; YP.noteKind = 'warn'; if (YP.open) ypRender(); return; }
   // 没有可自动补的：仍由点击进入并解释，不能用禁用按钮吞掉反馈

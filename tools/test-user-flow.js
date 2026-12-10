@@ -105,7 +105,7 @@ const nextRound = vm.runInContext(`(() => {
   // 目标与方案应跨轮保留
   YP.targets = new Set(['dmgPct', 'x:m.jersey']);
   const before = [...YP.targets];
-  YP.step = 3;
+  YP.step = 4;
   let calc = 0;
   ypCalcThenRender = () => { calc++; };
   // 构造真实点击目标，走 ypClick 事件分发
@@ -126,14 +126,14 @@ const nextRound = vm.runInContext(`(() => {
     calc,
   };
 })()`, ctx);
-check(nextRound.handled && nextRound.step === 1, '选择下一只底子回到方案页');
+check(nextRound.handled && nextRound.step === 2, '选择下一只底子回到方案页');
 check(nextRound.after.join(',') === nextRound.before.join(','), '下一轮保留目标配置');
 check(!nextRound.on && !nextRound.paused && nextRound.phase === '' && nextRound.calc === 1, '下一轮退出毕业运行态并重新计算方案');
 
 const leaveProcess = vm.runInContext(`(() => {
   // 构造毕业运行态与真实暂停函数桩，只验证 go 分支立即调用暂停
   YP.targets = new Set(['dmgPct']);
-  YP.step = 2;
+  YP.step = 3;
   YP.tuoMode = false;
   YP.grad.on = true;
   YP.grad.paused = false;
@@ -141,17 +141,17 @@ const leaveProcess = vm.runInContext(`(() => {
   ypGradPause = why => { pauseWhy = why; YP.grad.on = false; YP.grad.paused = true; };
   ypRender = () => {};
   ypCalcThenRender = () => {};
-  // 点击顶部「1 方案」
-  const el = { getAttribute: name => name === 'data-yp' ? 'go' : (name === 'data-v' ? '1' : '') };
+  // 点击顶部「2 方案」
+  const el = { getAttribute: name => name === 'data-yp' ? 'go' : (name === 'data-v' ? '2' : '') };
   ypClick({ target: { closest: () => el }, preventDefault: () => {}, stopPropagation: () => {} });
   return { pauseWhy, paused: YP.grad.paused, step: YP.step };
 })()`, ctx);
 check(leaveProcess.paused && leaveProcess.pauseWhy === '离开过程页', '毕业运行中切到方案页立即暂停');
-check(leaveProcess.step === 1, '暂停后仍允许查看方案与资源清单');
+check(leaveProcess.step === 2, '暂停后仍允许查看方案与资源清单');
 
 const resultOwnership = vm.runInContext(`(() => {
   // 构造一份仍属于当前结果页的毕业汇总
-  YP.step = 3;
+  YP.step = 4;
   YP.result = null;
   YP.grad.phase = 'done';
   YP.grad.stop = '';
@@ -202,7 +202,7 @@ check(startInvalidates.blockedKept, '普通流程被拦截时保留仍有效的�
 
 const cancelPaused = vm.runInContext(`(() => {
   // 模拟缺少宿主时暂停在入器前
-  YP.step = 2;
+  YP.step = 3;
   YP.grad.on = false;
   YP.grad.paused = true;
   YP.grad.phase = 'imbue';
@@ -221,16 +221,16 @@ check(cancelPaused.note.includes('重新点'), '作废后明确提示重新确�
 
 const blockedResultNav = vm.runInContext(`(() => {
   // 毕业暂停时顶部结果没有对应汇总，应回到过程页
-  YP.step = 1;
+  YP.step = 2;
   YP.grad.on = false;
   YP.grad.paused = true;
   YP.grad.phase = 'imbue';
   ypRender = () => {};
-  const el = { getAttribute: name => name === 'data-yp' ? 'go' : (name === 'data-v' ? '3' : '') };
+  const el = { getAttribute: name => name === 'data-yp' ? 'go' : (name === 'data-v' ? '4' : '') };
   ypClick({ target: { closest: () => el }, preventDefault: () => {}, stopPropagation: () => {} });
   return { step: YP.step, paused: YP.grad.paused };
 })()`, ctx);
-check(blockedResultNav.step === 2 && blockedResultNav.paused, '毕业未结束时顶部结果回到过程页，不显示普通结果操作');
+check(blockedResultNav.step === 3 && blockedResultNav.paused, '毕业未结束时顶部结果回到过程页，不显示普通结果操作');
 
 const miReport = vm.runInContext(`(() => {
   // 准备一个可展开的最小根节点，隔离真实 DOM
@@ -268,20 +268,20 @@ const miReport = vm.runInContext(`(() => {
   const keptAfterOpen = YP.mi.report && YP.mi.report.reason === '测试失败原因';
   const seen = YP.mi.reportSeen;
   // 已读后关闭，不应再被旧报告强制拉回方案页
-  YP.step = 1;
+  YP.step = 2;
   ypClose();
   const stepAfterReadClose = YP.step;
   // 新的未读报告仍应在重开时引导到方案页
   YP.open = false;
   YP.mi.reportSeen = false;
-  YP.step = 1;
+  YP.step = 2;
   ypClose();
   const stepAfterUnreadClose = YP.step;
   return { reportBeforeOpen, keptAfterOpen, seen, stepAfterReadClose, stepAfterUnreadClose };
 })()`, ctx);
 check(miReport.reportBeforeOpen === '测试失败原因' && miReport.keptAfterOpen && miReport.seen, '浮层查看结果后仍保留失败报告并标记已读');
-check(miReport.stepAfterReadClose === 0, '已读报告不再强制下次打开回方案页，默认进入第 0 步提质');
-check(miReport.stepAfterUnreadClose === 1, '未读结束报告仍引导到方案页查看');
+check(miReport.stepAfterReadClose === 0, '已读报告不再强制下次打开回方案页，默认进入第 0 步目标');
+check(miReport.stepAfterUnreadClose === 2, '未读结束报告仍引导到方案页查看');
 
 const mutualGuards = vm.runInContext(`(() => {
   // 凑资源运行中，毕业暂停态不能恢复
@@ -310,6 +310,27 @@ const mutualGuards = vm.runInContext(`(() => {
   return { gradBlocked, fuseBlocked, pausedGradBlocksFuse, miBlocked };
 })()`, ctx);
 check(mutualGuards.gradBlocked && mutualGuards.fuseBlocked && mutualGuards.pausedGradBlocksFuse && mutualGuards.miBlocked, '凑资源、毕业与普通炼妖的并发入口互相拦截');
+
+// 五步拆分：go 上限 4，且无目标时不能跳入过程 / 结果页
+const fiveSteps = vm.runInContext(`(() => {
+  // 停止批量合成，避免干扰步骤落点
+  ypQualityStop = () => {};
+  // 目标为空：切到第 3 步（过程）应被拦回第 0 步目标
+  YP.targets = new Set();
+  YP.grad.on = false;
+  YP.grad.paused = false;
+  const el = { getAttribute: name => name === 'data-yp' ? 'go' : (name === 'data-v' ? '3' : '') };
+  ypClick({ target: { closest: () => el }, preventDefault: () => {}, stopPropagation: () => {} });
+  const noTargetBlocked = YP.step === 0;
+  // 有目标：可直接切到第 4 步结果页，验证 go 上限已扩到 4
+  YP.targets = new Set(['dmgPct']);
+  const el4 = { getAttribute: name => name === 'data-yp' ? 'go' : (name === 'data-v' ? '4' : '') };
+  ypClick({ target: { closest: () => el4 }, preventDefault: () => {}, stopPropagation: () => {} });
+  const goFourOk = YP.step === 4;
+  return { noTargetBlocked, goFourOk };
+})()`, ctx);
+check(fiveSteps.noTargetBlocked, '无目标时切到过程页被拦回第 0 步目标');
+check(fiveSteps.goFourOk, '步骤切换 go 上限已扩到第 4 步结果页');
 
 if (failures) {
   console.error(`用户流程回归失败：${failures} 项`);

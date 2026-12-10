@@ -365,8 +365,13 @@ function ypCaffPickToggle(k, on) {
   if (!ypCaffValidKey(k)) return;
   // 先移除同 id，避免重复
   const picks = YP_CAFF_PICK.filter(x => x !== k);
-  // 选入时受两条上限限制
-  if (on && picks.length < 2) picks.push(k);
+  // 选入时最多两条；已满时挤掉最早的一条，保证每行都能点
+  if (on) {
+    // 超过两条时移除最早的
+    if (picks.length >= 2) picks.shift();
+    // 加入本次选择
+    picks.push(k);
+  }
   // 更新内存
   YP_CAFF_PICK = picks;
   // 写入本地设置
@@ -383,6 +388,16 @@ function ypCaffWashStop(msg) {
   YP_CAFF_WASH.on = false;
   // 记录停止原因
   YP_CAFF_WASH.msg = msg || '';
+  // 实际洗练过就补一次存档与属性刷新
+  if (YP_CAFF_WASH.n > 0) {
+    // 重新计算装备属性
+    if (typeof refreshStats === 'function') refreshStats();
+    // 保存最后一次词条
+    try {
+      // 统一存档入口会处理保护态
+      ypSaveGame();
+    } catch (e) {}
+  }
   // 立即更新面板
   ypCaffFloatDraw();
 }
@@ -397,14 +412,42 @@ function ypCaffWashTick() {
   if (!it || it.id !== YP_CAFF_WASH.id) return ypCaffWashStop('装备已切换，洗练停止');
   // 当前腐化词条
   const caff = it.abyss && Array.isArray(it.abyss.caff) ? it.abyss.caff : [];
-  // 目标全部命中即成功
-  if (YP_CAFF_PICK.length && YP_CAFF_PICK.every(k => caff.includes(k))) return ypCaffWashStop('已洗到目标词条');
+  // 洗出的目标词条（不管是一条还是多条）
+  const hitOnly = YP_CAFF_PICK.filter(k => caff.includes(k));
+  // 有目标词条命中时先补锁，保证下次重掷不会被顶掉；单条与多条目标都适用
+  if (hitOnly.length) {
+    // 还没锁上的目标词条
+    const lockNow = hitOnly.filter(k => !ypCaffLocks(it).includes(k));
+    // 锁位还够时把本次命中的目标词条补锁
+    if (lockNow.length && ypCaffLocks(it).length < YP_CAFF_LOCK_MAX) {
+      // 合并旧锁与本次补锁，超出锁位由清洗函数截断
+      const locks = ypCaffLocks(it).concat(lockNow).slice(0, YP_CAFF_LOCK_MAX);
+      // 写入锁配置
+      const written = ypCaffWrite(it, locks);
+      // 写入失败时停止并说明，避免把保存失败说成已锁定
+      if (!written.ok) return ypCaffWashStop('已洗到目标词条，但锁定保存失败：' + written.msg);
+    }
+    // 目标全部命中即完成，停止洗练
+    if (hitOnly.length === YP_CAFF_PICK.length) return ypCaffWashStop('已洗到目标词条，已自动锁定');
+    // 只命中部分目标：本轮已锁好，继续洗剩下的目标
+  }
   // 次数上限，避免材料异常时无限循环
   if (YP_CAFF_WASH.n >= 500) return ypCaffWashStop('已尝试 500 次仍未命中，洗练停止');
+  // 游戏腐化函数必须带词条权重表，缺失时无法生成词条
+  const table = typeof ABYSS_ETCH !== 'undefined' && ABYSS_ETCH && ABYSS_ETCH.fail ? ABYSS_ETCH.fail : null;
+  // 没有词条表时直接停止，避免反复空跑
+  if (!table) return ypCaffWashStop('当前游戏版本缺少腐化词条表，洗练停止');
+  // 洗练是重掷而不是追加：先清掉旧词条，否则原版只会固定已有两条
+  if (it.abyss) {
+    // 取消腐化完成标记，让原版按新词条重新结算
+    it.abyss.cor = 0;
+    // 删除旧词条，保留其他腐化字段
+    delete it.abyss.caff;
+  }
   // 调用游戏腐化函数；异常说明资源或状态不满足
   try {
-    // 使用最外层包装，保持其他模组的结算逻辑
-    globalThis.abyssCorrupt(it);
+    // 使用最外层包装，保持其他模组的结算逻辑；权重表只在缺失时为空
+    globalThis.abyssCorrupt(it, table);
   } catch (e) {
     // 显示具体错误并停止
     return ypCaffWashStop('腐化失败：' + ((e && e.message) || e));
@@ -419,8 +462,18 @@ function ypCaffWashTick() {
   YP_CAFF_WASH.sig = sig;
   // 连续十次原样时停止
   if (YP_CAFF_WASH.same >= 10) return ypCaffWashStop('连续 10 次词条没有变化，可能材料不足，洗练停止');
-  // 每五次完整刷新一次游戏页面，其余只更新面板
-  if (YP_CAFF_WASH.n % 5 === 0) ypCaffRefreshUi();
+  // 每五次完整刷新一次游戏页面并落盘，其余只更新面板
+  if (YP_CAFF_WASH.n % 5 === 0) {
+    // 重新计算装备属性，保证界面数值与词条一致
+    if (typeof refreshStats === 'function') refreshStats();
+    // 立即存档，避免意外退出丢失本次词条
+    try {
+      // 统一存档入口会处理保护态
+      ypSaveGame();
+    } catch (e) {}
+    // 刷新游戏内蚀刻页
+    ypCaffRefreshUi();
+  }
   // 只更新浮窗状态
   else ypCaffFloatDraw();
   // 下一次洗练
@@ -441,9 +494,26 @@ function ypCaffWashStart() {
   // 当前蚀刻装备
   const it = ypCaffSmithItem(null);
   // 没有装备时不能洗练
-  if (!it || !it.abyss) {
-    // 提示先选择装备
-    YP_CAFF_WASH.msg = '先去蚀刻页选择装备';
+  if (!it) {
+    // 提示先选择装备；面板里的目标选择仍在，用户补选后即可重试
+    YP_CAFF_WASH.msg = '先在蚀刻页选中装备，再点开始洗练';
+    // 刷新面板
+    return ypCaffFloatDraw();
+  }
+  // 背包装备尚未蚀刻时还没有深渊数据；按游戏 abyssTear 的做法先补一个初始深渊数据
+  if (!it.abyss && typeof abyssCanon === 'function') {
+    // 初始化失败说明物品类型不支持蚀刻
+    try {
+      // 与游戏 abyssTear 一致：0 级、0 次、未腐化
+      it.abyss = abyssCanon({ lv: 0, n: 0, cor: 0 }, it);
+    } catch (e) {
+      // 保留原始物品，让下面的提示生效
+    }
+  }
+  // 初始化后仍然没有深渊数据，说明该装备不支持蚀刻
+  if (!it.abyss) {
+    // 提示该装备无法洗练
+    YP_CAFF_WASH.msg = '这件装备不支持蚀刻，换一件试试';
     // 刷新面板
     return ypCaffFloatDraw();
   }
@@ -547,34 +617,52 @@ function ypCaffFloatDraw() {
 
 // 找到游戏左侧竖排的「时」按钮，作为锁定按钮的定位与样式参照
 function ypCaffFindTimeAnchor() {
-  // 遍历常见可点击元素
-  const all = document.querySelectorAll('button,a,div,span');
-  // 当前最贴近屏幕侧边的候选
-  let best = null;
-  // 候选到侧边的最小距离
-  let bestEdge = Infinity;
-  // 逐个检查
-  for (const el of all) {
-    // 文本必须恰好是「时」，避免命中长文案容器
-    if (String(el.textContent).trim() !== '时') continue;
-    // 有多个子元素时多半是外层容器
-    if (el.children.length > 1) continue;
-    // 位置与尺寸
-    const r = el.getBoundingClientRect();
-    // 跳过不可见或已离开视口的元素
-    if (r.width < 8 || r.height < 8 || r.bottom < 0 || r.top > window.innerHeight) continue;
-    // 到左右两侧的最近距离
-    const edge = Math.min(r.left, window.innerWidth - r.right);
-    // 越靠近侧边越像悬浮按钮
-    if (edge < bestEdge) {
-      // 记录最优
-      bestEdge = edge;
-      // 记录元素
-      best = el;
+  // 左侧按钮列依次是护/附/铭/时；四个字同时在页面上才说明进了灵器页
+  const labels = ['护', '附', '铭', '时'];
+  // 按文字找最贴屏幕侧边的那个可见元素
+  const pick = label => {
+    // 当前最优候选
+    let best = null;
+    // 当前候选到侧边的最小距离
+    let bestEdge = Infinity;
+    // 遍历常见可点击元素
+    for (const el of document.querySelectorAll('button,a,div,span')) {
+      // 文本必须恰好是指定字，避免命中长文案容器
+      if (String(el.textContent).trim() !== label) continue;
+      // 有多个子元素时多半是外层容器
+      if (el.children.length > 1) continue;
+      // 位置与尺寸
+      const r = el.getBoundingClientRect();
+      // 跳过不可见或已离开视口的元素
+      if (r.width < 8 || r.height < 8 || r.bottom < 0 || r.top > window.innerHeight) continue;
+      // 到左右两侧的最近距离
+      const edge = Math.min(r.left, window.innerWidth - r.right);
+      // 越靠近侧边越像悬浮按钮
+      if (edge < bestEdge) {
+        // 记录最优
+        bestEdge = edge;
+        // 记录元素
+        best = el;
+      }
     }
-  }
-  // 返回锚点
-  return best;
+    // 返回候选
+    return best;
+  };
+  // 四个字分别找一次；稀有查询，只在锚点失效时执行
+  const found = labels.map(pick);
+  // 「时」按钮
+  const time = found[3];
+  // 没有「时」就不是这一页
+  if (!time || !time.parentElement) return null;
+  // 锚点所在容器
+  const root = time.parentElement;
+  // 其余三个字必须与「时」在同一列（允许外面再包一层）
+  // 至少命中两个，避免个别按钮文案变化导致整列识别失败
+  const sameColumn = found.slice(0, 3).filter(el => el
+    && el.parentElement
+    && (root.contains(el) || (root.parentElement && root.parentElement.contains(el)))).length >= 2;
+  // 不是完整的护/附/铭/时 按钮列时返回空，避免在炼妖壶等页面误定位
+  return sameColumn ? time : null;
 }
 
 // 展开或收起居中弹窗；展开时同步刷新内容
@@ -595,7 +683,7 @@ function ypCaffFloatToggle(on) {
   else if (YP_CAFF_WASH.on) ypCaffWashStop('面板已关闭，洗练停止');
 }
 
-// 让按钮贴着「时」按钮下方；找不到时回退到左侧中部
+// 让腐按钮贴在「时」按钮正下方，尺寸与原生按钮一致
 function ypCaffAlignFab(fab) {
   // 必须先找到游戏内的「时」按钮；登录 / 标题界面没有它，用它判断是否真正进了游戏
   // 上一轮仍挂在页面上的锚点直接复用，避免每 800ms 全量扫描 DOM
@@ -604,8 +692,17 @@ function ypCaffAlignFab(fab) {
   const anchor = cached && cached.isConnected && cached.getClientRects().length ? cached : ypCaffFindTimeAnchor();
   // 游戏顶栏的炼妖壶按钮；标题界面即使残留节点也会被隐藏
   const host = document.getElementById('btnYao');
-  // 未进入存档、顶栏不可见或找不到锚点时都不显示腐按钮
-  const inGame = typeof S !== 'undefined' && !!S && !!host && !host.hidden && host.getClientRects().length > 0 && !!anchor;
+  // 标题 / 角色选择遮罩可见时表示还没真正进游戏
+  const overlay = document.querySelector('#title.on, #pick.on');
+  // 未进入存档、标题遮罩可见、顶栏不可见或找不到锚点时都不显示腐按钮
+  const inGame = !overlay && typeof S !== 'undefined' && !!S && !!host && !host.hidden && host.getClientRects().length > 0 && !!anchor;
+  // 锚点可视矩形；下面的遮挡判断与定位共用
+  const r = inGame ? anchor.getBoundingClientRect() : null;
+  // 用锚点中心点的最上层元素判断是否被其他窗口（炼妖壶、设置、弹窗等）盖住
+  // 被盖住时腐按钮不能浮在上面挡住游戏界面
+  const topEl = r ? document.elementFromPoint(Math.round(r.left + r.width / 2), Math.round(r.top + r.height / 2)) : null;
+  // 最上层不是锚点自身或其子节点时视为被遮挡
+  const covered = !topEl || !(topEl === anchor || anchor.contains(topEl) || topEl.contains(anchor));
   // 不在游戏内时隐藏按钮并收起弹窗
   if (!inGame) {
     // 隐藏悬浮按钮
@@ -619,29 +716,88 @@ function ypCaffAlignFab(fab) {
     // 不再计算位置
     return;
   }
-  // 回到游戏后恢复显示
-  fab.style.display = 'flex';
-  // 始终使用模组自己的按钮样式，避免游戏按钮样式差异导致外观不一致
-  fab.className = 'yp-caff-fab';
-  // 固定定位
-  fab.style.position = 'fixed';
-  // 保持在游戏界面之上、模组主面板之下
-  fab.style.zIndex = '2147482999';
-  // 找到锚点时按锚点定位
-  if (anchor) {
-    // 锚点位置与尺寸
-    const r = anchor.getBoundingClientRect();
-    // 放在锚点正下方
-    fab.style.top = (r.bottom + 4) + 'px';
-    // 与锚点左对齐
-    fab.style.left = r.left + 'px';
-    // 同宽
-    fab.style.width = r.width + 'px';
-    // 同高
-    fab.style.height = r.height + 'px';
-    // 记录当前锚点，供调试与后续校正
-    fab.__ypAnchor = anchor;
+  // 被游戏其他窗口盖住时只隐藏按钮；此时可能是本模组弹窗打开，不能关掉它
+  if (covered) {
+    // 隐藏悬浮按钮
+    fab.style.display = 'none';
+    // 清掉选中描边
+    fab.style.outline = '';
+    // 保持弹窗原状
+    return;
   }
+  // 始终挂在 body 下，避免被游戏重绘或按钮列裁掉后消失
+  if (fab.parentElement !== document.body) document.body.appendChild(fab);
+  // 首次对齐时写基础定位与交互样式；后续轮询只更新位置和尺寸
+  if (!fab.__ypStyled) {
+    // 记录已初始化
+    fab.__ypStyled = true;
+    // 固定定位，层级高于游戏界面
+    fab.style.position = 'fixed';
+    // 保证盖在游戏 UI 之上
+    fab.style.zIndex = '2147482999';
+    // 用 flex 让单字居中
+    fab.style.alignItems = 'center';
+    // 水平居中
+    fab.style.justifyContent = 'center';
+    // 鼠标手型
+    fab.style.cursor = 'pointer';
+    // 禁止选中文字
+    fab.style.userSelect = 'none';
+    // 尺寸按内容盒计算，方便精确写成锚点尺寸
+    fab.style.boxSizing = 'border-box';
+    // 轻微透明，和原版按钮一致
+    fab.style.opacity = '.92';
+  }
+  // 显示按钮
+  fab.style.display = 'inline-flex';
+  // 锚点计算样式，用于复制配色、字体与描边
+  const cs = window.getComputedStyle(anchor);
+  // 近似缩放比：可视高度 / 布局高度，用来把字号换算成可视像素
+  const zoom = anchor.offsetHeight > 0 ? r.height / anchor.offsetHeight : 1;
+  // 宽度与「时」按钮一致
+  fab.style.width = Math.round(r.width) + 'px';
+  // 高度与「时」按钮一致
+  fab.style.height = Math.round(r.height) + 'px';
+  // 字号跟随锚点并乘上缩放比；拿不到时按高度一半兜底
+  const fs = parseFloat(cs.fontSize) || 0;
+  // 写回字号
+  fab.style.fontSize = Math.round(fs > 0 ? fs * zoom : r.height / 2) + 'px';
+  // 行高压成 1，避免单字被挤偏
+  fab.style.lineHeight = '1';
+  // 去掉内边距，尺寸完全由宽高决定
+  fab.style.padding = '0';
+  // 去掉外边距
+  fab.style.margin = '0';
+  // 字体与原生按钮一致
+  fab.style.fontFamily = cs.fontFamily;
+  // 字重一致
+  fab.style.fontWeight = cs.fontWeight;
+  // 文字颜色一致
+  fab.style.color = cs.color;
+  // 描边复制锚点的上边框颜色与宽度
+  fab.style.border = (cs.borderTopWidth || '1px') + ' ' + (cs.borderTopStyle || 'solid') + ' ' + (cs.borderTopColor || '#5a5058');
+  // 圆角一致
+  fab.style.borderRadius = cs.borderRadius;
+  // 背景优先用锚点的贴图，否则用底色
+  fab.style.background = cs.backgroundImage !== 'none' ? cs.backgroundImage : cs.backgroundColor;
+  // 内阴影与外发光一并复制
+  fab.style.boxShadow = cs.boxShadow;
+  // 背景不越出圆角
+  fab.style.backgroundClip = 'padding-box';
+  // 与「时」按钮的间距，取按钮高度的一成
+  const gap = Math.max(2, Math.round(r.height * 0.1));
+  // 默认放在「时」正下方
+  let top = r.bottom + gap;
+  // 下方放不下时改放到「时」上方，避免出屏
+  if (top + r.height > window.innerHeight - 4) top = r.top - r.height - gap;
+  // 左边界与「时」按钮对齐，同时兜底不出屏
+  const left = Math.max(2, Math.min(r.left, window.innerWidth - r.width - 2));
+  // 应用纵向位置，兜底不小于 2px
+  fab.style.top = Math.round(Math.max(2, top)) + 'px';
+  // 应用横向位置
+  fab.style.left = Math.round(left) + 'px';
+  // 记录当前锚点，供下一轮判断是否还需要重新查找
+  fab.__ypAnchor = anchor;
 }
 
 // 在页面左侧挂载悬浮按钮与面板；只执行一次
@@ -658,6 +814,8 @@ function ypCaffMountFloat() {
   fab.type = 'button';
   // 固定 id 供重复检查
   fab.id = 'yp-caff-fab';
+  // 模组样式类，具体外观由脚本按「时」按钮复制
+  fab.className = 'yp-caff-fab';
   // 悬停说明
   fab.title = '腐化词条保护';
   // 只显示一个腐字
@@ -706,10 +864,10 @@ function ypCaffMountFloat() {
     if (!panel.classList.contains('on')) return;
     // 当前蚀刻装备
     const it = ypCaffSmithItem(null);
-    // 装备 id、当前腐化词条与已锁词条共同构成签名
+    // 装备 id、当前腐化词条、已锁词条与提示文案共同构成签名；否则新提示会被 400ms 轮询重绘冲掉
     const sig = it
-      ? [it.id, (it.abyss && Array.isArray(it.abyss.caff) ? it.abyss.caff : []).join(','), ypCaffLocks(it).join(',')].join('|')
-      : 'none';
+      ? [it.id, (it.abyss && Array.isArray(it.abyss.caff) ? it.abyss.caff : []).join(','), ypCaffLocks(it).join(','), YP_CAFF_WASH.msg].join('|')
+      : 'none|' + YP_CAFF_WASH.msg;
     // 签名变化时重绘面板
     if (sig !== panel.__ypCaffSig) {
       // 记录本次签名，避免重复重绘
@@ -891,13 +1049,33 @@ function ypCaffStyle() {
 function ypCaffSmithItem(ctx) {
   // 优先调用游戏当前选中物品函数
   try {
+    // 蚀刻页选中的真实物品
     if (typeof smithItem === 'function') {
+      // 拿到就返回
       const it = smithItem();
+      // 有物品直接使用
       if (it) return it;
     }
   } catch (e) {}
-  // 没有真实物品时只能使用上下文里的快照
-  return ctx && ctx.item ? ctx.item.raw || ctx.item : null;
+  // 没有选中真实物品时，自动挑一件可蚀刻的装备兜底
+  return ypCaffAutoBagItem();
+}
+
+// 从背包、个人仓库、共享仓库里挑第一件可被游戏蚀刻的装备
+function ypCaffAutoBagItem() {
+  // 游戏可蚀刻判定缺失时无法筛选
+  if (typeof abyssEtchable !== 'function') return null;
+  // 遍历所有物品池
+  for (const it of ypCaffItems()) {
+    // 只保留游戏认可的蚀刻目标
+    if (!it || !abyssEtchable(it)) continue;
+    // 已腐化完成的没有可洗练词条，跳过
+    if (it.abyss && it.abyss.cor === 1) continue;
+    // 返回第一件可用于洗练的物品
+    return it;
+  }
+  // 没有可用物品
+  return null;
 }
 
 // 点击按钮时解析可写入的真实物品引用

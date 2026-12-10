@@ -373,8 +373,8 @@ const raceOptions = vm.runInContext(`(() => {
   YP.useSp = true;
   YP.sp = 'ghost';
   YP.spGoal = '';
-  // 目标设置区已并入第 0 步，渲染提质页
-  const html = ypQualityPage();
+  // 目标设置区已拆成独立的第 0 步目标页
+  const html = ypTargetPage();
   return {
     ghost: html.includes('value="ghost"'),
     undefinedValue: /value="undefined"/.test(html),
@@ -811,6 +811,33 @@ const miEarlyRecheck = vm.runInContext(`(() => {
 })()`, ctx);
 check(miEarlyRecheck.route === 'core' && miEarlyRecheck.at === 5, '缺 1 只核心魂时在第 5 局保底窗口提前复查，不必盲刷到 25 局');
 
+// 20d. 王庭路线：按目标首领 id 定位 startIdx，单人调用 raidStart，路线信息按 5 局保底
+const miCourtRun = vm.runInContext(`(() => {
+  // 伪造团本全局
+  globalThis.raidBosses = () => [{ id: 'gate', name: '门卫' }, { id: 'queen', name: '女王' }];
+  globalThis.raidCanEnter = d => ({ ok: d === 'n', why: '' });
+  globalThis.RAID_BAL = { solo: { diffs: ['n', 'h'] } };
+  globalThis.CLASSES = { c1: { hero: '英雄' } };
+  globalThis.R = { st: { eff: 42 } };
+  // 记录 raidStart 参数
+  let call = null;
+  globalThis.raidStart = (diff, team, opt) => { call = { diff, team, opt }; return true; };
+  // 避免真实渲染 / 定时器
+  ypRender = () => {};
+  ypMiSchedule = () => {};
+  ypMiStop = () => {};
+  YP.mi.currentKey = ''; YP.mi.status = ''; YP.mi.runs = 0;
+  // 计划里只有王庭这一项
+  const p = { lack: ['x:m.queen'], soulRows: [{ k: 'x:m.queen', short: 2 }], court: [{ k: 'x:m.queen', key: 'queen' }] };
+  ypMiRunCourt(p, { route: 'court', key: 'x:m.queen', data: p.court[0] });
+  // 路线信息：王庭 5 局保底
+  const info = ypMiRouteInfo({ lack: ['x:m.queen'], soulRows: [{ k: 'x:m.queen', short: 2 }], myth: [], ultra: [], core: [], pageShort: [], pageFams: [], court: [{ k: 'x:m.queen', key: 'queen' }] });
+  return { call, mode: YP.mi.mode, runs: YP.mi.runs, info };
+})()`, ctx);
+check(miCourtRun.call && miCourtRun.call.opt.solo === true && miCourtRun.call.opt.startIdx === 1 && miCourtRun.call.diff === 'n', '王庭路线按目标首领 id 定位 startIdx 并以单人模式进本');
+check(miCourtRun.call.team.length === 1 && miCourtRun.call.team[0].id === 'self' && miCourtRun.mode === 'court' && miCourtRun.runs === 1, '王庭路线使用单人队伍并计入一局');
+check(miCourtRun.info.route === 'court' && miCourtRun.info.estimate === 10, '王庭路线按 5 局保底估算复查窗口');
+
 // 21. 弹窗事件：打开 / 关闭只改 modalOpen，不启动凑资源；帮助默认折叠
 const miModalEvents = vm.runInContext(`(() => {
   let starts = 0;
@@ -866,7 +893,7 @@ const gradPaint = vm.runInContext(`(() => {
   ypGradPause = () => {};
   ypPotTouch = () => {};
   YP.grad.on = true;
-  YP.step = 2; YP.tuoMode = false;
+  YP.step = 3; YP.tuoMode = false;
   YP.grad.on = true;
   YP.grad.paused = false;
   YP.grad.phase = 'ling';

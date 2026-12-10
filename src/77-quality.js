@@ -1,4 +1,4 @@
-/* ---------- 第 0 步：批量定向合成提质 ---------- */
+/* ---------- 第 1 步：批量定向合成提质 ---------- */
 // 读取一只妖灵的三维资质，缺失时按 0 处理
 function ypQualityApt(s) {
   // 资质数组有效时直接返回
@@ -216,6 +216,13 @@ function ypQualityBestTrio(coreAndMates, T, q, core) {
   // 返回最佳组合，trio 第一位保持为主灵
   return best;
 }
+// 判断该妖灵是否被用户手动移出主灵，自动补足时需要跳过
+function ypQualityExcluded(q, id) {
+  // 排除表不存在时视为未排除
+  if (!q || !Array.isArray(q.excluded)) return false;
+  // 命中排除表则不自动选为主灵
+  return q.excluded.includes(id);
+}
 // 计算当前主灵、剩余副灵、可执行次数、预计费用与下一组期望
 function ypQualityPlan() {
   // 批量状态
@@ -252,6 +259,8 @@ function ypQualityPlan() {
       if (seed.length >= parallel) break;
       // 已选过则跳过
       if (have.has(s.id)) continue;
+      // 用户手动移出的主灵不再自动补回
+      if (ypQualityExcluded(q, s.id)) continue;
       // 加入并行主灵
       seed.push(s); have.add(s.id);
     }
@@ -377,7 +386,7 @@ function ypQualityReset(clearOutputs) {
   // 清已提交副灵记录
   YP.quality.usedIds = [];
   // 明确要求时才清候选，普通重新开始仍保留候选保护
-  if (clearOutputs) { YP.quality.outputs = []; YP.quality.hidden = []; }
+  if (clearOutputs) { YP.quality.outputs = []; }
 }
 // 开始一批定向合成；调用前由点击事件完成二次确认
 function ypQualityStart() {
@@ -433,8 +442,8 @@ function ypQualityTick(tok) {
   q.timer = 0;
   // 过期回调直接作废
   if (!q.on || tok !== q.tok) return;
-  // 关闭面板、切模式或离开第 0 步后立即停止
-  if (!YP.open || YP.tuoMode || YP.step !== 0) { ypQualityStop('已离开提质页，批量合成停止', true); return; }
+  // 关闭面板、切模式或离开提质页后立即停止
+  if (!YP.open || YP.tuoMode || YP.step !== 1) { ypQualityStop('已离开提质页，批量合成停止', true); return; }
   // 启动时的并行主灵数；计划缩容说明材料已不够，直接停止
   const expectN = (q.seedIds || []).length;
   // 实时计划会重新排除已消耗材料、已产出候选并核算剩余轮数
@@ -509,7 +518,7 @@ function ypQualityTick(tok) {
   // 让出事件循环后再执行下一轮，确保停止按钮可以响应
   q.timer = setTimeout(() => ypQualityTick(tok), 260);
 }
-// 第 0 步可选的全壶底子：保留收藏 / 画押对象供选择，但排除魂与绑定
+// 第 1 步可选的全壶底子：保留收藏 / 画押对象供选择，但排除魂与绑定
 function ypQualityPickerBases(limit) {
   // 壶列表
   const pot = typeof A !== 'undefined' && A && A.yao && Array.isArray(A.yao.pot) ? A.yao.pot : [];
@@ -538,7 +547,7 @@ function ypChooseBase(id) {
   YP.arm = '';
   // 目标 / 底子变化会清理方案缓存、毕业会话并停止仍在运行的提质
   ypTargetChanged();
-  // 关闭候选弹窗；第 0 步点卡片只选中，不自动跳页，由底部下一步明确继续
+  // 关闭候选弹窗；第 1 步点卡片只选中，不自动跳页，由底部下一步明确继续
   YP.favOpen = false;
   // 目标尚未选择时，不做容量评价，直接提示勾选目标词条
   if (!YP.targets.size) {

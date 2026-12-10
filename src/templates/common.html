@@ -147,7 +147,7 @@
         <button class="btn danger" data-yp="mifarmstop"${M.on ? '' : ' disabled'}>停止</button>
       </div>
       ${M.on && M.currentKey ? `<div class="yp-mi-current">正在凑：<b>${ypEsc(ypKn(M.currentKey))}</b>${M.scopeKey ? '（仅这一条）' : '（全部依次）'}</div>` : ''}
-      ${!p.T.length ? '<div class="hint">还没选择秘技 / 鸣：先到「0 目标 · 提质」添加；关闭弹窗后，常驻入口仍会保留。</div>' : ''}
+      ${!p.T.length ? '<div class="hint">还没选择秘技 / 鸣：先到「0 目标」添加；关闭弹窗后，常驻入口仍会保留。</div>' : ''}
       ${done ? `<div class="hint" style="color:#8fd6a4">当前目标秘技已齐：不用再刷。${YP.grad.paused ? '到过程页点「继续毕业」完成后续入器。' : '直接回底部点「下一步：执行」。'}</div>` : ''}
       ${rows.join('')}${pageLine}${keyLine}
       <div class="hint">${M.on ? ypEsc(M.status || '运行中') : (!p.base ? '未选底子也可以先刷页 / 魂；选定底子后再判断写入进度' : (p.farmN ? `当前可自动补：${p.farmN} 项` : '当前没有可自动补的缺口'))}${M.on ? ` · 已尝试 ${M.runs} 局 · 连续无进展 ${M.noProgress}` : ''}</div>

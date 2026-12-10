@@ -79,7 +79,7 @@ function ypDoSynth() {
   // 说明
   YP.note = '合成完成'; YP.noteKind = 'good';
   // 进结果页
-  YP.step = 3;
+  YP.step = 4;
   // 音效
   if (typeof sfx === 'function') sfx('legend');
   // 重画

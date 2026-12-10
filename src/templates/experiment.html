@@ -33,12 +33,22 @@
   </div>
 <!-- @endtemplate ypExpHtml-1 -->
 
-<!-- @template ypFoot-0 -->
+<!-- @template ypFoot-7 -->
 <footer>
-    <span class="note ${YP.noteKind}">${ypEsc(YP.note || (YP.baseId ? '目标与底子已就绪，点下一步进入方案页' : '先在上方设目标、再提质选一只底子，然后进入方案页'))}</span>
+    <span class="note ${YP.noteKind}">${ypEsc(YP.note || (YP.targets.size ? '目标已选好，下一步去「1 提质」选底子' : '先在本页勾选目标词条，或粘贴装备文本导入'))}</span>
     <div class="fbtns">
       <button class="btn" data-yp="diag">保存日志</button>
-      <button class="btn pri" data-yp="go" data-v="1" title="${YP.baseId ? '带当前目标与底子进入方案页' : '尚未选底，可先跳过直接进入方案页'}">${YP.baseId ? '下一步：方案' : '跳过提质，下一步：方案'}</button>
+      <button class="btn pri" data-yp="go" data-v="1"${YP.targets.size ? '' : ' disabled'} title="带已选目标进入提质页">下一步：提质 →</button>
+    </div>
+  </footer>
+<!-- @endtemplate ypFoot-7 -->
+
+<!-- @template ypFoot-0 -->
+<footer>
+    <span class="note ${YP.noteKind}">${ypEsc(YP.note || (YP.baseId ? '目标与底子已就绪，点下一步进入方案页' : '目标在「0 目标」页设置；本页选一只底子，然后进入方案页'))}</span>
+    <div class="fbtns">
+      <button class="btn" data-yp="diag">保存日志</button>
+      <button class="btn pri" data-yp="go" data-v="2" title="${YP.baseId ? '带当前目标与底子进入方案页' : '尚未选底，可先跳过直接进入方案页'}">${YP.baseId ? '下一步：方案' : '跳过提质，下一步：方案'}</button>
     </div>
   </footer>
 <!-- @endtemplate ypFoot-0 -->
@@ -48,7 +58,7 @@
     <span class="note">毕业流程${YP.grad.paused ? '已暂停' : '正在运行'}，回过程页查看进度</span>
     <div class="fbtns">
       <button class="btn" data-yp="go" data-v="1">上一步</button>
-      <button class="btn pri" data-yp="go" data-v="2">回执行页</button>
+      <button class="btn pri" data-yp="go" data-v="3">回执行页</button>
     </div>
   </footer>
 <!-- @endtemplate ypFoot-2 -->
@@ -103,7 +113,7 @@
 <footer>
     ${YP.note ? `<span class="note ${YP.noteKind}">${ypEsc(YP.note)}</span>` : ''}
     <div class="fbtns">
-      <button class="btn" data-yp="reconfig" title="回到第 0 步调整目标和目标底子；清空当前底子、材料与本轮结果，已勾目标和方案保留">重新配置</button>
+      <button class="btn" data-yp="reconfig" title="回到第 0 步调整目标，再去第 1 步重提质选底子；清空当前底子、材料与本轮结果，已勾目标和方案保留">重新配置</button>
       ${gradDone ? '<button class="btn pri" data-yp="gradnextbase" title="保留目标与方案，回方案页选择下一只底子">选择下一只底子</button>' : '<button class="btn pri" data-yp="redo" title="沿用当前目标、档位、底子、材料与方案，直接开下一轮">再来一轮</button>'}
       <button class="btn" data-yp="cont" ${ypCanContinue() ? '' : 'disabled'}>以此结果继续炼</button>
       <button class="btn" data-yp="keep" ${(!res || !yaoFind(res.child.id)) ? 'disabled title="还没有可收藏的产出"' : ''}>收藏产出</button>

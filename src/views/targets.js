@@ -18,7 +18,7 @@ function ypHostOption() {
 
 /* ---- 底子卡片与选择弹窗 ---- */
 
-// 单张底子卡片：选底弹窗与第 0 步产物列表共用同一套数值和事件契约
+// 单张底子卡片：选底弹窗与第 1 步产物列表共用同一套数值和事件契约
 function ypBaseCardHtml(row) {
   // 妖灵对象与毕业评级
   const s = row.s;
@@ -32,32 +32,28 @@ function ypBaseCardHtml(row) {
   const g = Number(s.g) || 0;
   // 当前没有额外品质缺口；保留变量兼容卡片 title 的既有结构
   const qualityGap = '';
-  // 状态短标签
-  const tag = cur ? '当前使用' : (rating.ok ? '可毕业' : '需处理');
+  // 状态短标签：当前选作毕业底子的优先，其次标出本批主灵，最后才是评级
+  const tag = cur ? '当前底子' : (isSeed ? '本批主灵' : (rating.ok ? '可毕业' : '需处理'));
+  // 只在第 1 步给主灵打标，全壶选底弹窗不打扰
+  const showSeedTag = YP.step === 1 && isSeed;
   // 命中与杂词条摘要
   const progress = YP.targets.size ? `命中 ${row.hit}/${YP.targets.size}` : `已带 ${(s.sk || []).length} 条词条`;
   const junk = `杂灵技 ${row.junk.ling} · 杂秘技 ${row.junk.mi}`;
   // 完整原因放在 title，卡片正文只保留短说明，避免长文本撑高每一行
   const reason = rating.reason || (qualityGap ? `品质缺口：${qualityGap}` : '容量与词条检查通过');
   // 模板所需的简短状态和操作文案
-  const action = cur ? '再次选用' : '用这只';
-  // 只有第 0 步及其全壶选底允许整理本批产物；其他步骤的选底弹窗只保留整卡选用
-  const canManageOutput = YP.step === 0;
-  // 本批产物需要手动收藏；隐藏产物仍可在全壶弹窗中恢复
+  const action = cur ? '已选为底子' : '用这只当底子';
+  // 只有质检页及其全壶选底允许整理本批产物；其他步骤的选底弹窗只保留整卡选用
+  const canManageOutput = YP.step === 1;
+  // 本批产物需要手动收藏；模组不会在合成成功时自动收藏
   const canManualKeep = canManageOutput && !!isNew;
-  // 本批候选都可加入并行主灵；已是主灵的再次点击可移出
-  const canSetCore = canManageOutput && (isNew || isSeed);
-  // 主灵按钮文案随状态切换
-  const coreText = isSeed ? '移出主灵' : '设为主灵';
-  // 记录隐藏状态，供按钮在「移出列表」和「恢复显示」之间切换
-  const isHidden = (YP.quality.hidden || []).includes(s.id);
-  // 当前主灵不显示移出按钮；其他本批产物可隐藏，事件层仍会拦截伪造的当前主灵隐藏操作
-  const canHideOutput = canManageOutput && !!isNew && !isSeed;
+  // 本批产物可勾选「下批次继续」加入 / 移出并行主灵；其他步骤的选底弹窗不提供该操作
+  const canSetCore = canManageOutput && (!!isNew || isSeed);
   // 渲染整张可点击卡片；操作按钮通过事件委托阻止冒泡，不嵌套在选用按钮内
   return __YP_HTML__('targets/rows-1');
 }
 
-// 底子显示排序：弹窗和第 0 步候选共用，只改变展示顺序，不影响材料与方案
+// 底子显示排序：弹窗和第 1 步候选共用，只改变展示顺序，不影响材料与方案
 function ypSortBaseRows(rows, sort) {
   // 毕业 / 命中优先沿用统一比较器，调用方已预排序时直接返回
   if (sort === 'grad') return rows;
@@ -97,10 +93,8 @@ function ypBasePickerRows() {
   const filtered = allRows.filter(row => {
     // 当前对象始终保留，避免正在培养的底子凭空消失
     const isCurrent = row.s.id === YP.baseId;
-    // 已从第 0 步隐藏的本批产物也始终保留，让玩家能直接恢复，不必先改筛选或搜索
-    const isHiddenOutput = (YP.quality.hidden || []).includes(row.s.id);
-    // 默认只显示可毕业、当前对象和待恢复的隐藏产物；普通搜索保留名字匹配项
-    if (!YP.showUnfitBases && !isCurrent && !isHiddenOutput && !row.rating.ok && !q) return false;
+    // 默认只显示可毕业与当前对象；普通搜索保留名字匹配项
+    if (!YP.showUnfitBases && !isCurrent && !row.rating.ok && !q) return false;
     // 搜索名称或真实 id；没有搜索词时全部通过
     if (q) {
       // 名称与 id 都转成小写
@@ -138,46 +132,9 @@ function ypFavPickerHtml() {
   return __YP_HTML__('targets/ypFavPickerHtml-1');
 }
 
-// 第 0 步：批量定向合成提质与候选选择
-function ypQualityPage() {
-  // 实时材料、费用和下一组期望
-  const plan = ypQualityPlan();
-  const q = YP.quality;
-  // 第 0 步还没开始培养，不展示当前底子及其体检；这里只列保留种子与本批产物
-  // 候选区同时展示保留种子与仍在壶里的本批产物，避免玩家只能看到新孩子而忘了原种子
-  const candidateIds = (q.seedIds || []).concat((q.outputs || []).filter(id => !(q.hidden || []).includes(id)));
-  const candidateRows = ypBaseChoiceRows(candidateIds.map(id => yaoFind(id)).filter(Boolean));
-  // 本批候选与弹窗共用四种排序，默认毕业 / 命中优先
-  const candidateSort = ['grad', 'growth', 'apt', 'hit'].includes(q.sort) ? q.sort : 'grad';
-  ypSortBaseRows(candidateRows, candidateSort);
-  // 候选卡片与全壶选底共用同一模板
-  const outputCards = candidateRows.map(ypBaseCardHtml).join('');
-  // 已完成全部并行轮次时允许一键重置计数并再来一批，历史产物仍继续保护
-  const canRestart = plan.totalGoal > 0 && q.done >= plan.totalGoal;
-  // 进度百分比按总合成次数计算，最多 100
-  const pct = plan.totalGoal > 0 ? Math.min(100, Math.round(q.done / plan.totalGoal * 100)) : 0;
-  // 本次预计总消耗：实际资源会逐轮复核，这里只按当前可执行轮数估算
-  const runN = plan.runN;
-  // 预计魂玉
-  const totalJade = runN * plan.roundJade;
-  // 预计金币
-  const totalGold = runN * plan.roundGold;
-  // 启动按钮文案与不可用原因
-  const startText = q.on ? '批量合成中' : (q.done > 0 && q.done < plan.totalGoal ? '继续批量合成' : '开始批量合成');
-  const startTip = plan.reason || `每轮每只主灵消耗 3 只未保护妖灵（当前并行 ${plan.seed.length} 只）；开始前需要再次确认`;
-  // 下一组目标继承预览：没有目标时明确提示先选目标，避免盲目消耗材料
-  const nt = plan.next;
-  // 自动继承与手选条目名称，供模板直接展示
-  const autoTx = nt && nt.auto.length ? nt.auto.map(ypKn).join('、') : '无';
-  // 手选目标名称
-  const manualTx = nt && nt.manual.length ? nt.manual.map(ypKn).join('、') : '无';
-  // 缺少材料来源的目标名称
-  const missingTx = nt && nt.missing.length ? nt.missing.map(ypKn).join('、') : '';
-  // 超过手选上限的目标名称
-  const overflowTx = nt && nt.overflow.length ? nt.overflow.map(ypKn).join('、') : '';
-  // 缺少所需高级来源的目标名称
-  const hiMissTx = nt && nt.hiMiss.length ? nt.hiMiss.map(ypKn).join('、') : '';
-  // 先渲染目标区、再取候选池：候选池会扫描全壶，放后面能避免重复扫描
+// 第 0 步：选择目标词条（原目标区从质检页拆出的独立页面）
+function ypTargetPage() {
+  // 候选池（入口按钮只显示数量，完整列表在弹窗里）
   const pool = ypTargetPool();
   // 词条统计复用候选池
   const stat = pool.stat;
@@ -226,7 +183,52 @@ function ypQualityPage() {
   ].join('');
   // 可达性提示
   const rh = ypReachHtml();
-  // 返回合并后的第 0 步页面：先设目标，再提质选底子
+  // 返回第 0 步目标页
+  return __YP_HTML__('targets/ypTargetPage-1');
+}
+
+// 第 1 步：批量定向合成提质与候选选择
+function ypQualityPage() {
+  // 实时材料、费用和下一组期望
+  const plan = ypQualityPlan();
+  const q = YP.quality;
+  // 第 1 步还没开始培养，不展示当前底子及其体检；这里只列保留种子与本批产物
+  // 候选区同时展示保留种子与仍在壶里的本批产物，避免玩家只能看到新孩子而忘了原种子
+  const candidateIds = (q.seedIds || []).concat(q.outputs || []);
+  const candidateRows = ypBaseChoiceRows(candidateIds.map(id => yaoFind(id)).filter(Boolean));
+  // 带杂灵技的本批产物不进入候选列表；当前主灵始终保留，便于移出或更换
+  const cleanRows = candidateRows.filter(row => (row.junk.ling || 0) <= 0 || (q.seedIds || []).includes(row.s.id));
+  // 本批候选与弹窗共用四种排序，默认毕业 / 命中优先
+  const candidateSort = ['grad', 'growth', 'apt', 'hit'].includes(q.sort) ? q.sort : 'grad';
+  ypSortBaseRows(cleanRows, candidateSort);
+  // 候选卡片与全壶选底共用同一模板
+  const outputCards = cleanRows.map(ypBaseCardHtml).join('');
+  // 已完成全部并行轮次时允许一键重置计数并再来一批，历史产物仍继续保护
+  const canRestart = plan.totalGoal > 0 && q.done >= plan.totalGoal;
+  // 进度百分比按总合成次数计算，最多 100
+  const pct = plan.totalGoal > 0 ? Math.min(100, Math.round(q.done / plan.totalGoal * 100)) : 0;
+  // 本次预计总消耗：实际资源会逐轮复核，这里只按当前可执行轮数估算
+  const runN = plan.runN;
+  // 预计魂玉
+  const totalJade = runN * plan.roundJade;
+  // 预计金币
+  const totalGold = runN * plan.roundGold;
+  // 启动按钮文案与不可用原因
+  const startText = q.on ? '批量合成中' : (q.done > 0 && q.done < plan.totalGoal ? '继续批量合成' : '开始批量合成');
+  const startTip = plan.reason || `每轮每只主灵消耗 3 只未保护妖灵（当前并行 ${plan.seed.length} 只）；开始前需要再次确认`;
+  // 下一组目标继承预览：没有目标时明确提示先选目标，避免盲目消耗材料
+  const nt = plan.next;
+  // 自动继承与手选条目名称，供模板直接展示
+  const autoTx = nt && nt.auto.length ? nt.auto.map(ypKn).join('、') : '无';
+  // 手选目标名称
+  const manualTx = nt && nt.manual.length ? nt.manual.map(ypKn).join('、') : '无';
+  // 缺少材料来源的目标名称
+  const missingTx = nt && nt.missing.length ? nt.missing.map(ypKn).join('、') : '';
+  // 超过手选上限的目标名称
+  const overflowTx = nt && nt.overflow.length ? nt.overflow.map(ypKn).join('、') : '';
+  // 缺少所需高级来源的目标名称
+  const hiMissTx = nt && nt.hiMiss.length ? nt.hiMiss.map(ypKn).join('、') : '';
+  // 返回合并后的第 1 步提质页
   return __YP_HTML__('targets/ypQualityPage-1');
 }
 
@@ -235,13 +237,13 @@ function ypQualityPage() {
 
 // 续跑条：进度按读档后妖灵的实际状态算
 function ypResumeBar() {
-  // 换底子指引：底子下拉只在「方案」页，停在目标页时不能再说「下方」
-  const swapHint = YP.step === 0
-    ? '想换一只：点上方「1 方案」，在「底子与目标装备」下拉里换，或点「从收藏中选择」。'
+  // 换底子指引：底子下拉只在「方案」页，停在目标页 / 质检页时不能再说「下方」
+  const swapHint = YP.step <= 1
+    ? '想换一只：点上方「2 方案」，在「底子与目标装备」下拉里换，或点「从收藏中选择」。'
     : '想换一只：用下方「底子」下拉的「收藏（优先）」分组，或点「从收藏中选择」。';
-  // 续跑文案里的短句：目标页指向方案页，方案页才指向下方
-  const swapShort = YP.step === 0
-    ? '点上方「1 方案」在「底子与目标装备」里换'
+  // 续跑文案里的短句：目标页 / 质检页指向方案页，方案页及以后才指向下方
+  const swapShort = YP.step <= 1
+    ? '点上方「2 方案」在「底子与目标装备」里换'
     : '用下方「底子」下拉（收藏分组置顶）手动换';
   // 壶里最接近完成的半成品
   const best = ypResumeBest();
@@ -565,62 +567,6 @@ function ypRaceSearchRows(list, q, selectedId) {
   if (selected && !rows.some(s => s.id === selectedId)) rows.unshift(selected);
   // 返回过滤结果
   return rows;
-}
-
-// 第一步：目标
-function ypStepTarget() {
-  // 数据
-  const d = ypPlanData();
-  // 候选池（入口按钮只显示数量，完整列表在弹窗里）
-  const pool = ypTargetPool();
-  // 词条统计（复用候选池已经算好的结果）
-  const stat = pool.stat;
-  // 已选目标
-  const sel = [...YP.targets];
-  // 目标上限（配置）
-  const L = ypTgtLimits();
-  // 已选普通 / 秘技计数
-  const sn = ypTgtCount(YP.targets);
-  // 基础 / 特殊分组
-  const selBasic = sel.filter(k => !ypIsSpecial(k));
-  const selSpecial = sel.filter(k => ypIsSpecial(k));
-  // 当前底子只取一次，避免批量判断重复扫壶
-  const baseNow = ypBase();
-  // 鸣 -> 魂只数只扫一遍壶，供可写数量与已选标签复用
-  const mingMap = ypMingCountMap(baseNow);
-  // 可写的特殊词条数量
-  const spOk = pool.special.filter(k => ypPickAvail(k, baseNow, mingMap).ok).length;
-  // 种族表以种族 id 为键，种族对象自身不一定带 id；这里复制一份并补上 id，不能直接 Object.values 后让选项 value 变成 undefined
-  const species = typeof yaoSpecies === 'function' ? yaoSpecies() : {};
-  // 逐个把表键合并进展示对象，同时排除魂族
-  const sps = Object.keys(species).map(key => {
-    // 当前种族配置
-    const s = species[key];
-    // 跳过空值与非对象项；魂族不进入普通种族下拉
-    if (!s || typeof s !== 'object' || s.ming) return null;
-    // 保留游戏对象自带 id；旧表项没有 id 时回退表键，避免选项 value 为 undefined
-    const id = s.id === undefined || s.id === null ? key : s.id;
-    // 只复制展示所需字段，不修改游戏原对象
-    return { id: String(id), n: s.n, wx: s.wx };
-  }).filter(Boolean);
-  // 种族搜索统一匹配 id、中文名和五行；空搜索保留完整列表
-  const spFiltered = ypRaceSearchRows(sps, YP.spQ, YP.sp);
-  // 目标成品种族使用独立搜索词，并确保当前已选值不会被过滤掉
-  const spGoalFiltered = ypRaceSearchRows(sps, YP.spGoalQ, YP.spGoal);
-  // 材料种族选项
-  const spOpt = spFiltered.map(s => __YP_HTML__('targets/spOpt-1')).join('');
-  // 目标成品种族选项（驱动底子 / 材料筛选）
-  const spGoalOpt = spGoalFiltered.map(s => __YP_HTML__('targets/spGoalOpt-1')).join('');
-  // 预设
-  const pre = ypPresets();
-  // 预设选项
-  const preOpt = pre.map((p, i) => __YP_HTML__('targets/preOpt-1')).join('');
-  // 可达目标数
-  const reachN = [...YP.targets].filter(k => d.cov.union.has(k)).length;
-  // 可达性提示（只算一次，模板里复用）
-  const rh = ypReachHtml();
-  // 返回
-  return __YP_HTML__('targets/ypStepTarget-1');
 }
 
 

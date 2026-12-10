@@ -1,12 +1,14 @@
-/* 字号等级：全部用 em 相对 .win 的 11px 基准，随 zoom 一起缩放，不再混用 px
+﻿/* 字号等级：全部用 em 相对 .win 的 11px 基准，随 zoom 一起缩放，不再混用 px
    标题 1.1em / 正文 1em / 次要 .92em / 辅助 .86em / 极小 .8em */
 /* 深渊蚀刻页的腐化词条锁：插槽不在 #yfp 内，选择器不能带 #yfp 前缀 */
 .yp-caff-box{box-sizing:border-box;width:100%;padding:0;color:#e7dfef;min-width:0;overflow:visible;max-height:none;display:flex;flex-direction:column;min-height:0;height:100%}
 .yp-caff-head{display:flex;align-items:center;gap:8px;padding:7px 11px;border-bottom:1px solid #2b2939;background:linear-gradient(180deg,#272435,#1b1a24);flex:none}
 .yp-caff-head b{color:#efeCF7;font-size:1em;letter-spacing:.02em;white-space:nowrap}
-.yp-caff-head span{flex:1 1 0;min-width:0;color:#a9a4bb;font-size:.8em;text-align:right;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.yp-caff-head span{flex:1 1 0;min-width:0;color:#a9a4bb;font-size:.9em;text-align:right;line-height:1.3;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .yp-caff-head .btn{width:20px;height:20px;min-height:20px;flex:none;padding:0;border-radius:7px;font-size:1.05em;line-height:1;color:#b7b2c6;background:#262435}
 .yp-caff-head .btn:hover{color:#fff;border-color:#c9a227;background:#2e2b3d}
+.yp-caff-item{padding:6px 11px 0;color:#a9a4bb;font-size:.9em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.yp-caff-item b{color:#efeCF7;font-weight:600}
 .yp-caff-rows{display:flex;flex-wrap:wrap;align-content:flex-start;gap:5px;overflow:auto;max-height:none;min-height:0;flex:1 1 auto;padding:8px 11px}
 .yp-caff-row{display:inline-flex;align-items:center;gap:3px;padding:0 10px;min-height:26px;border-radius:5px;border:1px solid #2f2c3d;background:#1d1c26;cursor:pointer;color:#e6e3ee;font:inherit;font-size:.92em;line-height:1.4;white-space:nowrap;max-width:100%}
 .yp-caff-row:hover{background:#252233;border-color:#4a455e}
@@ -16,19 +18,23 @@
 .yp-caff-row:disabled:hover{border-color:#2f2c3d;background:#1d1c26}
 .yp-caff-actions{display:flex;gap:8px;padding:7px 11px;border-top:1px solid #2b2939;background:#1a1923;flex:none}
 .yp-caff-actions button{flex:1 1 0;min-height:24px;font-size:.9em}
-.yp-caff-status{margin:0;padding:0 11px 7px;color:#b9aec6;font-size:.82em;line-height:1.4;overflow-wrap:anywhere}
-.yp-caff-note{margin:0;padding:0 11px 7px;color:#ff9aad;font-size:.8em;overflow-wrap:anywhere}
+.yp-caff-status{margin:0;padding:0 11px 7px;color:#b9aec6;font-size:.9em;line-height:1.4;overflow-wrap:anywhere}
+.yp-caff-note{margin:0;padding:0 11px 7px;color:#ff9aad;font-size:.9em;overflow-wrap:anywhere}
 /* 左侧悬浮按钮与居中弹窗：不插进游戏页面，避免层级差异找不到区块 */
-.yp-caff-fab{position:fixed;left:0;top:42%;z-index:2147482999;display:flex;align-items:center;justify-content:center;width:22px;padding:8px 0;border:1px solid #514a43;border-left:none;border-radius:0 2px 2px 0;background:#24212b;color:#d8cfc0;font:inherit;font-size:.82em;line-height:1.15;letter-spacing:2px;writing-mode:vertical-rl;cursor:pointer;user-select:none;box-shadow:inset 0 0 0 1px rgba(0,0,0,.28)}
-.yp-caff-fab:hover{background:#343039;border-color:#8a7a58;color:#fff4d2}
+/* 腐按钮：直接插进游戏左侧按钮列，外观尺寸完全随「时」按钮，不再单独写样式 */
 .yp-caff-float{position:fixed;inset:0;z-index:2147482999;display:none;align-items:center;justify-content:center;padding:14px;background:rgba(6,5,10,.66)}
 .yp-caff-float.on{display:flex}
-.yp-caff-dialog{width:760px;max-width:94vw;height:86vh;max-height:760px;display:flex;flex-direction:column;min-height:0;font-size:15px;background:linear-gradient(180deg,#1e1c28,#16151d);border:1px solid #474360;border-radius:12px;box-shadow:0 26px 80px rgba(0,0,0,.8);overflow:hidden}
+.yp-caff-dialog{width:620px;max-width:94vw;height:auto;max-height:80vh;display:flex;flex-direction:column;min-height:0;font-size:19px;background:linear-gradient(180deg,#1e1c28,#16151d);border:1px solid #474360;border-radius:10px;box-shadow:0 26px 80px rgba(0,0,0,.8);overflow:hidden}
+/* 浮窗按内容收紧：两区都不再强行撑满，按钮也缩到与游戏界面接近的尺寸 */
+.yp-caff-dialog .yp-caff-sec{flex:0 0 auto}
+.yp-caff-dialog .yp-caff-rows{flex:0 1 auto;max-height:32vh}
+.yp-caff-dialog .yp-caff-row{min-height:32px;padding:0 12px;font-size:1em}
+.yp-caff-dialog .yp-caff-actions button{min-height:32px;font-size:.95em}
 .yp-caff-float-body{display:flex;flex-direction:column;min-height:0;flex:1 1 auto}
 /* 锁定区与洗练区各占一半高度，列表独立滚动，避免词条池把锁定区挤没 */
 .yp-caff-sec{display:flex;flex-direction:column;min-height:0;flex:1 1 0;border-bottom:1px solid #2b2939}
-.yp-caff-title{padding:6px 11px 0;color:#9d97ad;font-size:.78em;flex:none}
-.yp-caff-empty{margin:4px 2px;color:#a99fb5;font-size:.8em;line-height:1.4}
+.yp-caff-title{padding:6px 11px 0;color:#9d97ad;font-size:.88em;flex:none}
+.yp-caff-empty{margin:4px 2px;color:#a99fb5;font-size:.9em;line-height:1.4}
 #yfp{position:fixed;inset:0;z-index:2147483000;display:none;--ypz:clamp(1,var(--z,1),2.2);color:#e6e3ee}
 #yfp.on{display:block}
 /* 悬浮条模式：根节点只铺一层透明层，不能拦截游戏点击，只有悬浮条本身可点 */
@@ -267,11 +273,18 @@
 #yfp .basecard-wrap{position:relative;display:flex;flex-direction:column;min-width:0}
 #yfp .basecard-tools{display:flex;flex-wrap:wrap;justify-content:flex-end;gap:5px;padding:4px 2px 0}
 #yfp .basecard-tools .btn{padding:2px 8px;font-size:.76em;line-height:1.45;white-space:nowrap}
+/* 「下批次继续」勾选框：与小按钮同尺寸层级，金色为勾选态 */
+#yfp .corechk{display:inline-flex;align-items:center;gap:4px;font-size:.76em;color:#9d97ad;cursor:pointer;user-select:none}
+#yfp .corechk:hover{color:#d8d3e4}
+#yfp .corechk input{accent-color:#c9a227;width:13px;height:13px;margin:0;cursor:pointer}
 #yfp .basecard{display:flex;flex-direction:column;align-items:stretch;gap:3px;width:100%;min-width:0;max-width:100%;box-sizing:border-box;padding:6px 9px;text-align:left;border:1px solid #353246;border-left:3px solid #5b556c;border-radius:5px;background:linear-gradient(135deg,#211f2b,#1b1a24);color:#e6e3ee;font:inherit;cursor:pointer;transition:border-color .15s,background .15s,transform .15s}
 #yfp .basecard:hover{border-color:#8f783c;background:linear-gradient(135deg,#292535,#22202c);transform:translateY(-1px)}
-#yfp .basecard.on{border-color:#c9a227;background:linear-gradient(135deg,rgba(201,162,39,.17),rgba(201,162,39,.07));box-shadow:inset 0 0 0 1px rgba(201,162,39,.12)}
+/* alt: 选中底子，加粗金色描边 + 左侧金条 + 外发光，与其他卡片明显区分 */
+#yfp .basecard.on{border-color:#f0c63e;border-left-color:#f0c63e;background:linear-gradient(135deg,rgba(201,162,39,.26),rgba(201,162,39,.10));box-shadow:inset 0 0 0 1px rgba(240,198,62,.45),0 0 0 1px rgba(240,198,62,.30),0 0 14px rgba(240,198,62,.20)}
 #yfp .basecard.ok{border-left-color:#62b783}
 #yfp .basecard.bad{border-left-color:#a8616d}
+/* alt: 选中态的左侧金条要在 ok / bad 左侧色条之后，保证选中时不被覆盖 */
+#yfp .basecard.on{border-left-color:#f0c63e}
 #yfp .basecard-head{display:flex;align-items:flex-start;justify-content:space-between;gap:6px;min-width:0;flex-wrap:wrap}
 #yfp .basecard-title{display:flex;align-items:baseline;flex-wrap:wrap;gap:7px;min-width:0}
 #yfp .basecard-name{font-size:1.02em;color:#f1edf8;overflow-wrap:anywhere}
@@ -281,6 +294,8 @@
 #yfp .basetag.good{border-color:#3f7354;color:#a9ddbb;background:rgba(63,115,84,.13)}
 #yfp .basetag.warn{border-color:#7c6135;color:#e3c77d;background:rgba(124,97,53,.13)}
 #yfp .basetag.new{border-color:#a98b3d;color:#ffe59a;background:rgba(201,162,39,.19)}
+/* 本批主灵标签：与金色底子选中描边区分，用冷静的青蓝提示"下一轮培养对象" */
+#yfp .basetag.seed{border-color:#4c7f9e;color:#a9d3e8;background:rgba(76,127,158,.16)}
 #yfp .basecard-stats{display:flex;flex-direction:row;flex-wrap:wrap;align-items:baseline;gap:2px 18px;min-width:0;padding-left:1px}
 #yfp .basecard .stat{display:inline-flex;align-items:baseline;gap:5px;min-width:0;padding:0;border:0;background:none;font-variant-numeric:tabular-nums;white-space:nowrap}
 #yfp .basecard .stat small{color:#888297;font-size:.78em;white-space:nowrap}
@@ -290,11 +305,15 @@
 #yfp .basecard .stat.bad b,#yfp .basecard .stat.bad small{color:#ff9fb2}
 #yfp .basecard-foot{display:flex;align-items:center;justify-content:space-between;gap:8px;color:#918ba1;font-size:.78em;line-height:1.35;min-width:0;margin-top:1px}
 #yfp .basecard-foot>span{min-width:0;overflow-wrap:anywhere}
+/* alt: 选中底子的底部标识用高亮金色，与普通卡片区分 */
 #yfp .basecard-foot em{flex:none;color:#d7bd6b;font-style:normal;white-space:nowrap}
+#yfp .basecard.on .basecard-foot em{color:#ffe07a;font-weight:600}
+#yfp .basecard.on .basecard-name{color:#fff6d8}
+#yfp .basecard.on .basecard-tags .basetag{border-color:#a98b3d;color:#ffe59a;background:rgba(201,162,39,.19)}
 #yfp .favpickmodal footer{flex-wrap:wrap}
 #yfp .favpickmodal footer .hint{flex:1 1 300px;line-height:1.45}
 @media (max-width:720px){#yfp .basecard-tags{max-width:100%}#yfp .basecard-stats{gap:2px 12px}#yfp .favpicktoolbar .basesort{flex:1 1 100%}#yfp .favpicktoolbar .basesort select{max-width:none;flex:1}#yfp .yp-preset-grid{grid-template-columns:minmax(0,1fr) auto}#yfp .yp-preset-grid .yp-preset-spacer{display:none}#yfp .yp-preset-grid input{grid-column:1/-1}#yfp .yp-guard-row{grid-template-columns:6.5em 7em minmax(0,1fr)}}
-/* 第 0 步：提质说明、执行计划和产物候选 */
+/* 目标页 / 提质页共用容器（原第 0 步已拆为独立目标页 + 提质页） */
 #yfp .quality-page{display:flex;flex-direction:column;gap:12px;min-width:0}
 #yfp .quality-hero{display:block;padding:9px 12px;border:1px solid #4b4029;border-radius:8px;background:radial-gradient(circle at 12% 0,rgba(201,162,39,.14),transparent 56%),linear-gradient(135deg,#24202b,#191821)}
 #yfp .quality-hero-copy{max-width:none;min-width:0}
@@ -328,9 +347,6 @@
 #yfp .protect-card details>ul{margin:7px 0 0;padding-left:17px;color:#9d97aa;font-size:.82em;line-height:1.65}
 #yfp .protect-card ul{margin:0;padding-left:17px;color:#9d97aa;font-size:.82em;line-height:1.65}
 #yfp .protect-card li+li{margin-top:4px}
-#yfp .seedbox{display:flex;flex-direction:column;gap:3px;margin-top:9px;padding:7px 9px;border:1px solid #4a4028;border-radius:6px;background:rgba(201,162,39,.07)}
-#yfp .seedbox small{color:#9b8d64;font-size:.75em}
-#yfp .seedbox b{color:#e4cf8d;font-size:.82em;font-weight:500;overflow-wrap:anywhere}
 #yfp .quality-outputs{min-width:0;padding-top:2px}
 #yfp .quality-section-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px}
 #yfp .quality-section-head h3{margin:0;color:#ddd7e8;font-size:.98em}

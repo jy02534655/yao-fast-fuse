@@ -66,7 +66,7 @@ vm.runInContext(`
   // 进入运行态
   YP.open = true; YP.running = true; YP.baseId = 'b1';
   YP.targets = new Set(['k0']); YP.plans = new Set(['fuse']);
-  YP.limit = 10; YP.attempts = 0; YP.segDone = 0; YP.step = 3;
+  YP.limit = 10; YP.attempts = 0; YP.segDone = 0; YP.step = 4;
   YP.segDone = 0; YP.dirty = false; YP.unsaved = 0;
   YP.guard = { on: false }; YP.best = 0; YP.stall = 0;
   // 跑一拍

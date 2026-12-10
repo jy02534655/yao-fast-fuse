@@ -73,6 +73,25 @@ vm.runInContext(`
     it.abyss.caff = rolled.slice();
     return { out: 'twin', caff: rolled };
   };
+  // 模拟原版 abyssCanon：规整深渊数据，未初始化时补一个 0 级初始值
+  globalThis.abyssCanon = function (a, it) {
+    const src = a || { lv: 0, n: 0 };
+    const out = {
+      lv: Math.max(0, Math.min(5, Number(src.lv) || 0)),
+      n: Math.max(0, Number(src.n) || 0),
+      cor: Number(src.cor) || 0,
+    };
+    if (Array.isArray(src.caff)) out.caff = src.caff.slice(0, 2);
+    return out;
+  };
+  // 模拟原版 abyssEtchable：装备类物品才可蚀刻
+  globalThis.abyssEtchable = function (it) {
+    return !!it && (it.t === 'weapon' || it.t === 'armor' || it.t === 'ring' || it.t === 'amulet');
+  };
+  // 模拟腐化词条表；洗练需要它校验目标词条是否合法
+  globalThis.ABYSS_CAFF = { scorch: { n: '焦灼', d: '' }, rust: { n: '锈蚀', d: '' }, shard: { n: '碎裂', d: '' } };
+  // 模拟蚀刻参数表；洗练需要 fail 权重表才肯调用原版腐化
+  globalThis.ABYSS_ETCH = { fail: [['taint', 100]] };
   // 保存原版引用，模拟真实模组的闭包调用，避免通过全局名回调到最外层
   const origForHg = globalThis.abyssCorrupt;
   // 模拟护肝合集的替换模式：用本次掷出的两条直接替换，并同步 caffx
@@ -322,6 +341,120 @@ result = vm.runInContext(`(() => {
 })()`, ctx);
 check(result.hasTitle && result.hasButton && result.hasLock, '浮动面板显示洗练标题、词条选择按钮和当前词条锁定按钮');
 check(!result.hasDesc, '浮动面板不显示词条详情');
+
+// 场景十二：背包里尚未蚀刻的装备（无 abyss）也能启动洗练，并按 abyssTear 先例初始化深渊数据
+result = vm.runInContext(`(() => {
+  resetItems();
+  // 未蚀刻的新背包装备：没有 abyss 字段
+  const it = { id: 'bag12', t: 'weapon', r: 8, aff: [], sock: [null, null] };
+  S.inv.push(it);
+  // 不被 smithItem 选中，测试走背包自动兜底
+  globalThis.smithItem = () => null;
+  // 必须先有目标词条，否则洗练会在更早的分支直接返回
+  YP_CAFF_PICK = ['scorch'];
+  // 记录初始化前后
+  const hadAbyss = !!it.abyss;
+  // 启动洗练
+  ypCaffWashStart();
+  // 返回初始化结果
+  return { hadAbyss, hasAbyss: !!it.abyss, cor: it.abyss && it.abyss.cor, lv: it.abyss && it.abyss.lv };
+})()`, ctx);
+check(!result.hadAbyss && result.hasAbyss, '无 abyss 的背包装备也能初始化深渊数据并进入洗练');
+check(result.cor === 0 && result.lv === 0, '初始化深渊数据为非腐化 0 级，与原版 abyssTear 一致');
+
+// 场景十二之二：未滴落装备从开始洗练到命中并自动锁定，走完整流程
+result = vm.runInContext(`(() => {
+  resetItems();
+  // 未滴落装备：只有基础字段，没有 abyss
+  const it = { id: 'bag12b', t: 'weapon', r: 8, aff: [], sock: [null, null] };
+  S.equip.weapon = it;
+  // 模拟蚀刻页选中该装备
+  globalThis.smithItem = () => S.equip.weapon;
+  // 目标词条
+  YP_CAFF_PICK = ['scorch'];
+  // 清掉上一场景遗留的运行态，避免开始按钮被判定为已在洗练
+  YP_CAFF_WASH = { on: false, n: 0, msg: '', timer: 0, id: '', sig: '', same: 0 };
+  // 开始洗练
+  ypCaffWashStart();
+  // 记录开始后是否处于运行态
+  const started = YP_CAFF_WASH.on;
+  // 第一次 tick：腐蚀并掷出目标词条
+  __roll = ['scorch'];
+  ypCaffWashTick();
+  // 记录第一次 tick 后的状态
+  const midAbyss = !!it.abyss;
+  const midMsg = YP_CAFF_WASH.msg;
+  // 第二次 tick：命中目标词条并自动锁定
+  ypCaffWashTick();
+  // 返回结果
+  return { started, midAbyss, midMsg, msg: YP_CAFF_WASH.msg, n: YP_CAFF_WASH.n, caff: it.abyss && it.abyss.caff, cor: it.abyss && it.abyss.cor, locks: ypCaffLocks(it), on: YP_CAFF_WASH.on };
+})()`, ctx);
+check(result.started, '未滴落装备点开始洗练会进入运行态');
+check(result.cor === 1 && result.caff.includes('scorch'), '未滴落装备洗练后写入腐化词条：' + (result.caff || []).join(','));
+check(result.locks.includes('scorch') && !result.on, '未滴落装备洗中目标后自动锁定并停止');
+
+// 场景十三：只设一个目标词条并洗中时，自动锁定该词条
+result = vm.runInContext(`(() => {
+  resetItems();
+  // 已蚀刻装备，当前无词条
+  const it = makeItem('w13', []);
+  it.abyss.cor = 0;
+  S.equip.weapon = it;
+  // 恢复 smithItem 选中当前装备
+  globalThis.smithItem = () => S.equip.weapon;
+  // 让洗练逐步推进：第一次掷出目标词条
+  __roll = ['scorch'];
+  // 直接驱动单步洗练逻辑，避免依赖定时器
+  YP_CAFF_PICK = ['scorch'];
+  // 设置运行态签名
+  YP_CAFF_WASH = { on: true, n: 0, msg: '', timer: 0, id: it.id, sig: '', same: 0 };
+  // 跑第一次 tick：执行腐蚀，掷出目标词条
+  ypCaffWashTick();
+  // 跑第二次 tick：命中检测并自动锁定
+  ypCaffWashTick();
+  // 返回词条与锁
+  return { caff: it.abyss.caff, locks: ypCaffLocks(it), on: YP_CAFF_WASH.on };
+})()`, ctx);
+check(result.caff.includes('scorch'), '洗中目标词条后词条生效：' + (result.caff || []).join(','));
+check(result.locks.includes('scorch'), '只洗出单个目标词条时自动锁定');
+check(!result.on, '命中后停止洗练');
+
+// 场景十四：设两条目标词条，只洗出其中一条时先自动锁住这条，继续洗到第二条再停止
+result = vm.runInContext(`(() => {
+  resetItems();
+  // 已蚀刻装备，当前无词条
+  const it = makeItem('w14', []);
+  it.abyss.cor = 0;
+  S.equip.weapon = it;
+  // 恢复 smithItem 选中当前装备
+  globalThis.smithItem = () => S.equip.weapon;
+  // 两条目标词条
+  YP_CAFF_PICK = ['scorch', 'rust'];
+  // 先装好腐化包装，锁才能在重掷后合并回词条（对应真实启动时的 ypCaffEnsureWrapped）
+  ypCaffEnsureWrapped();
+  // 先掷出第一条目标词条
+  __roll = ['scorch'];
+  // 设置运行态签名
+  YP_CAFF_WASH = { on: true, n: 0, msg: '', timer: 0, id: it.id, sig: '', same: 0 };
+  // 第一次 tick：掷出 scorch
+  ypCaffWashTick();
+  // 第二次 tick：检测到 scorch 命中，自动锁定并继续洗；本次仍先掷 scorch
+  __roll = ['scorch'];
+  ypCaffWashTick();
+  // 记录部分命中后的锁
+  const midLocks = ypCaffLocks(it).slice();
+  // 再掷出第二条目标词条（锁机制会保留 scorch）
+  __roll = ['rust'];
+  // 第三次 tick：命中检测时仍只有 scorch，继续洗并腐蚀出 rust，锁合并保留 scorch
+  ypCaffWashTick();
+  // 第四次 tick：检测到 scorch+rust 全部命中，停止
+  ypCaffWashTick();
+  // 返回结果
+  return { caff: it.abyss.caff, midLocks, locks: ypCaffLocks(it), on: YP_CAFF_WASH.on };
+})()`, ctx);
+check(result.midLocks.includes('scorch'), '只洗出两条目标中的一条时先自动锁住它');
+check(!result.on, '两条目标全部命中后停止洗练');
+check(result.locks.includes('scorch') && result.locks.includes('rust'), '全部目标词条都进入锁定配置：' + (result.locks || []).join(','));
 
 // 汇总结果
 if (failures) {

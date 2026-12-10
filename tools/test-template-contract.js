@@ -64,7 +64,7 @@ const expectedEvents = [
   'close', 'refresh', 'go', 'mode', 'base', 'basepick', 'favpick', 'favpickone',
   'picktoggle', 'picksub', 'pickclose', 'pickpin', 'targetdel', 'pastego',
   'pause', 'stop', 'mini', 'selfopen', 'selfundo', 'selfapply', 'selfdown',
-  'mifarmstart', 'mifarmone', 'mifarmstop', 'qualitykeep', 'qualitycore', 'qualityhide', 'gradnext', 'gradresume', 'gradstop',
+  'mifarmstart', 'mifarmone', 'mifarmstop', 'qualitykeep', 'qualitycore', 'gradnext', 'gradresume', 'gradstop',
   'ultrastart', 'ultrastop', 'riftfloor', 'riftmaxfloor', 'tuosel', 'tuo', 'expfuse', 'expbook',
   'miopen', 'miclose', 'mihelp',
 ];
@@ -94,7 +94,7 @@ check(!/ypRiftBox\(\)|ypDropInfoBox\(\)|ypUltraBox\(\)/.test(planHtml), '方案�
 const miModalMatch = allHtml.match(/@template ypMiModal-1([\s\S]*?)@endtemplate ypMiModal-1/);
 check(!!miModalMatch && /ypRiftBox\(\)/.test(miModalMatch[1]) && /ypDropInfoBox\(\)/.test(miModalMatch[1]) && /ypUltraBox\(\)/.test(miModalMatch[1]), '秘境选层、掉落说明和终焉循环都位于凑秘技弹窗');
 check(/\.yp-mi-modal\{display:flex;flex-direction:column/.test(uiCss) && /\.yp-mi-body\{display:flex;[^}]*flex-direction:column/.test(uiCss) && /\.yp-mi-section\{display:flex;flex-direction:column/.test(uiCss), '凑秘技弹窗与三个配置分区使用纵向布局');
-check(/data-yp="qualitycore"/.test(allHtml) && /data-yp="qualityhide"/.test(allHtml) && /isHidden \? '恢复显示' : '移出列表'/.test(allHtml), '本批产物支持设为主灵、移出列表和恢复显示');
+check(/data-yp="qualitycore"/.test(allHtml) && /下批次继续/.test(allHtml) && /type="checkbox"/.test(allHtml), '本批产物提供下批次继续勾选框');
 // 第 0 步不展示尚未培养的当前底子；合成区和保护规则必须上下排列，底子卡使用纵向文本布局
 check(!/class="quality-now"/.test(allHtml) && !/\.quality-now\{/.test(uiCss), '提质页移除多余当前底子卡');
 check(/\.quality-grid\{display:flex;flex-direction:column/.test(uiCss), '批量合成与保护规则纵向排列');

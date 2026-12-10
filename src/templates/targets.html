@@ -45,7 +45,7 @@
 <button class="basecard${cur ? ' on' : ''}${rating.ok ? ' ok' : ' bad'}" data-yp="favpickone" data-v="${ypEsc(s.id)}" title="${ypEsc(reason)}">
       <span class="basecard-head">
         <span class="basecard-title"><b class="basecard-name">${ypEsc(yaoName(s))}</b><small>${ypEsc(ypKind(s.kind))} · ${(s.sk || []).length} 条</small></span>
-        <span class="basecard-tags">${isNew ? '<i class="basetag new">本批新产</i>' : ''}${isSeed ? '<i class="basetag new">当前主灵</i>' : ''}${isHidden ? '<i class="basetag">已移出列表</i>' : ''}${s.keep ? '<i class="basetag">已收藏</i>' : ''}${s.lock ? '<i class="basetag">画押</i>' : ''}<i class="basetag ${rating.ok ? 'good' : 'warn'}">${tag}</i></span>
+        <span class="basecard-tags">${isNew ? '<i class="basetag new">本批新产</i>' : ''}${showSeedTag ? '<i class="basetag seed">本批主灵</i>' : ''}${s.keep ? '<i class="basetag">已收藏</i>' : ''}${s.lock ? '<i class="basetag">画押</i>' : ''}<i class="basetag ${rating.ok ? 'good' : 'warn'}">${tag}</i></span>
       </span>
       <span class="basecard-stats">
         <span class="stat grow"><small>成长</small><b>${g.toFixed(3)}</b></span>
@@ -53,12 +53,11 @@
         <span class="stat"><small>御</small><b>${Math.round(Number(apt[1]) || 0)}</b></span>
         <span class="stat"><small>灵</small><b>${Math.round(Number(apt[2]) || 0)}</b></span>
       </span>
-      <span class="basecard-foot"><span>${ypEsc(progress)} · ${ypEsc(junk)}</span><em>${cur ? '已选好' : action}</em></span>
+      <span class="basecard-foot"><span>${ypEsc(progress)} · ${ypEsc(junk)}</span><em>${cur ? '当前底子' : action}</em></span>
     </button>
-    ${canManualKeep || canSetCore || canHideOutput ? `<span class="basecard-tools">
+    ${canManualKeep || canSetCore ? `<span class="basecard-tools">
       ${canManualKeep ? `<button class="btn tiny" data-yp="qualitykeep" data-v="${ypEsc(s.id)}" title="${s.keep ? '这只已经收藏' : '只收藏这只；模组不会在合成成功时自动收藏'}">${s.keep ? '已收藏' : '收藏'}</button>` : ''}
-      ${canSetCore ? `<button class="btn tiny" data-yp="qualitycore" data-v="${ypEsc(s.id)}" title="${isSeed ? '从并行主灵中移出；不会删除妖灵，执行计数会重置' : '加入并行主灵；最多与「并行主灵」数量一致'}">${coreText}</button>` : ''}
-      ${canHideOutput ? `<button class="btn tiny" data-yp="qualityhide" data-v="${ypEsc(s.id)}" title="${isHidden ? '恢复显示到第 0 步本批候选；不会删除妖灵或解除材料保护' : '只从本批列表移除，不删除妖灵；它仍不会被后续轮次自动消耗'}">${isHidden ? '恢复显示' : '移出列表'}</button>` : ''}
+      ${canSetCore ? `<label class="corechk" title="${isSeed ? '取消勾选后移出并行主灵；妖灵仍在壶中，执行计数会重置' : '勾选后加入并行主灵，下批次继续用它作为主灵；最多与「并行主灵」数量一致'}"><input type="checkbox" data-yp="qualitycore" data-v="${ypEsc(s.id)}"${isSeed ? ' checked' : ''}><em>下批次继续</em></label>` : ''}
     </span>` : ''}
 </div>
 <!-- @endtemplate rows-1 -->
@@ -138,10 +137,10 @@ ${lead}「${ypEsc(yaoName(best.s))}」${favTag}：已带 <b>${best.hit}</b>/${be
   </div>
 <!-- @endtemplate ypFavPickerHtml-1 -->
 
-<!-- @template ypQualityPage-1 -->
+<!-- @template ypTargetPage-1 -->
 <div class="quality-page">
     <section class="quality-hero">
-      <div class="quality-hero-copy"><span class="eyebrow">第 0 步 · 先设目标，再提质选底子</span><h2>先定要凑的装备词条，再培养一只干净的高数值底子</h2><p>先在下块勾选目标词条（或粘贴装备文本导入）；目标决定提质时优先保留哪些技能、副灵怎么挑。之后按成长 / 资质选主灵，每轮带两只目标来源合适的副灵合成，新产物继续作为主灵。无法指定顶掉哪一条杂技能，也不承诺每次必定替换成功。</p></div>
+      <div class="quality-hero-copy"><span class="eyebrow">第 0 步 · 选好目标词条</span><h2>先定要凑的装备词条</h2><p>先在本页勾选目标词条（或粘贴装备文本导入）；目标决定下一步提质时优先保留哪些技能、副灵怎么挑。</p></div>
     </section>
     <section class="quality-targets">
       <div class="quality-section-head"><div><h3>设置目标词条</h3><p>目标越明确，提质选副灵越准；没有目标时只按技能干净程度和成长 / 资质选底子。</p></div></div>
@@ -205,6 +204,14 @@ ${lead}「${ypEsc(yaoName(best.s))}」${favTag}：已带 <b>${best.hit}</b>/${be
         </div>
       </div>
     </section>
+  </div>
+<!-- @endtemplate ypTargetPage-1 -->
+
+<!-- @template ypQualityPage-1 -->
+<div class="quality-page">
+    <section class="quality-hero">
+      <div class="quality-hero-copy"><span class="eyebrow">第 1 步 · 提质选底子</span><h2>培养一只干净的高数值底子</h2><p>按成长 / 资质选主灵，每轮带两只目标来源合适的副灵合成，新产物继续作为主灵。无法指定顶掉哪一条杂技能，也不承诺每次必定替换成功。</p></div>
+    </section>
     <section class="quality-grid">
       <div class="quality-card">
         <div class="quality-card-head"><h3>批量定向合成</h3><span class="status ${q.on ? 'run' : ''}">${q.on ? '执行中' : ypEsc(q.stop || '未运行')}</span></div>
@@ -222,9 +229,9 @@ ${lead}「${ypEsc(yaoName(best.s))}」${favTag}：已带 <b>${best.hit}</b>/${be
           ${q.on ? '<button class="btn danger" data-yp="qualitystop">停止并保留产物</button>' : ''}
           ${canRestart && !q.on ? '<button class="btn" data-yp="qualityagain">重置计数，再来一批</button>' : ''}
           <button class="btn" data-yp="favpick">从全壶选底</button>
-          <button class="btn" data-yp="go" data-v="1">不用提质，直接下一步 →</button>
+          <button class="btn" data-yp="go" data-v="2">不用提质，直接下一步 →</button>
         </div>
-        <div class="hint">并行主灵各自独立成链：每只按「优先方向」选最高成长 / 资质作为核心，两次副灵先看目标来源，再看杂秘技 / 杂灵技数量；各跑设定的轮数，一次可产出多只底子。每轮的新产物只作为该行下一轮主灵，不会自动收藏；只有点产物卡上的「收藏这只」才会收藏；候选卡上的「设为主灵 / 移出主灵」可手动调整并行主灵。缺副灵 / 魂玉 / 金币、接口失败或手动停止后不会开下一轮，离开本页或关闭面板也会停止。</div>
+        <div class="hint">并行主灵各自独立成链：每只按「优先方向」选最高成长 / 资质作为核心，两次副灵先看目标来源，再看杂秘技 / 杂灵技数量；各跑设定的轮数，一次可产出多只底子。每轮的新产物只作为该行下一轮主灵，不会自动收藏；只有点产物卡上的「收藏」才会收藏；候选卡上的「下批次继续」勾选框可手动调整下一批主灵。缺副灵 / 魂玉 / 金币、接口失败或手动停止后不会开下一轮，离开本页或关闭面板也会停止。</div>
       </div>
       <aside class="quality-card protect-card">
         <details data-yp="protecttoggle">
@@ -235,16 +242,16 @@ ${lead}「${ypEsc(yaoName(best.s))}」${favTag}：已带 <b>${best.hit}</b>/${be
           <li><b>主灵只看成长 / 资质：</b>每行按所选方向锁定数值最高的一只，并行数由上方下拉决定；技能目标优先用于挑选两只副灵，不让低数值对象因为命中多而抢走主灵位置。</li>
           <li>每组只自动继承三只共有的目标，其余从已有来源中最多手选 3 条；鸣不参与普通合成手选，仍需后续夺魂。</li>
           <li>每行新产物继续作为该行下一轮主灵；历史产物和已消耗副灵仍受本批保护，不会重复作为副灵。重置计数后会清除本批保护，旧产物可重新作为主灵。</li>
-          <li><b>不会自动收藏产物：</b>只在本批候选中保护。你点击「收藏这只」后才写入游戏收藏；一旦收藏，后续也不会自动消耗它。</li>
+          <li><b>不会自动收藏产物：</b>只在本批候选中保护。你点击「收藏」后才写入游戏收藏；一旦收藏，后续也不会自动消耗它。</li>
           <li>沿用当前种族 / 五行筛选；目标成品种族不会阻止你选择异族毕业底子。</li>
           <li>成长取三只最大值，因此这一步能集中高成长，却不能凭空突破材料最高成长。</li>
           </ul>
         </details>
-        ${plan.seed.length ? `<div class="seedbox"><small>当前主灵（下一轮继续培养）</small>${plan.seed.map(s => `<b>${ypEsc(yaoName(s))} · 秘技 ${ypQualityMiCount(s)} 条 · 成长 ${(Number(s.g) || 0).toFixed(3)}</b>`).join('')}</div>` : '<div class="hint">可用妖灵达到 3 只后，会按成长 / 资质选出主灵，其余作为副灵。</div>'}
+        ${plan.seed.length ? '' : '<div class="hint">可用妖灵达到 3 只后，会按成长 / 资质选出主灵，其余作为副灵；主灵直接在下方候选列表里带「当前主灵」标记高亮显示。</div>'}
       </aside>
     </section>
     <section class="quality-outputs">
-      <div class="quality-section-head"><div><h3>本批候选（${candidateRows.length}）</h3><p>包含当前主灵和历史产物；点卡片只选用，「收藏这只」需手动点击。选好底子后点底部「下一步」。</p></div><label class="basesort"><span>排序</span><select data-yp="qualitysort"><option value="grad"${q.sort === 'grad' ? ' selected' : ''}>毕业 / 命中优先</option><option value="growth"${q.sort === 'growth' ? ' selected' : ''}>成长从高到低</option><option value="apt"${q.sort === 'apt' ? ' selected' : ''}>资质总和从高到低</option><option value="hit"${q.sort === 'hit' ? ' selected' : ''}>有效命中优先</option></select></label><button class="btn" data-yp="favpick">比较全壶候选</button></div>
+      <div class="quality-section-head"><div><h3>主灵与候选底子（${cleanRows.length}）</h3><p>这张列表兼作「下一批主灵」和「可选的毕业底子」：金色描边 = 当前选中的底子；「本批主灵」标签 = 下一轮会继续培养的妖灵（可勾选「下批次继续」调整）。点卡片即选它作为毕业底子，「收藏」需手动点击。</p></div><label class="basesort"><span>排序</span><select data-yp="qualitysort"><option value="grad"${q.sort === 'grad' ? ' selected' : ''}>毕业 / 命中优先</option><option value="growth"${q.sort === 'growth' ? ' selected' : ''}>成长从高到低</option><option value="apt"${q.sort === 'apt' ? ' selected' : ''}>资质总和从高到低</option><option value="hit"${q.sort === 'hit' ? ' selected' : ''}>有效命中优先</option></select></label><button class="btn" data-yp="favpick">比较全壶候选</button></div>
       ${outputCards ? `<div class="basecard-list">${outputCards}</div>` : '<div class="quality-empty wide">还没有本批产物。可先开始一组，或从全壶已有底子中选择。</div>'}
     </section>
   </div>
@@ -403,10 +410,6 @@ ${lead}「${ypEsc(yaoName(best.s))}」${favTag}：已带 <b>${best.hit}</b>/${be
 <!-- @template tgtGroup-2 -->
 <div class="tgtgroup"><div class="tgthead"><span>特殊</span><b class="n">${selSpecial.length}</b></div><div class="chipwrap">${specialChips}</div></div>
 <!-- @endtemplate tgtGroup-2 -->
-
-<!-- @template ypStepTarget-1 -->
-<div class="box"><div class="t">目标已在第 0 步设置</div><div class="d">目标词条与提质共用「第 0 步 · 目标 · 提质」页面，点下方按钮回到第 0 步查看或修改。</div><div class="row"><button class="btn pri" data-yp="go" data-v="0">回到第 0 步</button></div></div>
-<!-- @endtemplate ypStepTarget-1 -->
 
 <!-- @template ypTargetChip-1 -->
 <span class="chip tgt${miss}" data-tip="${ypEsc(tip)}" title="${ypEsc(tip)}">

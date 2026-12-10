@@ -41,7 +41,7 @@ const REVIEW_TEST = path.join(ROOT, 'tools', 'test-review-regressions.js');
 const FLOW_TEST = path.join(ROOT, 'tools', 'test-user-flow.js');
 // 成长 / 资质成品门槛与毕业拦截
 const QUALITY_TEST = path.join(ROOT, 'tools', 'test-quality-gate.js');
-// 第 0 步批量提质、产物保护与竖向选底交互
+// 第 1 步批量提质、产物保护与竖向选底交互
 const WORKSHOP_TEST = path.join(ROOT, 'tools', 'test-quality-workshop.js');
 // 深渊腐化词条锁、护肝替换兼容与读档恢复
 const CAFF_TEST = path.join(ROOT, 'tools', 'test-caff-lock.js');
@@ -55,6 +55,7 @@ const RUNTIME_GLOBALS = new Set([
   // 浏览器 / JS 内置
   'document', 'window', 'localStorage', 'console', 'setTimeout', 'clearTimeout',
   'setInterval', 'clearInterval', 'requestAnimationFrame', 'navigator', 'location',
+  'getComputedStyle',
   'Date', 'Math', 'JSON', 'Object', 'Array', 'String', 'Number', 'Boolean',
   'RegExp', 'Error', 'Map', 'Set', 'WeakSet', 'Promise', 'parseInt', 'parseFloat', 'isNaN',
   'isFinite', 'encodeURIComponent', 'decodeURIComponent', 'globalThis', 'undefined', 'Infinity',

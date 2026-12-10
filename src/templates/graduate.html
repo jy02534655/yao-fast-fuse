@@ -50,7 +50,7 @@
     ${odds.rows.length ? `<div class="hint"${odds.all < .9 ? ' style="color:#f0d070"' : ''}>当前剩余鸣的夺魂整体成功率约 ${Math.round(odds.all * 100)}%：${odds.rows.map(x => `${ypEsc(ypKn(x.k))} ${Math.round(x.ok * 100)}%（${x.n} 只）`).join(' · ')}。资源目标：剩余鸣整体 ≥90%。${soulMissing.length ? '<button class="btn" data-yp="miresource">继续凑资源</button>' : '<span style="color:#8fd6a4">魂资源已足，无需继续刷；点底部下一步执行。</span>'}</div>` : `<div class="hint" style="color:#8fd6a4">目标鸣均已在底子上，无需再准备夺魂魂。</div>`}
     ${plan.foreignMi.length ? `<div class="hint" style="color:#f0d070">未选旧秘技仍会占格：${plan.foreignMi.map(ypKn).join('、')}；夺魂不会顶替它们</div>` : ''}
     ${soft.map(row).join('')}
-    <div class="hint">${YP.grad.paused ? '毕业当前已暂停：到「2 过程」页点「继续毕业」；若停在入器前，先准备白装宿主再继续。' : '点底部「下一步：执行」开始；按顺序自动跑，可随时停止'}</div>
+    <div class="hint">${YP.grad.paused ? '毕业当前已暂停：到「3 过程」页点「继续毕业」；若停在入器前，先准备白装宿主再继续。' : '点底部「下一步：执行」开始；按顺序自动跑，可随时停止'}</div>
   </div>
 <!-- @endtemplate ypGradBox-2 -->
 
@@ -71,7 +71,7 @@
       ${(G.on || G.paused) ? `<button class="btn danger" data-yp="gradstop">停止毕业</button>` : ''}
       ${G.paused ? `<button class="btn pri" data-yp="gradresume">继续毕业</button>` : ''}
       ${G.paused && G.phase === 'imbue' ? `<button class="btn" data-yp="gradequip">打开装备 / 背包</button>` : ''}
-      ${(G.phase === 'done' && G.result) ? `<button class="btn" data-yp="go" data-v="3">看汇总</button>` : ''}
+      ${(G.phase === 'done' && G.result) ? `<button class="btn" data-yp="go" data-v="4">看汇总</button>` : ''}
     </div>
   </div>
 <!-- @endtemplate ypGradProgressBox-1 -->

@@ -78,7 +78,8 @@
 <!-- @template ypStepPlan-1 -->
 <div class="grid"><div>
       <div class="box warn"><div class="t">先选目标，再选底子</div><div class="d">目标会决定哪些底子干净、容量足够；当前不会自动选择收藏或半成品。${recN ? `找到 ${recN} 只可直接毕业的候选。` : '暂时没有无需先处理杂词条且容量足够的候选。'}</div>
-      <div class="addrow"><button class="btn pri" data-yp="favpick">查看可毕业候选</button><button class="btn" data-yp="go" data-v="1">返回调整目标</button></div></div>
+      <div class="addrow"><button class="btn pri" data-yp="favpick">查看可毕业候选</button><button class="btn" data-yp="go" data-v="0">返回调整目标</button></div></div>
+      ${ypMiBox()}
     </div><div id="yp-base-block"><h3>选择底子</h3>
       <div class="row" id="ypfix-base"><span class="nm">底子</span><select data-yp="base" style="flex:1"><option value="">请先选择底子（不会自动选择）</option>${baseOpt}</select>
       <button class="btn" data-yp="favpick">从收藏 / 推荐中选择</button></div>
@@ -221,7 +222,7 @@ ${grad}<div class="grid">
     <div class="kv"><span>期望魂玉 / 金币</span><b>${d.p > 0 ? ypNum(d.need * d.cost.jade) + ' / ' + ypNum(d.need * d.cost.gold) : '—'}</b></div>
     <div class="kv"><span>目标 / 底子 / 材料</span><b>${ypT().length} 条 · ${d.base ? ypEsc(yaoName(d.base)) : '—'} · ${d.mats}</b></div>
     <div class="hint">安全阀${gd.on ? '已开' : '已关'}<span class="help" data-tip="魂玉 ≥ ${gd.jade}、金币 ≥ ${gd.gold}${gd.cinnabar ? `、朱砂 ≥ ${gd.cinnabar}` : ''}、连续 ${gd.stall} 次无进展就停。">?</span></div>
-    ${YP.grad && YP.grad.on ? '<div class="hint">要改目标或方案，点「0 目标 · 提质」「1 方案」回去；执行会在后台继续，过程页只是停止刷新。只有点「停止」才结束本轮。</div>' : ''}
+    ${YP.grad && YP.grad.on ? '<div class="hint">要改目标或方案，点「0 目标 / 1 提质」「2 方案」回去；执行会在后台继续，过程页只是停止刷新。只有点「停止」才结束本轮。</div>' : ''}
     <div class="hint">池 ${pool.size} 条；保留条数 ≈ round(池 × 0.4435)，上限 ${capNow} 条。</div>
   </div>
 </div>

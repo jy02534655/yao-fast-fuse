@@ -179,17 +179,19 @@ function ypMiData() {
       // 来源
       const info = ypMiMingInfo(k);
       // 路线默认手动
-      how = '只能手动（王庭 / 誓约等）；点右侧查看具体说明';
+      how = '只能手动（誓约等）；点右侧查看具体说明';
       // 神兽
       if (info && info.src === 'myth' && typeof MYTH !== 'undefined' && MYTH && MYTH[info.key]) how = `秘境 ${ypMythFloorOf(info.key)} 层起（8%/次，12 次保底）`;
       // 终焉
       else if (info && info.src === 'ultra') how = '终焉对应首领（25%/次，4 次保底）';
       // 饕餮
       else if (info && info.src === 'core') how = '幽冥森罗殿饕餮（50%/次，5 次保底）';
+      // 王庭
+      else if (info && info.src === 'court') how = '王庭对应首领单人挑战（20%/次，5 次保底）';
       // 已写入时不再要求备魂；否则显示实际魂数与缺口
       state = written ? '已写入底子' : `可用魂 ${have}/${need}${short ? ` · 还差 ${short} 只` : ' · 已达准备量'}`;
       // 是否可自动刷取以总计划的真实来源分桶为准；来源表缺失时仍显示手动状态
-      canFarm = !written && p.myth.concat(p.ultra, p.core).some(it => it.k === k);
+      canFarm = !written && p.myth.concat(p.ultra, p.core, p.court).some(it => it.k === k);
     } else {
       // 每条目标单独计算残页缺口，诀会拆成诀页和术页
       const ownShort = ypPageShort([k]);

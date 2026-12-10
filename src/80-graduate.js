@@ -382,7 +382,7 @@ function ypGradReady(base0) {
   // 没有底子：后面的检查都没意义
   if (!base) {
     // 加入卡点
-    add({ id: 'base', phase: 'ling', hard: true, title: '没有可当主灵的底子', detail: '在「0 目标 · 提质」里选一只普通妖灵当底子（魂不能当主灵）' });
+    add({ id: 'base', phase: 'ling', hard: true, title: '没有可当主灵的底子', detail: '在「1 提质」里选一只普通妖灵当底子（魂不能当主灵）' });
     // 返回
     return { base: null, plan, P, items, hard: true, soft: false, hostOk: false, jadeOk: false, jadeNeed: 10, odds: { rows: [], all: 1 }, bud: null, askKey: '' };
   }
@@ -401,7 +401,7 @@ function ypGradReady(base0) {
   // 任何未选灵技都可能成为最终成品里的杂词条；一键毕业不做随机洗词条，要求开跑前处理干净
   if (plan.foreignLing.length) add({ id: 'foreignling', phase: 'ling', hard: true, title: `底子有 ${plan.foreignLing.length} 条未选灵技：${plan.foreignLing.map(ypKn).join('、')}`, detail: '后续升级不会删除它们，批命顶掉哪条也是随机的。请换一只只带目标灵技的底子；若这些词条确实要保留，就把它们加入目标', keys: plan.foreignLing });
   // 目标里没有基础灵技时，不强制补满 12 条；只有完全没有目标才拦截
-  if (!plan.ling.length && !plan.qi && !plan.mings.length && !plan.unsupported.length) add({ id: 'ling0', phase: 'ling', hard: true, title: '没有可执行的目标', detail: '去「0 目标 · 提质」勾选要写的灵技、契或鸣' });
+  if (!plan.ling.length && !plan.qi && !plan.mings.length && !plan.unsupported.length) add({ id: 'ling0', phase: 'ling', hard: true, title: '没有可执行的目标', detail: '去「0 目标」勾选要写的灵技、契或鸣' });
   // 品质不会被写词条 / 升高级 / 夺魂改变：开跑前直接拦截，避免投入资源后才发现不能入器
   const qualityMissing = ypQualityMissing(base);
   if (qualityMissing.length) add({ id: 'quality', phase: 'imbue', hard: true, title: `当前底子品质未达成品要求：${ypQualityText(base)}`, detail: '批命、升高级、夺魂和入器都不会提高成长 / 资质。请换一只达标的底子，或先通过普通炼妖 / 三只定向合成提升品质，再重新启动毕业。资质检查所有已填下限的维度；成长需勾选“成品达标才收尾 / 入器”', key: 'quality' });
@@ -860,7 +860,7 @@ function ypUltraTick() {
   // 没在跑
   if (!U.on) { ypUltraFloat(); return; }
   // 面板开着且停在方案页时顺便刷状态（节流重画，保住滚动位置）
-  if (YP.open && YP.step === 1 && !YP.tuoMode) ypRenderSoon();
+  if (YP.open && YP.step === 2 && !YP.tuoMode) ypRenderSoon();
   // 清旧定时器
   if (U.timer) { clearTimeout(U.timer); U.timer = 0; }
   // 排下一拍
@@ -1489,9 +1489,9 @@ function ypGradFinish(reason) {
   // 正常完成给个音效
   if (!reason && typeof sfx === 'function') sfx('legend');
   // 进结果页
-  YP.step = 3;
+  YP.step = 4;
   // 记到过的最远步骤
-  YP.reached = 3;
+  YP.reached = 4;
   // 壶内容变了
   ypPotDirty();
   // 重画
@@ -1849,7 +1849,7 @@ function ypGradTick() {
   // 不在跑
   if (!G.on) return;
   // 不在过程页（拓印模式 / 其他页 / 面板关掉）就暂停，避免不可见地继续消耗
-  if (!YP.open || YP.step !== 2 || YP.tuoMode) { ypGradPause('离开过程页'); return; }
+  if (!YP.open || YP.step !== 3 || YP.tuoMode) { ypGradPause('离开过程页'); return; }
   // 本拍令牌
   const tok = G.tok;
   // 每拍都检查同 id 妖灵的词条 / 画押等字段，不能只在手动刷新时发现最后一条已写入
@@ -1971,9 +1971,9 @@ function ypGradStart() {
   // 记底子
   YP.baseId = base.id;
   // 切到过程页
-  YP.step = 2;
+  YP.step = 3;
   // 记到过的最远步骤
-  if (YP.reached < 2) YP.reached = 2;
+  if (YP.reached < 3) YP.reached = 3;
   // 说明
   YP.note = `一键毕业开始：${G.ling.length} 灵技 + ${G.qi ? 1 : 0} 契 + ${G.mings.length} 鸣`
     + (ultraParallel ? '；终焉循环仍在后台跑，两个进度独立' : '');
@@ -2074,7 +2074,7 @@ function ypReset() {
   // 悬浮关掉
   YP.mini = false;
   // 回配置页
-  YP.step = 1;
+  YP.step = 2;
   // 重画
   ypRender();
 }
@@ -2092,12 +2092,12 @@ function ypRedo() {
   YP.targets = keepT; YP.loSet = keepLo; YP.hiSet = keepHi;
   // 还原底子 / 宿主 / 材料 / 方案
   YP.baseId = keepBase; YP.hostId = keepHost; YP.mateId = keepMate; YP.plans = keepPlans;
-  // 步骤标记回到最初
-  YP.reached = 1;
+  // 步骤标记回到最初（方案前的配置视为已到过）
+  YP.reached = 2;
   // 清缓存
   YP.mc = null; YP.mcKey = '';
   // 直接进执行页
-  YP.step = 2;
+  YP.step = 3;
   // 重画
   ypRender();
   // 立即开始（安全阀、预算、目标达成停止条件都保留）

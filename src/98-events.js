@@ -9,8 +9,8 @@ function ypTargetChanged() {
   ypGradCancelForConfig();
   // 目标 / 底子改变后，上一轮毕业汇总不再代表当前方案；保留快照但移出结果页
   ypGradInvalidateResult();
-  // 第 2/3 步的绿色 done 标记清掉
-  YP.reached = 1;
+  // 第 3/4 步的绿色 done 标记清掉（方案仍算配置过）
+  YP.reached = 2;
   // 方案页顶部提示「目标已改，方案已重算」
   YP.replan = true;
   // 清掉已不在目标里的档位标记
@@ -90,7 +90,7 @@ function ypBackToConfig() {
   YP.note = ''; YP.noteKind = '';
   // 悬浮关掉
   YP.mini = false;
-  // 回提质页：重新配置先设目标、再选底子
+  // 回目标页：重新配置先设目标，再去 1 提质选底子
   YP.step = 0;
 }
 // 方案名
@@ -429,18 +429,18 @@ function ypClickTarget(act, v, el) {
     }
     // 切换步骤（不重置状态，回退只看不丢）
     case 'go': {
-      // 第 0 步是可跳过的提质页；只有空值 / 非数字才回退到目标页，不能用 || 把合法的 0 吃掉
+      // 第 0 步是目标页；只有空值 / 非数字才回退到目标页，不能用 || 把合法的 0 吃掉
       const parsedStep = v === null || v === undefined || v === '' ? null : Number(v);
-      // 限制在 0–3 步；缺失或非法编号回退到提质页
-      const n = Math.max(0, Math.min(3, Number.isFinite(parsedStep) ? parsedStep : 0));
-      // 离开第 0 步前停止批量合成，避免后台继续消耗材料
-      if (YP.quality.on && (n !== 0 || YP.tuoMode)) ypQualityStop('已离开提质页，批量合成停止', false);
-      // 空目标不进方案页：回到提质页先设目标（目标选择已并入第 0 步）
-      if (n >= 2 && !YP.targets.size) { YP.step = 0; YP.note = '还没有选目标：先在「0 目标 · 提质」里勾选词条，或粘贴装备文本导入'; YP.noteKind = 'warn'; ypRender(); return true; }
+      // 限制在 0–4 步；缺失或非法编号回退到目标页
+      const n = Math.max(0, Math.min(4, Number.isFinite(parsedStep) ? parsedStep : 0));
+      // 离开提质页前停止批量合成（含回目标页），避免后台继续消耗材料
+      if (YP.quality.on && (n !== 1 || YP.tuoMode)) ypQualityStop('已离开提质页，批量合成停止', false);
+      // 空目标不进过程 / 结果页：回到目标页先设目标
+      if (n >= 3 && !YP.targets.size) { YP.step = 0; YP.note = '还没有选目标：先在「0 目标」里勾选词条，或粘贴装备文本导入'; YP.noteKind = 'warn'; ypRender(); return true; }
       // 毕业尚未结束时没有可查看的毕业结果：顶部「结果」回到过程页，避免露出普通炼妖操作
-      if (n === 3 && (YP.grad.on || YP.grad.paused)) { YP.step = 2; ypRender(); return true; }
+      if (n === 4 && (YP.grad.on || YP.grad.paused)) { YP.step = 3; ypRender(); return true; }
       // 一键毕业会在离开过程页时暂停；切页时立即处理，避免等下一拍才停或用户误以为仍在后台执行
-      if (YP.grad.on && n !== 2 && !YP.tuoMode) ypGradPause('离开过程页');
+      if (YP.grad.on && n !== 3 && !YP.tuoMode) ypGradPause('离开过程页');
       // 清确认
       YP.arm = '';
       // 记到过的最远步骤
@@ -448,13 +448,13 @@ function ypClickTarget(act, v, el) {
       if (n > YP.reached) YP.reached = n;
       // 切页
       YP.step = n;
-      // 从配置回到方案：所有概率/方案都是这一帧重算的，给个明确提示
-      if (n === 2 && from !== 2) { YP.note = '方案已重算'; YP.noteKind = 'good'; ypCalcThenRender(); return true; }
+      // 从配置页回到过程页：所有概率/方案都是这一帧重算的，给个明确提示
+      if (n === 3 && from !== 3) { YP.note = '方案已重算'; YP.noteKind = 'good'; ypCalcThenRender(); return true; }
       // 重画
       ypRender();
       return true;
     }
-    // 重新配置：清掉本轮，回第一步
+    // 重新配置：清掉本轮，回目标页
     case 'reconfig': ypBackToConfig(); ypRender(); return true;
     // 单条档位：在「只认高级」和「普通即可」之间切换
     case 'tier': {
@@ -559,7 +559,7 @@ function ypClickTarget(act, v, el) {
     // 按推荐执行：只有勾上首选才继续开始
     case 'cardgo': {
       // 勾选失败（首选不可用）
-      if (!ypApplyRec()) { YP.step = 1; ypRender(); return true; }
+      if (!ypApplyRec()) { YP.step = 2; ypRender(); return true; }
       // 勾上了再开始
       ypStart();
       // 结束
@@ -592,7 +592,7 @@ function ypClickTarget(act, v, el) {
     // 不能开始：切到方案页并定位到不满足的那一项
     case 'gotofix':
       // 方案页
-      YP.step = 1;
+      YP.step = 2;
       // 原因类定位顺便展开逐条原因
       if (v === 'why') YP.why = true;
       // 重画
@@ -750,7 +750,7 @@ function ypClickPlan(act, v, el, event) {
   }
   // 玩家在收藏 / 全壶 / 本批产物卡片里明确点了某一只：这时才切换底子
   if (act === 'favpickone') return ypChooseBase(v);
-  // 第 0 步本批产物：只有玩家明确点击收藏按钮才写入收藏，合成成功不自动收藏
+  // 第 1 步本批产物：只有玩家明确点击收藏按钮才写入收藏，合成成功不自动收藏
   if (act === 'qualitykeep') {
     // 只允许收藏本批产物列表中的 id，不能借这个动作收藏任意对象
     if (!(YP.quality.outputs || []).includes(v)) return true;
@@ -766,55 +766,31 @@ function ypClickPlan(act, v, el, event) {
     ypRender();
     return true;
   }
-  // 移出 / 恢复本批显示列表：不删除游戏对象，也不解除 outputs / usedIds 的材料保护
-  if (act === 'qualityhide') {
-    // 只允许操作本批产物，不能通过伪造事件隐藏任意对象
-    if (!(YP.quality.outputs || []).includes(v)) return true;
-    // 已隐藏时再次点击就是恢复，避免误隐藏后只能重新开始一批
-    const hidden = YP.quality.hidden || (YP.quality.hidden = []);
-    const hiddenAt = hidden.indexOf(v);
-    if (hiddenAt >= 0) {
-      // 只移除显示隐藏标记，不改变任何材料保护集合
-      hidden.splice(hiddenAt, 1);
-      YP.note = '已恢复到本批候选列表';
-      YP.noteKind = 'good';
-      ypRender();
-      return true;
-    }
-    // 当前主灵不能直接隐藏，避免界面上失去下一轮核心；先设另一只为主灵即可
-    if ((YP.quality.seedIds || []).includes(v)) { YP.note = '这是当前主灵；请先把另一只设为主灵，再移除它'; YP.noteKind = 'warn'; ypRender(); return true; }
-    // 加入隐藏列表并保持幂等
-    hidden.push(v);
-    YP.note = '已从本批列表移除；妖灵仍在壶中，且不会被自动消耗。可在「比较全壶候选」中恢复显示';
-    YP.noteKind = '';
-    ypRender();
-    return true;
-  }
-  // 指定本批某只作为下一轮主灵：运行中先停止，避免替换已提交组合
+  // 勾选 / 取消「下批次继续」：加入或移出并行主灵；运行中先停止，避免替换已提交组合
   if (act === 'qualitycore') {
     // 允许本批产物或当前种子；其他 id 不接受
     const allowed = (YP.quality.outputs || []).includes(v) || (YP.quality.seedIds || []).includes(v);
     if (!allowed) return true;
     // 对象必须仍在壶里且未被收藏 / 画押 / 绑定
     const target = typeof yaoFind === 'function' ? yaoFind(v) : null;
-    if (!target) { YP.note = '这只妖灵已不在壶中，不能设为主灵'; YP.noteKind = 'bad'; ypRender(); return true; }
+    if (!target) { YP.note = '这只妖灵已不在壶中，不能下批次继续'; YP.noteKind = 'bad'; ypRender(); return true; }
     // 收藏、绑定、画押、魂仍然不能绕过；种族只认手动「限制材料种族 / 五行」，目标成品种族仅用于排序
     if (target.keep || target.bind || target.lock || ypIsSoul(target) || !ypBaseRaceOk(target)) {
-      YP.note = '这只已被收藏、绑定 / 誓约、画押、属于魂或不符合当前种族筛选，不能作为自动合成主灵';
+      YP.note = '这只已被收藏、绑定 / 誓约、画押、属于魂或不符合当前种族筛选，不能下批次继续';
       YP.noteKind = 'bad';
       ypRender();
       return true;
     }
     // 正在执行 / 暂停的毕业底子不能夺来合成，避免破坏另一项流程
     if (YP.grad && (YP.grad.on || YP.grad.paused) && YP.grad.baseId === v) {
-      YP.note = '这只仍是未结束的毕业流程底子；请先结束或继续完成毕业，再设为提质主灵';
+      YP.note = '这只仍是未结束的毕业流程底子；请先结束或继续完成毕业，再让它下批次继续';
       YP.noteKind = 'bad';
       ypRender();
       return true;
     }
     // 普通炼妖、批命或实验占用当前对象时也不允许切换
     if (YP.running || YP.bw > 0 || YP.expBusy) {
-      YP.note = '请先停止普通炼妖、批命写入或概率实验，再更换提质主灵';
+      YP.note = '请先停止普通炼妖、批命写入或概率实验，再调整下批次继续';
       YP.noteKind = 'bad';
       ypRender();
       return true;
@@ -822,10 +798,10 @@ function ypClickPlan(act, v, el, event) {
     // 记录这次操作是否真的改动当前方案底子或手动材料
     const affectsPlan = YP.baseId === v || YP.basePinnedId === v || YP.mateId === v;
     // 运行中先停止并作废旧定时器；已经提交的一局不会被撤销
-    if (YP.quality.on) ypQualityStop('已更换主灵，原连续任务停止；确认后可重新开始', false);
+    if (YP.quality.on) ypQualityStop('已调整下批次继续，原连续任务停止；确认后可重新开始', false);
     // 当前底子 / 手动材料变化时，复用统一失效逻辑，作废旧方案、毕业计划、结果和确认态
     if (affectsPlan) ypTargetChanged();
-    // 玩家显式指定本批主灵：解除它当前的方案底子 / 手动置顶 / 普通结果占用
+    // 显式指定本批主灵：解除它当前的方案底子 / 手动置顶 / 普通结果占用
     if (YP.baseId === v) YP.baseId = null;
     if (YP.basePinnedId === v) YP.basePinnedId = '';
     if (YP.result && YP.result.child && YP.result.child.id === v) YP.result = null;
@@ -833,23 +809,31 @@ function ypClickPlan(act, v, el, event) {
     if (YP.mateId === v) YP.mateId = null;
     // 已停止 / 已结束的毕业会话不再占用这只妖灵；运行或暂停中的情况已在上面拒绝
     if (YP.grad && YP.grad.baseId === v && !YP.grad.on && !YP.grad.paused) YP.grad.baseId = '';
-    // 记录点击前是否已经是并行主灵，决定加入还是移出
+    // 记录勾选前是否已经在并行主灵里，决定本次是加入还是移出
     const wasSeed = (YP.quality.seedIds || []).includes(v);
     // 并行数上限
     const cap = Math.max(1, Math.min(4, Math.floor(YP.quality.parallel) || 1));
-    // 移出只改主灵集合；加入时去重并最多保留并行数只
+    // 取消勾选只移出主灵；勾选时去重并最多保留并行数只
     YP.quality.seedIds = wasSeed
       ? (YP.quality.seedIds || []).filter(id => id !== v)
       : (YP.quality.seedIds || []).filter(id => id !== v).concat(v).slice(-cap);
+    // 取消勾选时记入排除表，自动补足主灵时不会再把它塞回来
+    if (wasSeed) {
+      // 排除表去重
+      YP.quality.excluded = (YP.quality.excluded || []).filter(id => id !== v).concat(v);
+    } else {
+      // 勾选加入时解除排除
+      YP.quality.excluded = (YP.quality.excluded || []).filter(id => id !== v);
+    }
     // 主灵集合或数量变化后执行计数按新计划重算
     YP.quality.done = 0; YP.quality.ok = 0; YP.quality.fail = 0;
-    YP.quality.hidden = (YP.quality.hidden || []).filter(id => id !== v);
+    // 目标签名失效，下一轮按新主灵重算
     YP.quality.targetSig = '';
-    // 清掉旧的二次确认，避免沿用更换核心前的启动确认
+    // 清掉旧的二次确认，避免沿用调整前的启动确认
     YP.arm = '';
     if (typeof ypArmClear === 'function') ypArmClear();
     // 明确反馈本次是加入还是移出并行主灵
-    YP.note = wasSeed ? '已从并行主灵中移出；执行计数已重置' : `已加入并行主灵（最多 ${cap} 只）；执行计数已重置`;
+    YP.note = wasSeed ? '已取消下批次继续，妖灵仍留在本批候选；执行计数已重置' : `已勾选下批次继续（最多 ${cap} 只）；执行计数已重置`;
     YP.noteKind = 'good';
     ypRender();
     return true;
@@ -898,8 +882,6 @@ function ypClickPlan(act, v, el, event) {
     YP.quality.usedIds = [];
     // 保留种子：上一批产物若仍可用，应作为新一批并行主灵继续培养
     YP.quality.seedIds = (YP.quality.seedIds || []).slice(0, Math.max(1, Math.floor(YP.quality.parallel) || 1));
-    // 隐藏列表同样失效
-    YP.quality.hidden = [];
     // 停止原因清空
     YP.quality.stop = '';
     // 清掉旧确认态
@@ -977,12 +959,12 @@ function ypClickPlan(act, v, el, event) {
     // 缺口 → 下一步动作
     case 'gapgo': {
       // 高级残页：去方案页的批命直写块
-      if (v === 'book') { YP.step = 1; YP.why = false; YP.note = '高级残页（朱批）没有兑换，只能靠精英 / 秘境 / 幽冥掉落；朱批可把已有的普通灵技升成高级，把这条降为普通也能继续写；缺的是秘技页时直接点「一键凑秘技」'; YP.noteKind = ''; ypRender(); ypScrollFix('book'); return true; }
+      if (v === 'book') { YP.step = 2; YP.why = false; YP.note = '高级残页（朱批）没有兑换，只能靠精英 / 秘境 / 幽冥掉落；朱批可把已有的普通灵技升成高级，把这条降为普通也能继续写；缺的是秘技页时直接点「一键凑秘技」'; YP.noteKind = ''; ypRender(); ypScrollFix('book'); return true; }
       // 普通残页：秘境 / 幽冥守护者必掉，也可用魂玉换
-      if (v === 'pages') { YP.step = 1; YP.why = false; YP.note = '普通残页：秘境 / 幽冥守护者每只必掉 2 张（15% 朱批），也可用魂玉换随机普通残页；只缺秘技页 / 带鸣的魂时，直接点「一键凑秘技」，不用刷普通页'; YP.noteKind = ''; ypRender(); ypScrollFix('book'); return true; }
+      if (v === 'pages') { YP.step = 2; YP.why = false; YP.note = '普通残页：秘境 / 幽冥守护者每只必掉 2 张（15% 朱批），也可用魂玉换随机普通残页；只缺秘技页 / 带鸣的魂时，直接点「一键凑秘技」，不用刷普通页'; YP.noteKind = ''; ypRender(); ypScrollFix('book'); return true; }
       // 魂玉：去方案页的宿主行
-      if (v === 'host') { YP.step = 1; YP.why = false; YP.note = '入器魂玉固定消耗 10：来源是幽冥 / 秘境通关、分解灵器；不够就先刷这些，或减少入器目标'; YP.noteKind = ''; ypRender(); ypScrollFix('host'); return true; }
-      // 材料 / 目标：回第 0 步（目标与提质同页）
+      if (v === 'host') { YP.step = 2; YP.why = false; YP.note = '入器魂玉固定消耗 10：来源是幽冥 / 秘境通关、分解灵器；不够就先刷这些，或减少入器目标'; YP.noteKind = ''; ypRender(); ypScrollFix('host'); return true; }
+      // 材料 / 目标：回第 0 步（目标页）
       YP.step = 0;
       YP.note = '按缺口调整目标，或去壶里补材料'; YP.noteKind = '';
       ypRender();
@@ -1026,7 +1008,7 @@ function ypClickRun(act, v, el) {
         // 后续目标变化也不能偷偷换成其他底子
         YP.basePinnedId = pick.id;
         // 回过程页
-        YP.step = 2; YP.why = false;
+        YP.step = 3; YP.why = false;
         // 提示
         YP.note = `续跑：接着用当前选中的「${yaoName(pick)}」，已带 ${hit}/${T.length} 条`;
         // 颜色
@@ -1064,7 +1046,7 @@ function ypClickRun(act, v, el) {
       // 记录为手动指定，避免被当成自动候选
       YP.basePinnedId = r.rec.baseId;
       // 回过程页并开跑
-      YP.step = 2; YP.why = false;
+      YP.step = 3; YP.why = false;
       YP.note = `续跑：当前已带 ${r.hit}/${r.total} 条`; YP.noteKind = 'good';
       ypStart();
       return true;
@@ -1117,7 +1099,7 @@ function ypClickRun(act, v, el) {
     case 'cont': ypContinue(); return true;
     // 清空
     case 'reset': ypReset(); return true;
-    // 再来一轮：回到第一步重新配置（不是直接复用旧底子开跑）
+    // 再来一轮：保留目标与底子，重置状态后重新开跑（不是沿用旧结果）
     case 'redo': ypRedo(); return true;
     // 收藏
     case 'keep': if (YP.result) { ypKeep(yaoFind(YP.result.child.id)); YP.note = '已收藏'; YP.noteKind = 'good'; ypRender(); } return true;
@@ -1184,7 +1166,7 @@ function ypClickGrad(act, v, el) {
     // 方案页「下一步：执行」：直接启动一键毕业（条件不足时按钮已禁用）
     case 'gradnext': {
       // 已在跑 / 暂停：只回过程页
-      if (YP.grad.on || YP.grad.paused) { YP.step = 2; ypRender(); return true; }
+      if (YP.grad.on || YP.grad.paused) { YP.step = 3; ypRender(); return true; }
       // 体检
       const R = ypGradReady();
       // 硬卡点：只说明，不执行
@@ -1194,7 +1176,7 @@ function ypClickGrad(act, v, el) {
         ypRender();
         return true;
       }
-      // 启动（内部会切到第 2 步；软提醒会要求再点一次）
+      // 启动（内部会切到第 3 步；软提醒会要求再点一次）
       ypGradStart();
       return true;
     }
@@ -1209,7 +1191,7 @@ function ypClickGrad(act, v, el) {
       // 清掉失效选择；若产物仍在壶里（手动停止）则保留当前底子，让玩家决定是否继续
       if (YP.grad.result && !YP.grad.result.baseAlive) { YP.baseId = null; YP.basePinnedId = ''; YP.mateId = null; }
       // 回方案页并触发重算，等待玩家选择下一只
-      YP.step = 1;
+      YP.step = 2;
       YP.note = '上一轮毕业已结束：请选择下一只底子；目标、档位和方案已保留';
       YP.noteKind = 'good';
       ypCalcThenRender();
@@ -1275,7 +1257,7 @@ function ypClickGrad(act, v, el) {
     // 缺魂 / 低成功率 / 毕业中断后，继续按当前目标凑残页与高成功率魂资源
     case 'gradresources': {
       // 切到方案页，确保使用当前底子和已选目标
-      YP.step = 1;
+      YP.step = 2;
       // 只打开资源弹窗，不直接启动消耗钥匙 / 魂玉的自动流程
       YP.mi.modalOpen = true;
       ypRender();
@@ -1284,7 +1266,7 @@ function ypClickGrad(act, v, el) {
     // 低成功率体检卡片也只打开同一资源弹窗
     case 'miresource': {
       // 打开前先进入方案页，保持目标与底子上下文一致
-      YP.step = 1;
+      YP.step = 2;
       YP.mi.modalOpen = true;
       ypRender();
       return true;
@@ -1532,7 +1514,7 @@ function ypChange(e) {
     ypRender();
     return;
   }
-  // 第 0 步本批候选排序只影响显示，不改变材料分组和保护集合
+  // 第 1 步本批候选排序只影响显示，不改变材料分组和保护集合
   if (act === 'qualitysort') {
     // 复用弹窗的四种排序口径
     YP.quality.sort = ['grad', 'growth', 'apt', 'hit'].includes(el.value) ? el.value : 'grad';
@@ -1560,8 +1542,10 @@ function ypChange(e) {
     if (YP.quality.on) return;
     // 仅允许界面提供的 1–4 只
     YP.quality.parallel = [1, 2, 3, 4].includes(+el.value) ? +el.value : 1;
-    // 重置进度与主灵，按新并行数重新选择
+    // 并行数变化后重新选择主灵，手动排除表随之失效
     YP.quality.done = 0; YP.quality.ok = 0; YP.quality.fail = 0; YP.quality.seedIds = [];
+    // 清空手动移出表，让全部候选重新参与选择
+    YP.quality.excluded = [];
     // 清停止原因
     YP.quality.stop = '';
     // 重画
@@ -2110,7 +2094,7 @@ function ypInit() {
       ypImeOn = false;
       // 读档后作废排队中的档位合并重画
       ypRenderSoonClear();
-      // 新档从提质页开始（第 0 步）：先设目标并提质选底子，再进后续步骤；不继承旧档页面状态
+      // 新档从目标页开始（第 0 步）：先设目标，再去第 1 步提质选底子，再进后续步骤；不继承旧档页面状态
       YP.step = 0; YP.reached = 0; YP.mini = false; YP.tuoMode = false;
       // 旧档的自检降档记录不能套到新角色上
       YP.selfCheck = { downgrades: [], live: false }; YP.selfIssues = []; YP.selfOpen = false;

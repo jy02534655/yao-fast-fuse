@@ -8,15 +8,17 @@ function ypFoot(d0) {
   // 是否运行
   const run = YP.running;
   // 阻断类问题数（只在过程页且非运行态算，其它页面不白扫全壶）
-  const scN = !run && YP.step === 2 ? ypSelfQuick().filter(x => x.level === 'block').length : 0;
+  const scN = !run && YP.step === 3 ? ypSelfQuick().filter(x => x.level === 'block').length : 0;
   // 当前步骤
   const step = YP.step;
   // 结果
   const res = YP.result;
-  // 0 提质：页面内已有主要操作，底栏只保留提示与往返导航
-  if (step === 0) return __YP_HTML__('experiment/ypFoot-0');
-  // 1 方案
-  if (step === 1) {
+  // 0 目标：页面内已有主要操作，底栏只留引导
+  if (step === 0) return __YP_HTML__('experiment/ypFoot-7');
+  // 1 提质：页面内已有主要操作，底栏只保留提示与往返导航
+  if (step === 1) return __YP_HTML__('experiment/ypFoot-0');
+  // 2 方案
+  if (step === 2) {
     // 毕业流程已在跑 / 暂停：不重复启动，只回过程页
     if (YP.grad.on || YP.grad.paused) return __YP_HTML__('experiment/ypFoot-2');
     // 统一体检：与页面上方清单、开始逻辑共用
@@ -61,19 +63,19 @@ function ypFoot(d0) {
         : (fitNote
           ? fitNote
           : (setupMiss.length
-            ? `先按提示处理：${setupMiss.map(x => x.title).join('；')}；回「0 目标 · 提质」调整后再来`
+            ? `先按提示处理：${setupMiss.map(x => x.title).join('；')}；回「0 目标 / 1 提质」调整后再来`
             : (pageMiss.length
             ? `还缺 ${missTx}；${miTx}获取途径：普通残页＝秘境 / 幽冥守护者每只必掉 2 张（15% 朱批）；秘技页＝幽冥逢十层首领；魂玉＝幽冥 / 秘境通关、分解灵器${soulMiss.length ? `；缺魂（${soulMiss.map(x => x.title).join('、')}）仍要按上方缺口按钮去对应玩法刷` : ''}`
             : (soulMiss.length
               ? `缺 ${soulMiss.map(x => x.title).join('、')}：可先点「一键凑秘技」自动去秘境 / 终焉收带鸣的魂；没有自动路线的会在上方列出`
               : '条件不足：按上方清单补齐后再点下一步')))));
-    // 有错误提示时先保留错误，再接可操作指引
-    const footNote = (!ready && YP.noteKind === 'bad' && YP.note) ? `${YP.note}；${guideNote}` : (ready ? (YP.note || guideNote) : guideNote);
+    // 有错误或警告提示时先保留提示，再接可操作指引；一键凑秘技的 warn 提示也要在方案页可见
+    const footNote = (!ready && YP.note && (YP.noteKind === 'bad' || YP.noteKind === 'warn')) ? `${YP.note}；${guideNote}` : (ready ? (YP.note || guideNote) : guideNote);
     // 返回
     return __YP_HTML__('experiment/ypFoot-3');
   }
-  // 2 过程
-  if (step === 2) {
+  // 3 过程
+  if (step === 3) {
     // 一键毕业运行 / 暂停中：只给毕业相关按钮，避免和炼妖流程互相踩
     if (YP.grad.on || YP.grad.paused) {
       // 入器前暂停时额外提供装备 / 背包入口，主按钮仍是继续毕业
@@ -92,7 +94,7 @@ function ypFoot(d0) {
     // 返回
     return __YP_HTML__('experiment/ypFoot-5');
   }
-  // 3 结果
+  // 4 结果
   // 一键毕业结果页：不能显示普通炼妖的“再来一轮”，否则会沿用已消耗的底子并调用 ypStart
   const gradDone = ypGradResultCurrent();
   // 合成方案只算一次：按钮禁用态与原因共用
@@ -249,7 +251,7 @@ function ypExpFuse() {
   // 材料：取当前推荐第一名
   const mate = base ? ypMats(base)[0] : null;
   // 检查
-  if (!base || !mate) { YP.expOpen = true; YP.expOut = '需要先在第 0 步选定底子，且壶里至少有一件可用材料'; ypRender(); return; }
+  if (!base || !mate) { YP.expOpen = true; YP.expOut = '需要先在「2 方案」选定底子，且壶里至少有一件可用材料'; ypRender(); return; }
   // 目标与种族要求（与模型同口径）
   const T0 = ypT(), spReq = ypSpReq();
   // 模型：当前精度

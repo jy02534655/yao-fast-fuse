@@ -1,6 +1,6 @@
 'use strict';
 
-// 第 0 步批量提质回归：全部使用内存妖灵与假合成接口，不接触游戏存档
+// 第 1 步批量提质回归：全部使用内存妖灵与假合成接口，不接触游戏存档
 const vm = require('vm');
 const { loadSource } = require('./load-source');
 
@@ -36,7 +36,7 @@ vm.runInContext(loadSource(), ctx, { filename: 'src-bundle.js' });
 const setup = `(() => {
   // 重置批量状态，避免场景间共享候选与令牌
   ypQualityReset(true);
-  YP.step = 0;
+  YP.step = 1;
   YP.open = true;
   YP.tuoMode = false;
   YP.baseId = null;
@@ -393,17 +393,17 @@ const resumeCount = vm.runInContext(`(() => {
 check(resumeCount.doneAfterResume === 1 && resumeCount.goalLeft === 2 && resumeCount.ok === 1, '中途继续保留已执行计数，总组数不超过计划');
 
 const choose = vm.runInContext(`(() => {
-  // 从第 0 步选用本批产物，只设置置顶底子，不自动跳页
+  // 从质检页（第 1 步）选用本批产物，只设置置顶底子，不自动跳页
   const child = makeYao('chosen', { keep: 1, g: 1.4, apt: [1500, 1400, 1300] });
   A.yao.pot.push(child);
-  YP.step = 0;
+  YP.step = 1;
   YP.targets = new Set();
   ypBaseFits = () => true;
   const ok = ypChooseBase('chosen');
   const foot = ypFoot();
   return { ok, id: YP.baseId, pinned: YP.basePinnedId, step: YP.step, open: YP.favOpen, foot };
 })()`, ctx);
-check(choose.ok && choose.id === 'chosen' && choose.pinned === 'chosen' && choose.step === 0 && !choose.open, '选用候选后停留在第0步并手动置顶，不自动跳页');
+check(choose.ok && choose.id === 'chosen' && choose.pinned === 'chosen' && choose.step === 1 && !choose.open, '选用候选后停留在第 1 步（提质）并手动置顶，不自动跳页');
 check(choose.foot.includes('下一步：方案') && !choose.foot.includes('disabled'), '选底后底部显示已选好和可用的下一步按钮');
 
 const pickerView = vm.runInContext(`(() => {
@@ -433,12 +433,12 @@ const pickerView = vm.runInContext(`(() => {
 })()`, ctx);
 check(pickerView.vertical && pickerView.numbers, '选底卡片显示成长与攻 / 御 / 灵资质');
 check(pickerView.controls, '选底弹窗提供搜索和排序，不再显示品质门槛筛选');
-check(pickerView.step, '第 0 步可开始批量合成并打开全壶选底');
+check(pickerView.step, '第 1 步（提质）可开始批量合成并打开全壶选底');
 
 const manualKeep = vm.runInContext(`(() => {
   // 只有玩家点击本批产物的收藏按钮才调用 ypKeep；直接调用事件并验证 id 白名单
   ypQualityReset(true);
-  YP.step = 0;
+  YP.step = 1;
   YP.open = true;
   YP.quality.outputs = ['manual-child'];
   const child = makeYao('manual-child', { keep: 0 });
@@ -456,76 +456,164 @@ const manualKeep = vm.runInContext(`(() => {
 })()`, ctx);
 check(manualKeep.kept && manualKeep.outsiderKept, '点击收藏按钮才收藏本批产物，且不能收藏白名单之外的对象');
 
-const coreHide = vm.runInContext(`(() => {
-  // 准备两只本批产物，验证隐藏只影响显示、设主灵会停止任务并保留计数
+const coreCheck = vm.runInContext(`(() => {
+  // 本批产物勾选「下批次继续」加入主灵；再次点击取消勾选则移出
   ypQualityReset(true);
-  YP.step = 0; YP.open = true;
+  YP.step = 1; YP.open = true;
   const a = makeYao('qa', { g: 1.4, sk: [] });
   const b = makeYao('qb', { g: 1.3, sk: [] });
   A.yao.pot = [a, b];
-  YP.baseId = 'qb';
-  YP.basePinnedId = 'qb';
-  YP.result = { child: { id: 'qb' } };
+  // 当前底子设为主灵 qa，避免勾选操作顺带解除底子占用
+  YP.baseId = 'qa';
+  YP.basePinnedId = 'qa';
+  YP.result = { child: { id: 'qa' } };
   YP.grad.on = false;
   YP.grad.paused = false;
-  YP.grad.baseId = 'qb';
+  YP.grad.baseId = 'qa';
   YP.quality.outputs = ['qa', 'qb'];
   YP.quality.seedIds = ['qa'];
+  // 并行 2 只：勾选加入时不挤掉原主灵
+  YP.quality.parallel = 2;
   YP.quality.done = 2;
   YP.quality.goal = 5;
   YP.quality.on = true;
   ypQualityStop = () => { YP.quality.on = false; };
-  // 当前主灵不允许直接隐藏
-  let el = { getAttribute: n => n === 'data-yp' ? 'qualityhide' : (n === 'data-v' ? 'qa' : '') };
+  // 勾选前先取样：只有原主灵 qa 带勾选态，文案已是「下批次继续」
+  const qaBefore = ypBaseCardHtml(ypBaseChoiceRows([a])[0]);
+  const qbBefore = ypBaseCardHtml(ypBaseChoiceRows([b])[0]);
+  const beforeChecked = qaBefore.includes('checked') && !qbBefore.includes('checked');
+  const coreLabel = qbBefore.includes('下批次继续');
+  // 勾选未入选的本批产物加入并行主灵：停止任务、加入集合、解除排除、重置计数
+  let el = { getAttribute: n => n === 'data-yp' ? 'qualitycore' : (n === 'data-v' ? 'qb' : '') };
   ypClick({ target: { closest: () => el } });
-  const coreNotHidden = YP.quality.hidden.length === 0;
-  // 非当前产物可以隐藏
-  el = { getAttribute: n => n === 'data-yp' ? 'qualityhide' : (n === 'data-v' ? 'qb' : '') };
-  ypClick({ target: { closest: () => el } });
-  const hidden = YP.quality.hidden.includes('qb');
-  // 全壶选底仍要保留隐藏产物，并提供恢复显示；这里直接检查真实视图数据
-  YP.favOpen = true;
-  const pickerData = ypBasePickerRows();
-  const pickerIds = pickerData.allRows.map(row => row.s.id);
-  const visiblePickerIds = pickerData.list.map(row => row.s.id);
-  const hiddenVisibleInPicker = pickerIds.includes('qb') && visiblePickerIds.includes('qb');
-  const hiddenCard = ypBaseCardHtml(ypBaseChoiceRows([b])[0]);
-  const canRestore = hiddenCard.includes('data-yp="qualityhide"') && hiddenCard.includes('恢复显示');
-  // 在全壶弹窗再次点击同一个隐藏按钮，应只恢复显示，不解除材料保护
-  el = { getAttribute: n => n === 'data-yp' ? 'qualityhide' : (n === 'data-v' ? 'qb' : '') };
-  ypClick({ target: { closest: () => el } });
-  const restored = !YP.quality.hidden.includes('qb');
-  // 再次隐藏后把 qb 设为主灵；它同时是当前底子，显式操作应解除该占用
-  ypClick({ target: { closest: () => el } });
-  // 目标成品种族与候选不同时（ypRaceOk=false）仍应允许设为主灵，种族只认手动限制
-  ypRaceOk = () => false;
-  ypBaseRaceOk = () => true;
+  const joinAdded = YP.quality.seedIds.includes('qb') && YP.quality.seedIds.includes('qa');
+  const joinStopped = !YP.quality.on;
+  const joinDone = YP.quality.done === 0;
+  const joinExcluded = !YP.quality.excluded.includes('qb');
+  // 勾选后渲染：两只都带 checked
+  const afterQa = ypBaseCardHtml(ypBaseChoiceRows([a])[0]);
+  const qbChecked = ypBaseCardHtml(ypBaseChoiceRows([b])[0]).includes('checked') && afterQa.includes('checked');
+  // 再次点击即取消勾选：移出主灵、记入排除表、停止任务、重置计数
   el = { getAttribute: n => n === 'data-yp' ? 'qualitycore' : (n === 'data-v' ? 'qb' : '') };
   ypClick({ target: { closest: () => el } });
+  const quitRemoved = !YP.quality.seedIds.includes('qb');
+  const quitExcluded = YP.quality.excluded.includes('qb');
+  const quitStopped = !YP.quality.on;
+  const quitDone = YP.quality.done === 0;
+  // 当前主灵取消勾选同样生效：qa 移出并记入排除表
+  el = { getAttribute: n => n === 'data-yp' ? 'qualitycore' : (n === 'data-v' ? 'qa' : '') };
+  ypClick({ target: { closest: () => el } });
+  const seedRemoved = !YP.quality.seedIds.includes('qa');
+  const seedExcluded = YP.quality.excluded.includes('qa');
+  // 取消勾选后妖灵仍留在候选列表
+  const pageHtml = ypQualityPage();
+  const stillListed = pageHtml.includes('data-v="qa"');
   return {
-    coreNotHidden, hidden, hiddenVisibleInPicker, canRestore, restored,
-    core: YP.quality.seedIds[0],
-    on: YP.quality.on,
-    done: YP.quality.done,
-    unhidden: !YP.quality.hidden.includes('qb'),
-    baseCleared: YP.baseId === null && YP.basePinnedId === '' && YP.result === null && YP.grad.baseId === '',
+    joinAdded, joinStopped, joinDone, joinExcluded,
+    beforeChecked, qbChecked, coreLabel,
+    quitRemoved, quitExcluded, quitStopped, quitDone,
+    seedRemoved, seedExcluded, stillListed,
   };
 })()`, ctx);
-check(coreHide.coreNotHidden && coreHide.hidden, '非主灵产物可移出列表，当前主灵不能被隐藏');
-check(coreHide.hiddenVisibleInPicker && coreHide.canRestore && coreHide.restored, '移出后默认可见的全壶候选中可直接恢复显示');
-check(coreHide.core === 'qb' && !coreHide.on && coreHide.done === 0 && coreHide.unhidden && coreHide.baseCleared, '设为主灵会停止旧任务、解除该产物的底子占用、取消隐藏并重置计数');
+check(coreCheck.joinAdded && coreCheck.joinStopped && coreCheck.joinDone && coreCheck.joinExcluded, '勾选下批次继续会停止旧任务、加入并行主灵、解除排除并重置计数');
+check(coreCheck.beforeChecked && coreCheck.qbChecked && coreCheck.coreLabel, '卡片勾选框只对当前主灵勾选，勾选后都带勾选态，文案为下批次继续');
+check(coreCheck.quitRemoved && coreCheck.quitExcluded && coreCheck.quitStopped && coreCheck.quitDone, '取消勾选会移出主灵、记入排除表、停止任务并重置计数');
+check(coreCheck.seedRemoved && coreCheck.seedExcluded && coreCheck.stillListed, '取消勾选后主灵移出集合并排除，妖灵仍留在候选列表');
+
+const curSort = vm.runInContext(`(() => {
+  // 选中底子只带选中态样式，列表顺序完全按排序规则，不强制置顶
+  ypQualityReset(true);
+  YP.step = 1;
+  YP.open = true;
+  // 成长低的一只作为当前底子，另一只成长高，growth 排序下成长高的排前面
+  const low = makeYao('clow', { g: 1.01, sk: [] });
+  const high = makeYao('chigh', { g: 1.49, sk: [] });
+  A.yao.pot = [low, high];
+  YP.result = null;
+  YP.quality.outputs = ['clow', 'chigh'];
+  YP.quality.seedIds = [];
+  YP.quality.goal = 5;
+  YP.quality.mode = 'growth';
+  YP.quality.sort = 'growth';
+  YP.baseId = 'clow';
+  YP.basePinnedId = 'clow';
+  YP.grad.on = false;
+  YP.grad.paused = false;
+  YP.grad.baseId = 'clow';
+  // 取页面渲染结果中两张卡片的顺序
+  const html = ypQualityPage();
+  const lowPos = html.indexOf('data-v="clow"');
+  const highPos = html.indexOf('data-v="chigh"');
+  // 选中卡片应带有 on 选中态
+  const lowOn = lowPos >= 0 && html.slice(Math.max(0, lowPos - 400), lowPos).includes('basecard on');
+  return { lowPos, highPos, lowOn };
+})()`, ctx);
+check(curSort.highPos < curSort.lowPos, '候选列表顺序完全按排序规则排列，选中底子不强制置顶');
+check(curSort.lowOn, '当前选中的底子卡片带独立选中态样式');
+
+const coreJunk = vm.runInContext(`(() => {
+  // 带杂灵技的本批产物不显示在候选列表；勾选框只作用于本批产物
+  ypQualityReset(true);
+  YP.step = 1;
+  YP.open = true;
+  YP.baseId = null;
+  YP.basePinnedId = '';
+  YP.result = null;
+  YP.mateId = null;
+  YP.grad.on = false;
+  YP.grad.paused = false;
+  YP.grad.baseId = '';
+  A.yao.pot = [makeYao('ra'), makeYao('rb')];
+  YP.quality.outputs = ['ra', 'rb'];
+  YP.quality.seedIds = ['ra'];
+  YP.quality.goal = 5;
+  YP.quality.mode = 'growth';
+  YP.quality.on = true;
+  ypQualityStop = () => { YP.quality.on = false; };
+  // rb 带杂灵技，ra 干净
+  ypBaseJunk = s => ({ ling: s.id === 'rb' ? 2 : 0, mi: 0 });
+  // 取消勾选主灵：移出主灵、停止任务、记入排除表
+  let el = { getAttribute: n => n === 'data-yp' ? 'qualitycore' : (n === 'data-v' ? 'ra' : '') };
+  ypClick({ target: { closest: () => el } });
+  const seedRemoved = !YP.quality.seedIds.includes('ra');
+  const inExcluded = YP.quality.excluded.includes('ra');
+  const stopped = !YP.quality.on;
+  // 取消勾选后妖灵仍留在候选列表
+  const pageHtml = ypQualityPage();
+  const stillListed = pageHtml.includes('data-v="ra"');
+  // rb 带杂灵技，不应出现在候选列表
+  const junkListed = pageHtml.includes('data-v="rb"');
+  // 非本批对象不能通过勾选框被操作
+  const outsider = makeYao('outsider');
+  A.yao.pot.push(outsider);
+  el = { getAttribute: n => n === 'data-yp' ? 'qualitycore' : (n === 'data-v' ? 'outsider' : '') };
+  ypClick({ target: { closest: () => el } });
+  const outsiderNotSeed = !YP.quality.seedIds.includes('outsider');
+  // 再次勾选可重新加入并解除排除
+  el = { getAttribute: n => n === 'data-yp' ? 'qualitycore' : (n === 'data-v' ? 'ra' : '') };
+  ypClick({ target: { closest: () => el } });
+  return {
+    seedRemoved, inExcluded, stopped, stillListed, junkListed,
+    outsiderNotSeed,
+    seedBack: YP.quality.seedIds.includes('ra'),
+    excludedCleared: !YP.quality.excluded.includes('ra'),
+  };
+})()`, ctx);
+check(coreJunk.seedRemoved && coreJunk.inExcluded && coreJunk.stopped, '取消勾选主灵会移出主灵、停止任务并记入排除表');
+check(coreJunk.stillListed && !coreJunk.junkListed, '取消勾选后妖灵仍在候选列表；带杂灵技的本批产物不显示');
+check(coreJunk.outsiderNotSeed && coreJunk.seedBack && coreJunk.excludedCleared, '非本批对象不能被勾选操作；再次勾选会重新加入并解除排除');
 
 const events = vm.runInContext(`(() => {
-  // 离开第 0 步必须通过真实 go 事件停止批量任务
+  // 离开质检页必须通过真实 go 事件停止批量任务
   ypQualityReset(true);
-  YP.step = 0;
+  YP.step = 1;
   YP.open = true;
   YP.targets = new Set();
   YP.quality.on = true;
   YP.quality.tok++;
-  const goEl = { getAttribute: n => n === 'data-yp' ? 'go' : (n === 'data-v' ? '1' : '') };
+  const goEl = { getAttribute: n => n === 'data-yp' ? 'go' : (n === 'data-v' ? '2' : '') };
   ypClick({ target: { closest: () => goEl } });
-  const leftStopped = !YP.quality.on && YP.step === 1;
+  const leftStopped = !YP.quality.on && YP.step === 2;
   // 搜索输入走真实 input 分支；测试中只验证状态，不等待防抖
   const inputEl = { value: 'abc', getAttribute: n => n === 'data-yp' ? 'baseq' : '' };
   ypInput({ target: inputEl });
@@ -534,13 +622,13 @@ const events = vm.runInContext(`(() => {
   const sortEl = { value: 'growth', getAttribute: n => n === 'data-yp' ? 'basesort' : '' };
   ypChange({ target: sortEl });
   const sortStored = YP.basePicker.sort === 'growth';
-  // 第 0 步候选排序 change 事件使用独立状态
+  // 第 1 步候选排序 change 事件使用独立状态
   const qualitySortEl = { value: 'apt', getAttribute: n => n === 'data-yp' ? 'qualitysort' : '' };
   ypChange({ target: qualitySortEl });
   const qualitySortStored = YP.quality.sort === 'apt';
   return { leftStopped, searchStored, sortStored, qualitySortStored };
 })()`, ctx);
-check(events.leftStopped, '通过顶部导航离开第 0 步时停止批量合成');
+check(events.leftStopped, '通过顶部导航离开第 1 步（提质）时停止批量合成');
 check(events.searchStored && events.sortStored && events.qualitySortStored, '弹窗搜索、排序和本批候选排序均接入真实事件分发');
 
 const arm = vm.runInContext(`(() => {
@@ -549,7 +637,7 @@ const arm = vm.runInContext(`(() => {
   for (let i = 1; i <= 6; i++) A.yao.pot.push(makeYao('arm' + i));
   A.yao.jade = 100000;
   ypQualityReset(true);
-  YP.step = 0;
+  YP.step = 1;
   YP.targets = new Set();
   ypQualityStart = () => { YP.quality.on = true; return true; };
   let arms = 0;
@@ -562,6 +650,34 @@ const arm = vm.runInContext(`(() => {
   return { firstArmed, started: YP.quality.on, arm: YP.arm };
 })()`, ctx);
 check(arm.firstArmed && arm.started && arm.arm === '', '批量启动先上膛，确认后才执行并清理确认态');
+
+// 移出主灵端到端：取消勾选「下批次继续」作用于主灵后该妖灵进入排除表，ypQualityPlan 不再自动把它补回
+const removeCore = vm.runInContext(`(() => {
+  // 重建一块干净候选池：八只成长递增的普通妖灵，保证两只主灵各有两只副灵
+  A.yao.pot = [];
+  for (let i = 1; i <= 8; i++) A.yao.pot.push(makeYao('rc' + i, { g: 1 + i / 100 }));  ypQualityReset(true);
+  YP.step = 1;
+  YP.targets = new Set();
+  // 并行两只，让方案自动选出两只主灵
+  YP.quality.parallel = 2;
+  // 不设 outputs，避免被当作受保护产物排除出候选池；直接指定两只已选主灵
+  YP.quality.outputs = [];
+  YP.quality.seedIds = ['rc3', 'rc4'];
+  // 先跑一次方案，确认当前主灵就是这两只
+  const before = ypQualityPlan().seed.map(s => s.id).sort();
+  // 模拟取消勾选「下批次继续」，作用在主灵 rc4 上
+  const el = { getAttribute: n => n === 'data-yp' ? 'qualitycore' : (n === 'data-v' ? 'rc4' : '') };
+  ypClick({ target: { closest: () => el } });
+  // 记录移出后的状态
+  const seedsAfter = (YP.quality.seedIds || []).slice().sort();
+  const excluded = (YP.quality.excluded || []).slice();
+  // 再跑一次方案：被移出的 rc4 不应被自动补回
+  const planAfter = ypQualityPlan().seed.map(s => s.id).sort();
+  return { before, seedsAfter, excluded, planAfter };
+})()`, ctx);
+check(removeCore.before.length === 2 && removeCore.before.includes('rc4'), '初始并行两只主灵中应包含 rc4');
+check(removeCore.excluded.includes('rc4'), '移出主灵后该妖灵被记入排除表');
+check(!removeCore.planAfter.includes('rc4'), '移出后重新计算方案不会自动把 rc4 补回主灵');
 
 const fullRender = vm.runInContext(`(() => {
   // 最小 DOM 根节点：足够真实 ypRender 写入 HTML、恢复正文滚动和切换 class
@@ -581,7 +697,7 @@ const fullRender = vm.runInContext(`(() => {
   YP.mi.mini = false;
   YP.running = false;
   YP.mi.on = false;
-  YP.step = 0;
+  YP.step = 1;
   YP.open = true;
   YP.favOpen = false;
   YP.tipPin = null;
@@ -595,7 +711,7 @@ const fullRender = vm.runInContext(`(() => {
   const modalOk = root.innerHTML.includes('favpickmodal') && root.innerHTML.includes('data-yp="baseq"') && root.innerHTML.includes('1.234');
   return { pageOk, modalOk };
 })()`, ctx);
-check(fullRender.pageOk && fullRender.modalOk, '真实整页渲染可生成第 0 步和竖向选底弹窗，无未定义模板变量');
+check(fullRender.pageOk && fullRender.modalOk, '真实整页渲染可生成第 1 步（提质）和竖向选底弹窗，无未定义模板变量');
 
 if (failures) {
   console.error(`批量提质回归失败：${failures} 项`);

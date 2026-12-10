@@ -106,9 +106,9 @@ function ypBookWriteRun() {
   // 进度态：总量进 YP，过程页据此画进度条、禁用操作按钮
   YP.bw = budget; YP.bwN = 0;
   // 切到过程页，让进度条可见
-  YP.step = 2;
+  YP.step = 3;
   // 记到过的最远步骤
-  if (YP.reached < 2) YP.reached = 2;
+  if (YP.reached < 3) YP.reached = 3;
   // 先刷一句
   YP.note = `写入中 0 / ${budget} 张 · 目标 ${r.start} → ${r.start} 条`; YP.noteKind = '';
   // 先重画：挂上进度条与按钮置灰，再开始写

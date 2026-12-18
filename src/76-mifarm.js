@@ -9,6 +9,8 @@
 
 // 资源目标：四条鸣作为连续夺魂步骤，整体至少 90% 全部成功
 const YP_MI_SOUL_TARGET = .9;
+// 王庭 / 终焉 / 秘境连续 busy 超过 N 拍时触发熔断（15 拍 × 6s = 90s，足够识别结算卡住）
+const YP_MI_BUSY_CAP = 15;
 // 单条鸣至少需要多少只可用魂，才能让该条成功率达到目标
 function ypMiSoulNeed(k) {
   // 当前底子已经拥有这条鸣：不再需要准备魂
@@ -277,7 +279,7 @@ function ypMiBuyKeys(need) {
   // 成功
   return { ok: true, bought, cost };
 }
-// 临时关掉自动幽冥 / 自动秘境 / 官方自动买钥匙：否则打完一层会自己续层，停不到首领
+// 临时关掉自动幽冥 / 自动秘境：否则打完一层会自己续层，停不到首领
 function ypMiLockAuto() {
   // 状态
   const M = YP.mi;
@@ -285,8 +287,8 @@ function ypMiLockAuto() {
   if (M.yinAuto === null && typeof S !== 'undefined' && S && S.yin) { M.yinAuto = S.yin.auto || 0; S.yin.auto = 0; }
   // 自动秘境
   if (M.riftAuto === null && typeof S !== 'undefined' && S && S.rift) { M.riftAuto = S.rift.auto || 0; S.rift.auto = 0; }
-  // 官方「钥匙用完自动买」交给本流程统一控额
-  if (M.riftBuy === null && typeof S !== 'undefined' && S && S.rift) { M.riftBuy = S.rift.buy ? 1 : 0; S.rift.buy = 0; }
+  // 不关官方「钥匙用完自动买」：模组买钥匙走 riftBuyKey，不受该开关影响；
+  // 且关掉自动续层后该开关已无触发场景，保留用户原设置避免直接结束游戏丢配置
 }
 // 恢复被临时关掉的自动设置
 function ypMiRestoreAuto() {
@@ -296,8 +298,6 @@ function ypMiRestoreAuto() {
   if (M.yinAuto !== null && typeof S !== 'undefined' && S && S.yin) { S.yin.auto = M.yinAuto; M.yinAuto = null; }
   // 自动秘境
   if (M.riftAuto !== null && typeof S !== 'undefined' && S && S.rift) { S.rift.auto = M.riftAuto; M.riftAuto = null; }
-  // 官方自动买钥匙
-  if (M.riftBuy !== null && typeof S !== 'undefined' && S && S.rift) { S.rift.buy = M.riftBuy; M.riftBuy = null; }
 }
 // 关掉上一局留下的结算弹窗（剧情 / 刻名不在这里关）
 function ypMiCloseModal() {
@@ -546,7 +546,34 @@ function ypMiTick() {
   // 战斗 / 秘境 / 团本占用：等待
   const busy = ypFarmBusy();
   // 有占用就等
-  if (busy) { ypMiStatus('等待当前战斗结束：' + busy); ypMiSchedule(6000); return; }
+  if (busy) {
+    // 累计连续 busy 次数；空闲后清零
+    M.busyCount = (M.busyCount || 0) + 1;
+    // 超过熔断阈值：尝试退出王庭 / 终焉 / 秘境，再不行就停止让用户手动处理
+    if (M.busyCount >= YP_MI_BUSY_CAP) {
+      // 状态写明熔断
+      ypMiStatus(`${busy}（已等待 ${M.busyCount * 6}s，尝试强制退出）`);
+      // 尝试逐个调用游戏原生退出接口
+      const left = ypMiForceLeaveBusy();
+      // 成功退出：清计数、下一拍再检查一次是否真的清掉
+      if (left === 'ok') {
+        M.busyCount = 0;
+        ypMiStatus(`${busy} 已强制退出，等待结算清理`);
+        ypMiSchedule(3000);
+        return;
+      }
+      // 游戏没有可用退出入口：停止并提示用户手动退出
+      ypMiStop(`${busy} 持续 ${M.busyCount * 6}s 没结束，模组无法自动退出；请手动点右上退出按钮 / 关闭结算弹窗后重试`);
+      return;
+    }
+    // 状态写进已等待的秒数，让用户知道不是卡死
+    ypMiStatus(`等待当前战斗结束（已等 ${M.busyCount * 6}s）：${busy}`);
+    // 继续等
+    ypMiSchedule(6000);
+    return;
+  }
+  // 空闲：清掉连续 busy 计数
+  if (M.busyCount) M.busyCount = 0;
   // 空闲：关掉上一局结算弹窗
   ypMiCloseModal();
   // 是否到达完整复查节点：首次 / 手动刷新 / 每 25 局 / 预计保底完成 / 熔断前
@@ -757,6 +784,58 @@ function ypMiRunCore(p, item) {
   // 下一拍探活
   ypMiSchedule(8000);
 }
+// 强制退出当前忙碌场景（王庭 / 终焉 / 秘境 / 幽冥）：逐个尝试游戏原生退出入口，只要有一个把 busy 清了就算成功
+function ypMiForceLeaveBusy() {
+  // 可能的退出接口清单：按优先级逐个尝试，用 try-catch 包裹避免任何一个抛错就中断
+  const tries = [
+    // 王庭：常见命名
+    () => { if (typeof RD !== 'undefined' && RD && typeof RD.end === 'function') { RD.end(); return true; } return false; },
+    () => { if (typeof RD !== 'undefined' && RD && typeof RD.close === 'function') { RD.close(); return true; } return false; },
+    () => { if (typeof raidLeave === 'function') { raidLeave(); return true; } return false; },
+    () => { if (typeof raidExit === 'function') { raidExit(); return true; } return false; },
+    () => { if (typeof raidBack === 'function') { raidBack(); return true; } return false; },
+    // 终焉
+    () => { if (typeof ULTRA !== 'undefined' && ULTRA && typeof ULTRA.stop === 'function') { ULTRA.stop(); return true; } return false; },
+    () => { if (typeof ULTRA !== 'undefined' && ULTRA && typeof ULTRA.end === 'function') { ULTRA.end(); return true; } return false; },
+    () => { if (typeof ypUltraStop === 'function') { ypUltraStop('模组超时熔断强制退出'); return true; } return false; },
+    // 秘境 / 幽冥
+    () => { if (typeof RF !== 'undefined' && RF && typeof RF.end === 'function') { RF.end(); return true; } return false; },
+    () => { if (typeof RF !== 'undefined' && RF && typeof RF.close === 'function') { RF.close(); return true; } return false; },
+    () => { if (typeof riftLeave === 'function') { riftLeave(); return true; } return false; },
+    () => { if (typeof ypLeaveRift === 'function') { ypLeaveRift(); return true; } return false; },
+    () => { if (typeof yinLeave === 'function') { yinLeave(); return true; } return false; },
+    // 通用：关闭任何结算弹窗
+    () => { if (typeof closeModal === 'function') { closeModal(); return true; } return false; },
+  ];
+  // 逐个尝试；只要有一个成功调用后 busy 清掉了，就返回 ok
+  for (const f of tries) {
+    // 先记调用前 busy 状态
+    const before = ypFarmBusy();
+    try {
+      // 调
+      const called = f();
+      // 真有接口被调用了（返回 true），就等一帧让游戏内部状态同步再检查
+      if (called) {
+        // 让出一帧让游戏状态同步（用同步的 setTimeout 0 不行，这里用同步检查两次）
+        if (!ypFarmBusy()) return 'ok';
+        // 再试一次：有些游戏退出是异步的，多等一拍
+        if (typeof setTimeout === 'function') {
+          // 手动让出一次事件循环
+          const busy0 = ypFarmBusy();
+          // 同步循环让出不行，直接再调一次 closeModal 兜底
+          if (typeof closeModal === 'function') closeModal();
+          if (!ypFarmBusy()) return 'ok';
+        }
+        // 还是 busy：继续试下一个接口
+      }
+    } catch (e) {
+      // 某个接口抛错：记一下但不中断，继续试下一个
+      try { console && console.warn && console.warn('[ypMiForceLeaveBusy]', e && e.message); } catch (_) {}
+    }
+  }
+  // 全部试完还 busy
+  return '';
+}
 // 刷王庭鸣：单人挑战对应首领收残魂（20%/次，5 次保底）
 function ypMiRunCourt(p, item) {
   // 状态
@@ -765,6 +844,21 @@ function ypMiRunCourt(p, item) {
   const it = (item && item.data) || (p.court && p.court[0]) || null;
   // 没有可选目标
   if (!it) { ypMiStop('王庭路线没有可刷的目标'); return; }
+  // 游戏还在上一局王庭里没清（结算卡住或刚结束还在弹窗）：先强制退出，再开新一局
+  const preBusy = ypFarmBusy();
+  if (preBusy) {
+    // 试退出
+    const left = ypMiForceLeaveBusy();
+    // 退出成功：清掉连续 busy 计数再继续
+    if (left === 'ok') {
+      M.busyCount = 0;
+      ypMiStatus('上一局王庭已强制退出，准备开新一局');
+    } else {
+      // 还是 busy：直接停止，别在已经卡住的状态上再叠一局
+      ypMiStop(`王庭还没清掉（${preBusy}），强制退出也无效；请手动点右上退出 / 关闭结算弹窗后重试`);
+      return;
+    }
+  }
   // 记录当前具体鸣，供卡片、顶部进度条和浮层共用
   M.currentKey = it.k;
   // 没有入口：这个游戏版本没有团本模块
@@ -800,8 +894,8 @@ function ypMiRunCourt(p, item) {
     cls: S.cls,
     // 职业名
     name: (typeof CLASSES !== 'undefined' && CLASSES && CLASSES[S.cls] && CLASSES[S.cls].hero) || '',
-    // 总效能
-    eff: Math.max(1, Math.round((R.st && (R.st.effAll || R.st.eff)) || 1)),
+    // 总效能：官方底子对象读不到就按 1 兜底，避免引用未加载的模块抛错
+    eff: Math.max(1, Math.round((typeof R !== 'undefined' && R && R.st && (R.st.effAll || R.st.eff)) || 1)),
     // 不是打工队友
     worker: false,
   }];
@@ -891,6 +985,19 @@ function ypMiStart(scopeKey) {
   const M = YP.mi;
   // 统一转字符串，防止 data-v / 测试调用传入非字符串
   const onlyKey = scopeKey ? String(scopeKey) : '';
+  // 僵死自愈：on=true 且 timer=true 还挂着，但 FarmBusy() 仍返回占用（上次部署前的卡王庭状态没超时）
+  if (M.on && M.timer) {
+    // 真有忙占用：尝试强制退出 + 彻底 stop + 清状态，让本次点击干净重启
+    const busyNow = ypFarmBusy();
+    if (busyNow) {
+      // 先强制退出再停
+      ypMiForceLeaveBusy();
+      ypMiStop(`上次流程卡在「${busyNow}」，已强制清理`);
+      // 清掉 on 和 timer，让本次继续往下走
+      M.on = false;
+      M.timer = 0;
+    }
+  }
   // 已在跑：正常情况下不重复注册；若 on=true 却没有定时器，说明上一次异常退出留下僵死锁，允许本次点击接管重启
   if (M.on) {
     // 有下一拍定时器：重复点击给状态；想切换到另一条时明确告知先停止，不能让按钮无响应
@@ -914,6 +1021,17 @@ function ypMiStart(scopeKey) {
   if (YP.running || YP.bw > 0) {
     // 给出可见提示；不停止用户当前的普通流程
     YP.note = '普通炼妖或批命写入仍在运行：请先暂停 / 停止，再开始自动凑秘技';
+    // 警告色
+    YP.noteKind = 'warn';
+    // 面板开着时立即重画
+    if (YP.open) ypRender();
+    // 结束本次启动
+    return;
+  }
+  // 批量提质正在运行：两条自动流程不能同时消耗壶，提示先停止对方
+  if (YP.quality.on) {
+    // 给出可见提示；不自动停掉提质
+    YP.note = '批量提质正在运行，请先停止再凑秘技';
     // 警告色
     YP.noteKind = 'warn';
     // 面板开着时立即重画
@@ -970,7 +1088,8 @@ function ypMiStart(scopeKey) {
   M.status = M.currentKey ? `当前资源「${ypKn(M.currentKey)}」｜准备` : '准备优先补还差数量最少的资源';
   // 记下本次工作的底子：中途被销毁 / 被吃掉 / 被换掉时立即停
   M.baseId = (p.base && p.base.id) || '';
-  M.report = null; M.yinAuto = null; M.riftAuto = null; M.riftBuy = null; M.startedUltra = false;
+  // 再清本轮的临时状态（不恢复自动买钥匙：模组买钥匙走 riftBuyKey，不依赖该开关）
+  M.report = null; M.yinAuto = null; M.riftAuto = null; M.startedUltra = false;
   // 重置库存进展、计划缓存与结算等待，新一轮不受上次停止时的计数影响
   M.progressKey = ''; M.invSig = ''; M.noProgress = 0; M.noProgressCap = 0;
   M.plan = null; M.planRuns = 0; M.recheckAt = 0; M.forceCheck = false;
@@ -1009,6 +1128,8 @@ function ypMiStop(reason, met, quiet) {
   if (M.startedUltra && typeof YP.ultra === 'object' && YP.ultra.on && typeof ypUltraStop === 'function') ypUltraStop('秘技凑齐流程结束');
   // 关运行态
   M.on = false; M.busyClose = false; M.mode = ''; M.startedUltra = false;
+  // 复位熔断计数，下次启动干净起跑
+  M.busyCount = 0;
   // currentKey 保留到下次启动，供结束状态查看；scopeKey 清空，避免停止后的重算继续沿用旧范围
   M.scopeKey = '';
   // 报告：标记为未读，展开浮层后仍保留内容供查看

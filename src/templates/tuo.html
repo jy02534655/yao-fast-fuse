@@ -15,7 +15,7 @@
       <div class="d">消耗：魂玉 ${ypTuoJade(lg)} · 吞掉这件料 · 占 1 个秘技名额 + 1 条词条位。</div>
       <div class="d">不能刻：<b>${ypEsc(l1 || '无')}</b></div>
       <div class="d">能刻但不生效：<b>${sel.ok ? ypEsc(l2 || '无') : '—（当前不能刻）'}</b></div>
-      ${armed ? `<div class="row"><span class="hint" style="flex:1">确认后会立即写入游戏，无法撤销</span><button class="btn" data-yp="tuocancel">取消</button><button class="btn pri" data-yp="tuo" data-yp-confirm="tuo" data-v="${ypEsc(lg.id)}"${leftTuo ? ' disabled' : ''}>${leftTuo ? `确认（${leftTuo}s）` : '点击确认拓印'}</button></div>`
+      ${armed ? `<div class="row"><span class="hint" style="flex:1">确认后会立即写入游戏，无法撤销</span><button class="btn" data-yp="tuocancel">取消</button><button class="btn pri" data-yp="tuo" data-yp-confirm="tuo:${ypEsc(lg.id)}" data-v="${ypEsc(lg.id)}"${leftTuo ? ' disabled' : ''}>${leftTuo ? `确认（${leftTuo}s）` : '点击确认拓印'}</button></div>`
         : (sel.live ? `<div class="row"><span class="hint" style="flex:1">第一次点只进入确认，不会执行</span><button class="btn pri" data-yp="tuo" data-v="${ypEsc(lg.id)}">拓印到「${ypEsc(ypItemLabel(host))}」</button></div>` : '')}
     </div>
 <!-- @endtemplate detail-1 -->

@@ -428,7 +428,10 @@ function ypCaffWashTick() {
       if (!written.ok) return ypCaffWashStop('已洗到目标词条，但锁定保存失败：' + written.msg);
     }
     // 目标全部命中即完成，停止洗练
-    if (hitOnly.length === YP_CAFF_PICK.length) return ypCaffWashStop('已洗到目标词条，已自动锁定');
+    if (hitOnly.length === YP_CAFF_PICK.length) {
+      // 有未锁上的目标说明锁位已满或写入被跳过，如实提示而不是谎称已自动锁定
+      return ypCaffWashStop(lockNow.length ? '已洗到目标词条，但锁位已满，未能自动锁定，请手动处理' : '已洗到目标词条，已自动锁定');
+    }
     // 只命中部分目标：本轮已锁好，继续洗剩下的目标
   }
   // 次数上限，避免材料异常时无限循环
@@ -438,6 +441,9 @@ function ypCaffWashTick() {
   // 没有词条表时直接停止，避免反复空跑
   if (!table) return ypCaffWashStop('当前游戏版本缺少腐化词条表，洗练停止');
   // 洗练是重掷而不是追加：先清掉旧词条，否则原版只会固定已有两条
+  // 先快照旧词条与腐化标记；腐化失败或没有产出新词条时恢复，避免玩家词条被永久清空
+  const prevCaff = it.abyss ? it.abyss.caff : null;
+  const prevCor = it.abyss ? it.abyss.cor : 0;
   if (it.abyss) {
     // 取消腐化完成标记，让原版按新词条重新结算
     it.abyss.cor = 0;
@@ -449,8 +455,28 @@ function ypCaffWashTick() {
     // 使用最外层包装，保持其他模组的结算逻辑；权重表只在缺失时为空
     globalThis.abyssCorrupt(it, table);
   } catch (e) {
+    // 腐化失败时恢复旧词条，避免先删后写导致词条丢失
+    if (it.abyss) {
+      // 还原旧词条
+      it.abyss.caff = prevCaff;
+      // 还原腐化完成标记
+      it.abyss.cor = prevCor;
+    }
     // 显示具体错误并停止
     return ypCaffWashStop('腐化失败：' + ((e && e.message) || e));
+  }
+  // 腐化后没有产出任何词条：同样属于失败，恢复旧词条
+  const rolled = it.abyss && Array.isArray(it.abyss.caff) ? it.abyss.caff : null;
+  if (!rolled || !rolled.length) {
+    // 恢复旧词条
+    if (it.abyss) {
+      // 还原旧词条
+      it.abyss.caff = prevCaff;
+      // 还原腐化完成标记
+      it.abyss.cor = prevCor;
+    }
+    // 说明原因并停止，避免继续空跑消耗材料
+    return ypCaffWashStop('本次腐化没有产出词条（可能材料不足），已停止并保留原有词条');
   }
   // 记录尝试次数
   YP_CAFF_WASH.n++;
@@ -514,6 +540,17 @@ function ypCaffWashStart() {
   if (!it.abyss) {
     // 提示该装备无法洗练
     YP_CAFF_WASH.msg = '这件装备不支持蚀刻，换一件试试';
+    // 刷新面板
+    return ypCaffFloatDraw();
+  }
+  // 目标词条必须能被锁保留；锁位已满且存在未锁目标时永远洗不出来，直接拒绝启动
+  const locks = ypCaffLocks(it);
+  // 目标中未被锁定的部分
+  const unlocked = YP_CAFF_PICK.filter(k => !locks.includes(k));
+  // 锁位满且有未锁目标时合并逻辑每次都会恢复旧锁，目标无法保留
+  if (unlocked.length && locks.length >= YP_CAFF_LOCK_MAX) {
+    // 提示先解锁一条腾出锁位
+    YP_CAFF_WASH.msg = '锁位已满，目标词条 ' + unlocked.map(ypCaffName).join('、') + ' 无法保留；请先解锁一条再洗练';
     // 刷新面板
     return ypCaffFloatDraw();
   }
@@ -943,8 +980,12 @@ function ypCaffRestoreItem(it) {
     // 表示有修改
     return true;
   }
-  // 缺失锁定项时用旧词条作为另一条的兜底
+  // 缺失锁定项时按锁配置恢复；锁配置随物品持久化，本身就是玩家获得过该词条的证据
   const next = ypCaffMerge(current, [], current, locks);
+  // 恢复结果与当前完全一致时无需改写
+  const sameNow = next.length === current.length && next.every((k, i) => k === current[i]);
+  // 完全无需恢复时不改写词条与孔位
+  if (sameNow) return false;
   // 写回最终列表
   a.caff = next;
   // 已存在 caffx 时同步，防止护肝合集之后用旧备份覆盖

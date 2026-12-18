@@ -925,8 +925,8 @@ function ypValHead(apt, g, keys, c) {
   let n = 0, sum = 0;
   // 逐条目标
   for (const k of keys || []) {
-    // 有效目标 = 词条表里存在的条目；秘技不计入分子也不计入分母
-    if (!AFF || !AFF[k]) continue;
+    // 有效目标 = 词条表里存在的条目；秘技不计入分子也不计入分母（词表未加载时直接跳过，避免读空表报错）
+    if (typeof AFF === 'undefined' || !AFF || !AFF[k]) continue;
     // 逐条实际档位
     const hi = ypHiReq(k, c) ? 1 : 0;
     // 当前候选的值（这里保留 yaoLine 的 min(v, cap×1.25) 截断，代表实际能吃到多少）

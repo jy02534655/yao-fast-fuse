@@ -245,8 +245,8 @@ function main() {
   const srcMarks = countOf(code, 'data-yp=');
   // 源码里出现的全部静态 data-yp 取值，压缩后每个取值都必须仍可查到（含 ${...} 的运行时拼接不参与比对）
   const srcMarkVals = new Set([...code.matchAll(/data-yp="([^"]*)"/g)].map(m => m[1]).filter(v => !v.includes('${')));
-  // 不压缩：直接落盘（用于逐字节比对与调试）
-  if (!MINIFY) return emit(code, srcLen, srcLines, srcVer, srcMarks);
+  // 不压缩：直接落盘（用于逐字节比对与调试）；同样要做 data-yp 取值自检
+  if (!MINIFY) return emit(code, srcLen, srcLines, srcVer, srcMarks, srcMarkVals);
   // 压缩：terser 是异步 API，用 then 链式写（不引入 await / try-catch）
   const terser = require('terser');
   // 开始压缩

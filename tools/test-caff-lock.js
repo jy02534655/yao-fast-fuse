@@ -216,7 +216,7 @@ result = vm.runInContext(`(() => {
 })()`, ctx);
 check(result.ok && result.locked[0] === 'shard', '共享仓库物品按 ID 正确解析');
 
-// 场景七：JSON 存档往返后锁仍在；缺失词条可在延迟读档回调后恢复
+// 场景七：JSON 存档往返后锁仍在；缺失词条可在延迟读档回调后按锁配置恢复
 result = vm.runInContext(`(() => {
   resetItems();
   const it = makeItem('w7', ['scorch', 'rust']);
@@ -285,13 +285,14 @@ result = vm.runInContext(`(() => {
 })()`, ctx);
 check(result.len === 3 && result.holeSock === 1, '缺少孔位元数据时不把旧额外孔重复计入基础孔');
 
-// 场景八之三：其他模组的未知格式安全词条不能被本模组清除
+// 场景八之三：其他模组的未知格式安全词条也能锁定；被外部移除后按锁配置恢复
 result = vm.runInContext(`(() => {
   resetItems();
   const it = makeItem('w8c', ['scorch', 'modded_extra'], { abyss: { lv: 5, n: 5, cor: 1, caff: ['scorch', 'modded_extra'] } });
   S.inv.push(it);
   ypCaffToggle(it, 'scorch', true);
   const lockedUnknown = ypCaffToggle(it, 'modded_extra', true);
+  // 其他模组把 modded_extra 移除，只剩 scorch；锁配置仍在，读档恢复应把它补回
   it.abyss.caff = ['scorch'];
   it.caffx = ['scorch'];
   ypCaffRestoreAll(false);

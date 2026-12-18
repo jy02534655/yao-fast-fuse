@@ -42,7 +42,27 @@
 
 <!-- @template rows-1 -->
 <div class="basecard-wrap">
-<button class="basecard${cur ? ' on' : ''}${rating.ok ? ' ok' : ' bad'}" data-yp="favpickone" data-v="${ypEsc(s.id)}" title="${ypEsc(reason)}">
+${separateEntry ? `<div class="basecard${cur ? ' on' : ''}${rating.ok ? ' ok' : ' bad'}" title="${ypEsc(reason)}">
+      <span class="basecard-head">
+        <span class="basecard-title"><b class="basecard-name">${ypEsc(yaoName(s))}</b><small>${ypEsc(ypKind(s.kind))} · ${(s.sk || []).length} 条</small></span>
+        <span class="basecard-tags">${isNew ? '<i class="basetag new">本批新产</i>' : ''}${showSeedTag ? '<i class="basetag seed">本批主灵</i>' : ''}${s.keep ? '<i class="basetag">已收藏</i>' : ''}${s.lock ? '<i class="basetag">画押</i>' : ''}${cur ? '<i class="basetag cur">当前毕业底子</i>' : ''}${separateEntry && cur ? '' : `<i class="basetag ${rating.ok ? 'good' : 'warn'}">${tag}</i>`}</span>
+      </span>
+      <span class="basecard-stats">
+        <span class="stat grow"><small>成长</small><b>${g.toFixed(3)}</b></span>
+        <span class="stat"><small>攻</small><b>${Math.round(Number(apt[0]) || 0)}</b></span>
+        <span class="stat"><small>御</small><b>${Math.round(Number(apt[1]) || 0)}</b></span>
+        <span class="stat"><small>灵</small><b>${Math.round(Number(apt[2]) || 0)}</b></span>
+      </span>
+      <span class="basecard-foot"><span>${ypEsc(progress)} · ${ypEsc(junk)}</span><em>选底后将用于方案与毕业</em></span>
+      ${detailOpen ? `<span class="basecard-detail"><small>来源</small><b>${srcTxt}</b><small>技能</small><b>${skList || '无词条'}</b></span>` : ''}
+    </div>
+    <span class="basecard-tools">
+      <button class="btn tiny" data-yp="qualitydetail" data-v="${ypEsc(s.id)}" title="展开或收起该候选的属性、技能与来源">${detailOpen ? '收起详情' : '详情'}</button>
+      <button class="btn pri tiny" data-yp="qualitychoosebase" data-v="${ypEsc(s.id)}"${cur ? ' disabled' : ''} title="${cur ? '这只已是当前毕业底子' : '选作毕业底子，将用于方案与毕业'}">${cur ? '当前毕业底子' : '选作毕业底子'}</button>
+      ${canManualKeep ? `<button class="btn tiny" data-yp="qualitykeep" data-v="${ypEsc(s.id)}" title="${s.keep ? '这只已经收藏' : '只收藏这只；模组不会在合成成功时自动收藏'}">${s.keep ? '已收藏' : '收藏'}</button>` : ''}
+      ${canManualKeep ? `<button class="btn tiny" data-yp="qualitycopyid" data-v="${ypEsc(s.id)}" title="复制这只产物的 ID，便于之后去全壶按 ID 查找">复制 ID</button>` : ''}
+      ${canSetCore ? `<label class="corechk" data-yp-confirm="qualitycore:${ypEsc(s.id)}" title="${isSeed ? '取消后移出主灵链；妖灵仍在壶中，执行计数会重置' : '勾选后加入主灵链；最多与「并行主灵」数量一致'}"><input type="checkbox" data-yp="qualitycore" data-v="${ypEsc(s.id)}"${isSeed ? ' checked' : ''}${YP.confirm && YP.confirm.act === 'qualitycore' && YP.confirm.id === s.id && ypArmLeft() > 0 ? ' disabled' : ''}><em>${isSeed ? '移出主灵链' : '加入主灵链'}${YP.confirm && YP.confirm.act === 'qualitycore' && YP.confirm.id === s.id ? (ypArmLeft() ? `（确认 ${ypArmLeft()}s）` : '（点击确认执行）') : ''}</em></label>` : ''}
+    </span>` : `<button class="basecard${cur ? ' on' : ''}${rating.ok ? ' ok' : ' bad'}" data-yp="favpickone" data-v="${ypEsc(s.id)}" title="${ypEsc(reason)}">
       <span class="basecard-head">
         <span class="basecard-title"><b class="basecard-name">${ypEsc(yaoName(s))}</b><small>${ypEsc(ypKind(s.kind))} · ${(s.sk || []).length} 条</small></span>
         <span class="basecard-tags">${isNew ? '<i class="basetag new">本批新产</i>' : ''}${showSeedTag ? '<i class="basetag seed">本批主灵</i>' : ''}${s.keep ? '<i class="basetag">已收藏</i>' : ''}${s.lock ? '<i class="basetag">画押</i>' : ''}<i class="basetag ${rating.ok ? 'good' : 'warn'}">${tag}</i></span>
@@ -57,8 +77,9 @@
     </button>
     ${canManualKeep || canSetCore ? `<span class="basecard-tools">
       ${canManualKeep ? `<button class="btn tiny" data-yp="qualitykeep" data-v="${ypEsc(s.id)}" title="${s.keep ? '这只已经收藏' : '只收藏这只；模组不会在合成成功时自动收藏'}">${s.keep ? '已收藏' : '收藏'}</button>` : ''}
-      ${canSetCore ? `<label class="corechk" title="${isSeed ? '取消勾选后移出并行主灵；妖灵仍在壶中，执行计数会重置' : '勾选后加入并行主灵，下批次继续用它作为主灵；最多与「并行主灵」数量一致'}"><input type="checkbox" data-yp="qualitycore" data-v="${ypEsc(s.id)}"${isSeed ? ' checked' : ''}><em>下批次继续</em></label>` : ''}
-    </span>` : ''}
+      ${canManualKeep ? `<button class="btn tiny" data-yp="qualitycopyid" data-v="${ypEsc(s.id)}" title="复制这只产物的 ID，便于之后去全壶按 ID 查找">复制 ID</button>` : ''}
+      ${canSetCore ? `<label class="corechk" data-yp-confirm="qualitycore:${ypEsc(s.id)}" title="${isSeed ? '取消后移出主灵链；妖灵仍在壶中，执行计数会重置' : '勾选后加入主灵链；最多与「并行主灵」数量一致'}"><input type="checkbox" data-yp="qualitycore" data-v="${ypEsc(s.id)}"${isSeed ? ' checked' : ''}${YP.confirm && YP.confirm.act === 'qualitycore' && YP.confirm.id === s.id && ypArmLeft() > 0 ? ' disabled' : ''}><em>${isSeed ? '移出主灵链' : '加入主灵链'}${YP.confirm && YP.confirm.act === 'qualitycore' && YP.confirm.id === s.id ? (ypArmLeft() ? `（确认 ${ypArmLeft()}s）` : '（点击确认执行）') : ''}</em></label>` : ''}
+    </span>` : ''}`}
 </div>
 <!-- @endtemplate rows-1 -->
 
@@ -120,7 +141,7 @@ ${lead}「${ypEsc(yaoName(best.s))}」${favTag}：已带 <b>${best.hit}</b>/${be
 <div class="ypmask" data-yp="favpickclose">
     <div class="ypmodal favpickmodal" data-yp="pickstop">
       <div class="pickhead">
-        <div class="ttl"><b>选择合适的底子</b><small>成长与资质决定最终属性</small></div>
+        <div class="ttl"><b>${YP.quality && YP.quality.replaceSeedIdx ? '替换主灵 #' + YP.quality.replaceSeedIdx : '选择合适的底子'}</b><small>${YP.quality && YP.quality.replaceSeedIdx ? '点选一只妖灵写入该槽位；槽位编号与产物归属不变' : '成长与资质决定最终属性'}</small></div>
         <span class="sel">显示 ${list.length} / ${allN} 只${hiddenN ? ` · 已筛掉 ${hiddenN}` : ''}</span>
         <button class="btn icon" data-yp="favpickclose" title="关闭" aria-label="关闭">×</button>
       </div>
@@ -207,6 +228,10 @@ ${lead}「${ypEsc(yaoName(best.s))}」${favTag}：已带 <b>${best.hit}</b>/${be
   </div>
 <!-- @endtemplate ypTargetPage-1 -->
 
+<!-- @template seedlist-1 -->
+<div class="seedlist">${seedRows.map(r => `<div class="seedrow ${r.invalid ? 'invalid' : ''}" title="${r.invalid ? (r.invalid.code === 'core_gone' ? '主灵已不在壶中，保留槽位等替换' : '主灵已被收藏、画押、绑定或毕业占用，保留槽位等替换') : '主灵 #' + r.idx + '：成长 / 资质最高者，本批产物的归属链'}"><span class="seedidx">#${r.idx}</span><span class="seedname">${r.invalid ? ypEsc(r.invalid.id) : ypEsc(yaoName(r.s))}</span><span class="seedstats">${r.invalid ? (r.invalid.code === 'core_gone' ? '已不在壶中' : '已被占用') : '成长 ' + (Number(r.s.g) || 0).toFixed(3) + ' · 攻 ' + Math.round(Number(r.s.apt && r.s.apt[0]) || 0) + ' / 御 ' + Math.round(Number(r.s.apt && r.s.apt[1]) || 0) + ' / 灵 ' + Math.round(Number(r.s.apt && r.s.apt[2]) || 0)}</span><span class="seedchild">名下产物 ${r.childN}</span>${r.invalid ? `<button class="btn tiny" data-yp="qualityreplaceseed" data-v="${r.idx}">替换</button>` : ''}</div>`).join('')}</div>
+<!-- @endtemplate seedlist-1 -->
+
 <!-- @template ypQualityPage-1 -->
 <div class="quality-page">
     <section class="quality-hero">
@@ -214,7 +239,7 @@ ${lead}「${ypEsc(yaoName(best.s))}」${favTag}：已带 <b>${best.hit}</b>/${be
     </section>
     <section class="quality-grid">
       <div class="quality-card">
-        <div class="quality-card-head"><h3>批量定向合成</h3><span class="status ${q.on ? 'run' : ''}">${q.on ? '执行中' : ypEsc(q.stop || '未运行')}</span></div>
+        <div class="quality-card-head"><h3>批量定向合成</h3><span class="status ${q.on ? 'run' : ''}">${q.on ? '执行中' : ypEsc(q.stop || '未运行')}</span>${q.stopCode && !q.on ? `<button class="stopbadge" data-yp="stophelp" title="查看停止原因代码与处理建议">${ypEsc(q.stopCode)}</button>` : ''}</div>
         <div class="quality-controls">
           <label>并行主灵<select data-yp="qualityparallel" ${q.on ? 'disabled' : ''}>${[1, 2, 3, 4].map(n => `<option value="${n}"${(q.parallel || 1) === n ? ' selected' : ''}>${n} 只（一次出 ${n} 个底子）</option>`).join('')}</select></label>
           <label>每只轮数<select data-yp="qualitygoal" ${q.on ? 'disabled' : ''}>${[1, 3, 5, 10].map(n => `<option value="${n}"${q.goal === n ? ' selected' : ''}>${n} 轮（每只配 ${n * 2} 只副灵）</option>`).join('')}</select></label>
@@ -227,10 +252,11 @@ ${lead}「${ypEsc(yaoName(best.s))}」${favTag}：已带 <b>${best.hit}</b>/${be
         <div class="quality-actions">
           <button class="btn pri" data-yp="qualitystart" data-yp-confirm="quality" ${q.on || !plan.ok || (YP.confirm && YP.confirm.act === 'quality' && ypArmLeft() > 0) ? 'disabled' : ''} title="${ypEsc(startTip)}">${YP.confirm && YP.confirm.act === 'quality' ? (ypArmLeft() ? `确认（${ypArmLeft()}s）` : '点击确认批量合成') : startText}</button>
           ${q.on ? '<button class="btn danger" data-yp="qualitystop">停止并保留产物</button>' : ''}
-          ${canRestart && !q.on ? '<button class="btn" data-yp="qualityagain">重置计数，再来一批</button>' : ''}
+          ${canRestart && !q.on ? `<button class="btn" data-yp="qualityagain" data-yp-confirm="qualityagain" ${(YP.confirm && YP.confirm.act === 'qualityagain' && ypArmLeft() > 0) ? 'disabled' : ''}>${YP.confirm && YP.confirm.act === 'qualityagain' ? (ypArmLeft() ? `确认（${ypArmLeft()}s）` : '点击确认开启新一批') : '开启新一批（旧产物退出本批保护）'}</button>` : ''}
           <button class="btn" data-yp="favpick">从全壶选底</button>
           <button class="btn" data-yp="go" data-v="2">不用提质，直接下一步 →</button>
         </div>
+        ${stopInfo ? `<details class="stoppanel"${stopInfo.advice ? ' open' : ''}><summary><b>停止原因</b><span class="stopcode">${ypEsc(stopInfo.code)}</span><span class="protect-more">展开</span></summary><div class="stopbody"><div class="stopmsg">${ypEsc(q.stop)}</div>${stopInfo.advice ? `<div class="stopadvice">处理建议：${ypEsc(stopInfo.advice)}</div>` : ''}</div></details>` : ''}
         <div class="hint">并行主灵各自独立成链：每只按「优先方向」选最高成长 / 资质作为核心，两次副灵先看目标来源，再看杂秘技 / 杂灵技数量；各跑设定的轮数，一次可产出多只底子。每轮的新产物只作为该行下一轮主灵，不会自动收藏；只有点产物卡上的「收藏」才会收藏；候选卡上的「下批次继续」勾选框可手动调整下一批主灵。缺副灵 / 魂玉 / 金币、接口失败或手动停止后不会开下一轮，离开本页或关闭面板也会停止。</div>
       </div>
       <aside class="quality-card protect-card">
@@ -252,7 +278,9 @@ ${lead}「${ypEsc(yaoName(best.s))}」${favTag}：已带 <b>${best.hit}</b>/${be
     </section>
     <section class="quality-outputs">
       <div class="quality-section-head"><div><h3>主灵与候选底子（${cleanRows.length}）</h3><p>这张列表兼作「下一批主灵」和「可选的毕业底子」：金色描边 = 当前选中的底子；「本批主灵」标签 = 下一轮会继续培养的妖灵（可勾选「下批次继续」调整）。点卡片即选它作为毕业底子，「收藏」需手动点击。</p></div><label class="basesort"><span>排序</span><select data-yp="qualitysort"><option value="grad"${q.sort === 'grad' ? ' selected' : ''}>毕业 / 命中优先</option><option value="growth"${q.sort === 'growth' ? ' selected' : ''}>成长从高到低</option><option value="apt"${q.sort === 'apt' ? ' selected' : ''}>资质总和从高到低</option><option value="hit"${q.sort === 'hit' ? ' selected' : ''}>有效命中优先</option></select></label><button class="btn" data-yp="favpick">比较全壶候选</button></div>
+      ${seedRows.length ? `<div class="quality-seedlist-head"><h4>当前主灵链</h4><p>每只主灵按成长 / 资质选出，本批产物按归属挂在对应链下；主灵失效时产物仍受保护。</p></div>${__YP_HTML__('targets/seedlist-1')}` : ''}
       ${outputCards ? `<div class="basecard-list">${outputCards}</div>` : '<div class="quality-empty wide">还没有本批产物。可先开始一组，或从全壶已有底子中选择。</div>'}
+      ${junkN ? `<details class="junkfold"><summary><b>本批有 ${junkN} 只杂灵技产物未显示（仍受保护）</b><span class="protect-more">查看</span></summary><div class="basecard-list">${junkCards}</div></details>` : ''}
     </section>
   </div>
 <!-- @endtemplate ypQualityPage-1 -->

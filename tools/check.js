@@ -45,6 +45,10 @@ const QUALITY_TEST = path.join(ROOT, 'tools', 'test-quality-gate.js');
 const WORKSHOP_TEST = path.join(ROOT, 'tools', 'test-quality-workshop.js');
 // 深渊腐化词条锁、护肝替换兼容与读档恢复
 const CAFF_TEST = path.join(ROOT, 'tools', 'test-caff-lock.js');
+// 腐化词条锁模拟数据拟真场景（官方接口、异常路径、锁位冲突）
+const CAFF_SIM_TEST = path.join(ROOT, 'tools', 'test-sim-scenarios.js');
+// 本轮评审修复回归：主灵槽位、腐化回滚、夺魂配额、宿主锁定、换残页止损
+const FIX_TEST = path.join(ROOT, 'tools', 'test-fix-regressions.js');
 
 // 运行环境 / 游戏侧提供的全局名：源码里不声明，但运行时一定存在
 const RUNTIME_GLOBALS = new Set([
@@ -237,13 +241,15 @@ function isRef(parent, key) {
 // 扫描「读了但当前作用域未声明、也不是运行时全局」的标识符，避免块级声明被误当成全文件可见
 function checkUndefined(src) {
   // 解析成 AST
-  const ast = acorn.parse(src, { ecmaVersion: 'latest', sourceType: 'script' });
+  const ast = acorn.parse(src, { ecmaVersion: 'latest', sourceType: 'script', locations: true });
+  // 按行切开源码，报错时好定位出处
+  const srcRows = src.split('\n');
   // 全局作用域：所有分片共享这一层，保留跨文件顶层声明与提升语义
   const globalScope = { parent: null, kind: 'global', names: new Set() };
   // 引用先记录、遍历结束后统一解析，这样同作用域后声明的 var/function 也按提升处理
   const refs = [];
-  // 被 typeof 守卫过的名字：保留原有口径，任何位置守卫过的可选全局都放行
-  const guarded = new Set();
+  // 被 typeof 守卫过的名字：记录守卫所在作用域，只有在该作用域及其内层引用才算安全
+  const guarded = [];
   // 找到最近的函数或全局作用域，供 var 与函数声明提升使用
   const hoistScope = scope => {
     // 从当前作用域向上找
@@ -289,8 +295,8 @@ function checkUndefined(src) {
       const target = parent.kind === 'var' ? hoistScope(cur) : cur;
       declare(node.id, target);
     }
-    // typeof 守卫：记下名字，不把它的参数当普通引用
-    if (node.type === 'UnaryExpression' && node.operator === 'typeof' && node.argument && node.argument.type === 'Identifier') guarded.add(node.argument.name);
+    // typeof 守卫：记下名字与作用域，不把它的参数当普通引用
+    if (node.type === 'UnaryExpression' && node.operator === 'typeof' && node.argument && node.argument.type === 'Identifier') guarded.push({ name: node.argument.name, scope: cur });
     // 遍历子节点
     Object.keys(node).forEach(k => {
       // 跳过位置信息
@@ -311,8 +317,8 @@ function checkUndefined(src) {
     if (!isRef(parent, key)) return;
     // typeof 守卫的参数不计为未声明引用
     if (parent.type === 'UnaryExpression' && parent.operator === 'typeof') return;
-    // 保存引用所在作用域，稍后沿作用域链解析
-    refs.push({ name: node.name, scope });
+    // 保存引用所在作用域与行号，稍后沿作用域链解析
+    refs.push({ name: node.name, scope, line: node.loc ? node.loc.start.line : 0 });
   };
   // 开始遍历
   walk(ast, globalScope, null, '');
@@ -320,8 +326,21 @@ function checkUndefined(src) {
   const unknown = new Map();
   // 逐个引用沿父作用域查找
   for (const ref of refs) {
-    // 出现过 typeof 守卫的可选全局直接放行
-    if (guarded.has(ref.name) || RUNTIME_GLOBALS.has(ref.name)) continue;
+    // 游戏运行时提供的全局直接放行
+    if (RUNTIME_GLOBALS.has(ref.name)) continue;
+    // typeof 守卫只在守卫所在作用域及其内层有效：守卫作用域必须是引用作用域的祖先
+    const guardScope = guarded.filter(g => g.name === ref.name).some(g => {
+      // 从引用作用域向上找
+      let c = ref.scope;
+      // 命中守卫作用域说明这个引用被守卫覆盖
+      while (c) {
+        if (c === g.scope) return true;
+        c = c.parent;
+      }
+      return false;
+    });
+    // 被同作用域的 typeof 守卫覆盖就放行
+    if (guardScope) continue;
     // 从内层向外层查找绑定
     let cur = ref.scope;
     let found = false;
@@ -331,11 +350,17 @@ function checkUndefined(src) {
     }
     // 找到声明就不是未声明标识符
     if (found) continue;
-    // 累计未声明次数
-    unknown.set(ref.name, (unknown.get(ref.name) || 0) + 1);
+    // 累计未声明次数，最多记 3 处出处，避免输出过长
+    const hit = unknown.get(ref.name) || { n: 0, where: [] };
+    // 次数加一
+    hit.n++;
+    // 记录源码行内容，便于定位
+    if (hit.where.length < 3 && ref.line) hit.where.push(`L${ref.line}: ${(srcRows[ref.line - 1] || '').trim().slice(0, 60)}`);
+    // 写回
+    unknown.set(ref.name, hit);
   }
   // 转成输出列表
-  const list = [...unknown.entries()].map(([name, n]) => `${name}×${n}`);
+  const list = [...unknown.entries()].map(([name, info]) => `${name}×${info.n}（${info.where.join(' | ')}）`);
   // 有未声明标识符就失败，并给出名字与次数
   if (list.length) return fail(`源码里有未声明标识符：${list.join('、')}`);
   // 输出通过项
@@ -345,7 +370,7 @@ function checkUndefined(src) {
 // 跑回归用例：炼妖批量循环 + 底子入口 + 秘境层数 + 毕业容量
 function checkRegressionTests() {
   // 逐个用例执行
-  [FUSE_TEST, BASE_TEST, RIFT_TEST, GRAD_TEST, PREVIEW_TEST, TEMPLATE_TEST, REVIEW_TEST, FLOW_TEST, QUALITY_TEST, WORKSHOP_TEST, CAFF_TEST].forEach(test => {
+  [FUSE_TEST, BASE_TEST, RIFT_TEST, GRAD_TEST, PREVIEW_TEST, TEMPLATE_TEST, REVIEW_TEST, FLOW_TEST, QUALITY_TEST, WORKSHOP_TEST, CAFF_TEST, CAFF_SIM_TEST, FIX_TEST].forEach(test => {
     // 用例缺失说明门禁不完整
     if (!fs.existsSync(test)) return fail(`缺少回归用例 ${path.relative(ROOT, test)}`);
     // 用子进程跑，失败时把输出带出来

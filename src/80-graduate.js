@@ -1,66 +1,5 @@
 /* ---------- 一键毕业：只写已选灵技 / 契 → 升高级 → 夺魂补鸣 → 复核入器 ---------- */
-// 是不是「鸣」（x:m.*，魂自带、残页抽不到）
-function ypIsMing(k) {
-  // 游戏表优先
-  const M = (typeof YAO_MI !== 'undefined') ? YAO_MI[k] : null;
-  // 表命中按 kind 判断
-  if (M) return M.kind === 'ming';
-  // 兜底按前缀
-  return /^x:m\./.test(String(k));
-}
-// 是不是「契」（x:q.*）
-function ypIsQiKey(k) {
-  // 游戏表优先
-  const M = (typeof YAO_MI !== 'undefined') ? YAO_MI[k] : null;
-  // 表命中按 kind 判断
-  if (M) return M.kind === 'qi';
-  // 兜底按前缀
-  return /^x:q\./.test(String(k));
-}
-// 秘技条数：优先用游戏函数
-function ypMiN(s) {
-  // 游戏函数在就用
-  if (typeof yaoMiCount === 'function') return yaoMiCount(s);
-  // 兜底自己数
-  return s ? (s.sk || []).filter(x => ypIsMi(x.k)).length : 0;
-}
-// 总条数上限：优先用游戏函数（骊珠 18）
-function ypCapN(s) {
-  // 游戏函数在就用
-  if (typeof yaoLineCap === 'function') return yaoLineCap(s);
-  // 兜底 16
-  return 16;
-}
-// 秘技上限：优先用游戏给出的逐只上限（不同妖灵 / 装备种类可能不同）；读不到再退回平衡表 / 4
-function ypMiCap(s) {
-  // 游戏逐只上限（有底子对象才问，避免拿 undefined 调游戏函数）
-  if (s && typeof yaoMiMax === 'function') {
-    // 取实际值
-    const n = +yaoMiMax(s);
-    // 有效就用
-    if (n > 0) return n;
-  }
-  // 兼容另一种命名
-  if (s && typeof yaoMiCap === 'function') {
-    // 取实际值
-    const n = +yaoMiCap(s);
-    // 有效就用
-    if (n > 0) return n;
-  }
-  // 平衡表里的全局上限
-  if (typeof YAO_MI_MAX !== 'undefined' && +YAO_MI_MAX > 0) return +YAO_MI_MAX;
-  // 兜底 4
-  return 4;
-}
-// 按 id 实时取壶里的妖灵：毕业流程每拍都重新取，避免夺魂换 id 后继续拿旧对象
-function ypSoulById(id) {
-  // 没 id
-  if (!id) return null;
-  // 账号数据不在
-  if (typeof A === 'undefined' || !A || !A.yao || !A.yao.pot) return null;
-  // 在壶里找
-  return A.yao.pot.find(s => s && s.id === id) || null;
-}
+// 通用词条判定与容量查询已迁至 20-inventory.js，供提质工作台 / 凑秘技 / 毕业等流程共用
 // 壶里带某条鸣的魂（排除底子、誓约、收藏与画押魂）
 function ypMingSouls(k, base) {
   // 结果
@@ -1019,8 +958,8 @@ function ypUltraTick() {
   const pick = ypUltraPick();
   // 队伍不够：停
   if (pick.party.length < 4) return ypUltraStop('可用友军不足 4 人');
-  // 开打
-  const ok = ultraStart(pick.party.map(c => c.slot), 0);
+  // 开打：官方终焉入口缺失时不能硬调，否则会抛错（交给下方的开不起来分支收尾）
+  const ok = typeof ultraStart === 'function' ? ultraStart(pick.party.map(c => c.slot), 0) : false;
   // 开不起来：停（避免无限重试）
   if (!ok) return ypUltraStop('终焉本开不起来（可能仍在战斗 / 团本 / 秘境里）');
   // 状态
@@ -1519,8 +1458,12 @@ function ypGradReset() {
   G.used = { pages: 0, hi: 0, soul: 0, jade: 0, gold: 0 };
   // 夺魂计数
   G.soulTry = 0; G.soulOk = 0; G.soulFail = 0;
+  // 每条鸣已消耗的魂数，用于单条鸣的安全阀
+  G.soulByMing = {};
   // 结束态与入器核对信息
   G.stop = ''; G.imbued = ''; G.hostId = ''; G.hostSlot = ''; G.imbueWhere = ''; G.mingGain = [];
+  // 开跑时锁定的宿主 id：运行中不再跟随面板上的改动
+  G.hostPick = '';
   G.result = null; G.finalSk = null; G.upShort = 0; G.paint = 0;
 }
 // 夺魂前资源安全阀：返回 true 表示已停
@@ -1535,6 +1478,21 @@ function ypGradGuard() {
   if (cost.gold > 0 && S.gold - cost.gold < YP.guard.gold) { ypGradFinish(`安全阀：夺魂后金币将低于 ${ypNum(YP.guard.gold)}`); return true; }
   // 通过
   return false;
+}
+// 夺魂安全阀：按目标鸣条数与实际夺魂概率，算出单条鸣允许消耗的魂数上限
+function ypGradSoulCap(G, base, ming) {
+  // 夺魂概率：优先用游戏给出的实际值，缺失时沿用 25% 兜底
+  const p = typeof ypStealP === 'function' ? Math.max(.01, Math.min(1, ypStealP())) : .25;
+  // 还缺的鸣条数：只统计本次开跑的目标鸣，已拿到或底子自带的都不算
+  const n = Math.max(1, G.mings.filter(k => !G.mingDone.includes(k) && !base.sk.some(x => x.k === k)).length);
+  // 整体成功率 = 每条成功率^n ≥ 0.9，每条允许的失败概率 q 满足 (1-q)^n = 0.9
+  const allowedFail = 1 - Math.pow(0.9, 1 / n);
+  // 1-p 的幂次降到 q 以下即可；向上取整保证整体成功率不低于 90%
+  const need = Math.max(1, Math.ceil(Math.log(allowedFail) / Math.log(1 - p)));
+  // 已为这条鸣消耗过的不再计入新配额
+  const used = (G.soulByMing || {})[ming] || 0;
+  // 允许的消耗上限：命数之外再多给 1 只余量，避免概率边缘反复补一只
+  return Math.max(1, need + 1 - used);
 }
 // 阶段：补齐已选基础灵技
 function ypGradLing(G, base) {
@@ -1674,6 +1632,22 @@ function ypGradSoul(G, base) {
   if (!souls.length) { G.mingFail.push({ k: ming, why: '壶里没有带这条鸣的魂' }); G.mingDone.push(ming); return true; }
   // 安全阀
   if (ypGradGuard()) return false;
+  // 单条鸣的消耗上限：按实际夺魂概率与剩余条数算命数，避免一条难抢的鸣把整壶魂烧光
+  const mingCap = ypGradSoulCap(G, base, ming);
+  // 这条鸣已经消耗过多少只魂
+  const mingUsed = (G.soulByMing || {})[ming] || 0;
+  // 超过单条上限：换下一条鸣，不要把所有魂都烧在这一条上
+  if (mingUsed >= mingCap) {
+    // 记录失败原因
+    G.mingFail.push({ k: ming, why: `已消耗 ${mingUsed} 只魂仍未抢到（上限 ${mingCap} 只）` });
+    // 标记完成，换下一条
+    G.mingDone.push(ming);
+    // 说明
+    YP.note = `夺魂失败：这条鸣已用 ${mingUsed} 只魂仍未抢到，换下一条鸣（${ypKn(ming)}）`;
+    YP.noteKind = '';
+    // 继续
+    return true;
+  }
   // 次数上限按开跑目标的备魂总量计算，并保留 12 次余量；避免较多鸣被固定 60 次提前截断
   const soulCap = Math.max(60, G.mings.reduce((n, k) => n + ypMiSoulNeed(k), 0) + 12);
   // 超过安全上限
@@ -1684,6 +1658,9 @@ function ypGradSoul(G, base) {
   const r = yaoFuse(base.id, souls[0].id);
   // 次数与消耗
   G.soulTry++; G.used.soul++;
+  // 记到这条鸣的消耗计数
+  if (!G.soulByMing) G.soulByMing = {};
+  G.soulByMing[ming] = mingUsed + 1;
   // 实际扣的魂玉
   G.used.jade += Math.max(0, j0 - A.yao.jade);
   // 实际扣的金币
@@ -1723,8 +1700,15 @@ function ypGradSoul(G, base) {
 function ypGradImbue(G, base) {
   // 宿主候选
   const hosts = ypHosts();
-  // 指定或第一件
-  const host = (YP.hostId && hosts.find(x => x.id === YP.hostId)) || hosts[0];
+  // 开跑时锁定了宿主：锁定值失效就不猜，停下来让玩家确认，避免入器进错装备
+  if (G.hostPick && !hosts.some(x => x.id === G.hostPick)) {
+    ypGradPause('开跑时选定的宿主已不在背包里（可能被消耗或卖掉）；请重新选择宿主后继续');
+    return false;
+  }
+  // 指定或第一件：优先用开跑时锁定的宿主，避免面板中途改宿主影响本轮
+  const host = (G.hostPick && hosts.find(x => x.id === G.hostPick))
+    || (YP.hostId && hosts.find(x => x.id === YP.hostId))
+    || hosts[0];
   // 没有宿主：暂停在入器前，保留毕业状态与底子；准备装备后从原阶段继续
   if (!host) { ypGradPause('缺少白装宿主，请准备武器 / 戒指 / 护符 / 副手后继续'); return false; }
   // 入器前复核：缺高级灵技 / 缺鸣 / 缺契都不入器，保住底子
@@ -1764,8 +1748,8 @@ function ypGradImbue(G, base) {
   if (typeof yaoBoundElse === 'function' && yaoBoundElse(base)) { ypGradFinish('誓约之魂和别的角色立过约，不能入器'); return false; }
   // 入器后妖灵会消失：先保存最终词条
   G.finalSk = base.sk.map(x => ({ k: x.k, hi: x.hi }));
-  // 执行入器
-  const r = yaoImbue(base.id, host.id);
+  // 执行入器：官方入器接口缺失时按失败处理，不能静默当成已入器
+  const r = typeof yaoImbue === 'function' ? yaoImbue(base.id, host.id) : { err: '这个版本没有入器接口' };
   // 失败
   if (!r || r.err) { ypGradFinish('入器失败：' + ((r && r.err) || '未知错误')); return false; }
   // 记装备名、入器前宿主与部位
@@ -1950,6 +1934,8 @@ function ypGradStart() {
   G.on = true; G.paused = false; G.phase = 'ling'; G.tok++;
   // 底子与计划
   G.baseId = base.id; G.name = yaoName(base);
+  // 开跑时锁定宿主：只认此刻面板上选中的宿主，且必须仍在可用宿主列表里
+  G.hostPick = (YP.hostId && ypHosts().some(x => x.id === YP.hostId)) ? YP.hostId : '';
   // 本次只执行玩家勾选的灵技 / 契 / 鸣，数量以计划为准
   G.ling = plan.ling.slice(); G.qi = plan.qi; G.mings = plan.mings.slice();
   // 保存开跑时的完整目标快照，供夺魂前 / 入器前识别计划外秘技
@@ -1964,6 +1950,8 @@ function ypGradStart() {
   G.used = { pages: 0, hi: 0, soul: 0, jade: 0, gold: 0 };
   // 夺魂计数
   G.soulTry = 0; G.soulOk = 0; G.soulFail = 0;
+  // 每条鸣已消耗的魂数，用于单条鸣的安全阀
+  G.soulByMing = {};
   // 结束态
   G.stop = ''; G.result = null; G.imbued = ''; G.finalSk = null; G.upShort = 0; G.paint = 0;
   // 清掉旧炼妖结果，避免结果页串数据
@@ -2013,6 +2001,13 @@ function ypGradResume() {
   if (YP.mi && YP.mi.on) { YP.note = '自动凑秘技仍在运行：请等它结束，或先在方案页 / 浮层停止凑资源，再继续毕业'; YP.noteKind = 'warn'; ypRender(); return; }
   // 恢复
   G.paused = false; G.on = true; G.tok++;
+  // 宿主重新锁定：开跑时选的宿主若已失效，改用面板当前选择（必须在可用宿主里）
+  if (G.hostPick && !ypHosts().some(x => x.id === G.hostPick)) {
+    // 面板当前选择仍可用时改用它
+    if (YP.hostId && ypHosts().some(x => x.id === YP.hostId)) G.hostPick = YP.hostId;
+    // 否则清空锁定，交给入器阶段重新判定
+    else G.hostPick = '';
+  }
   // 清暂停原因
   G.pauseWhy = '';
   // 说明
@@ -2052,6 +2047,8 @@ function ypReset() {
   YP.mc = null; YP.mcKey = ''; YP.arm = '';
   // 清空目标 / 重开时同步停止批量提质并丢弃旧候选 id
   ypQualityReset(true);
+  // 上一批产物记录一并清空，不把旧目标的产物带到新流程
+  YP.quality.lastBatchOutputs = [];
   // 无条件作废当前批写作业：清空目标后不能继续按旧目标消耗残页
   ypBookTok++;
   // 清空作业引用、询问态与进度，不能依赖要求 bw>0 的 ypBookStop

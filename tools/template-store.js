@@ -80,18 +80,36 @@ function injectTemplates(code, srcDir) {
   const files = listTemplateFiles(srcDir);
   const templates = new Map(files.map(item => [item.id, item]));
   const used = new Set();
-  code = code.replace(/__YP_HTML__\(['"]([A-Za-z0-9_/-]+)['"]\)/g, (whole, id) => {
+  // 单个占位符的替换：校验 id 合法性、存在性，记录引用并注入反引号模板
+  const replaceOne = (whole, id) => {
+    // 路径合法性：恰好两级且每级非空
     if (id.includes('..') || id.split('/').length !== 2 || id.split('/').some(part => !part)) {
       throw new Error(`非法模板 ID：${id}`);
     }
+    // 查找模板
     const item = templates.get(id);
+    // 不存在时按模块名提示
     if (!item) {
       const [group] = id.split('/');
       throw new Error(`模板不存在：src/templates/${group}.html 中的 ${id}`);
     }
+    // 记录被引用
     used.add(id);
+    // 注入为反引号模板，${...} 仍在原函数作用域求值
     return '`' + item.raw + '`';
-  });
+  };
+  // 占位符匹配模式
+  const PAT = /__YP_HTML__\(['"]([A-Za-z0-9_/-]+)['"]\)/g;
+  // 模板正文里可能嵌套引用其他模板，需要反复注入直到不再出现新的占位
+  let guard = 0;
+  for (;;) {
+    // 全量替换当前代码中的占位符
+    code = code.replace(PAT, replaceOne);
+    // 没有剩余占位则结束
+    if (!/__YP_HTML__\(['"][A-Za-z0-9_/-]+['"]\)/.test(code)) break;
+    // 嵌套过深视为循环引用，防止死循环
+    if (++guard > 20) throw new Error('模板嵌套引用过深，可能存在循环引用');
+  }
   const unused = files.filter(item => !used.has(item.id)).map(item => item.id);
   if (unused.length) throw new Error(`存在未被引用的 HTML 模板：${unused.join('、')}`);
   const left = code.match(/__YP_HTML__\(['"][^'"]+['"]\)/);

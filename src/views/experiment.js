@@ -282,6 +282,8 @@ function ypExpFuse() {
     if (!YP.open) {
       // 还原
       const ok = ypExpRestore(snap);
+      // 还原成功才落盘：把实验前的状态写回正式档，与收尾分支保持一致
+      if (ok) ypSaveGame();
       // 忙结束
       YP.expBusy = false;
       // 提示：还原失败要给出停止与保护说明
@@ -339,6 +341,8 @@ function ypExpFuse() {
       // 结束
       return;
     }
+    // 还原成功才落盘：把实验前的状态写回正式档，与收尾分支保持一致
+    ypSaveGame();
     // 真实概率
     const p = hit / N;
     // 95% 半宽

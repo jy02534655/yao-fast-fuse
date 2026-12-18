@@ -374,7 +374,16 @@ function ypClose(keepGrad) {
   YP.picker.open = false; YP.picker.draft = new Set();
   YP.favOpen = false;
   // 批量提质随面板关闭而停止，并清掉本轮内存中的产物 id；已收藏妖灵仍在壶中
+  // 关闭前记录旧产物数量，给玩家明确「还能按 ID 找回」的说明
+  const closedOutputs = (YP.quality.outputs || []).length;
   ypQualityReset(true);
+  // 关面板时本批有产物：提示保护已解除，可凭复制出的 ID 回壶查找
+  if (closedOutputs) {
+    // 说明文案按 §6.2 口径
+    YP.note = `关闭面板已停止批量提质，本批 ${closedOutputs} 只产物的记录与保护已解除；妖灵仍在壶中，可凭之前复制的 ID 查找`;
+    // 提示颜色
+    YP.noteKind = 'warn';
+  }
   // 关面板后自检记录转为「上次」，下次打开仍能看到
   if (YP.selfCheck.downgrades.length) YP.selfCheck.live = false;
   // 关面板只暂停，不结束本轮（停止必须由用户点「停止」）

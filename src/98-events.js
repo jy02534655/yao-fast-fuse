@@ -4,7 +4,7 @@ function ypTargetChanged() {
   // 自动凑秘技正在跑：旧计划与尝试上限已失效，直接停，避免按旧额度继续消耗
   if (YP.mi && YP.mi.on) ypMiStop('目标或底子已修改', false, true);
   // 目标或底子变化时，批量提质也不能继续按旧保护集合消耗材料
-  if (YP.quality && YP.quality.on) ypQualityStop('目标或底子已修改，批量提质已停止', false);
+  if (YP.quality && YP.quality.on) ypQualityStop('目标或底子已修改，批量提质已停止', false, 'config_changed');
   // 运行 / 暂停中的旧毕业计划不能沿用到新目标或新底子
   ypGradCancelForConfig();
   // 目标 / 底子改变后，上一轮毕业汇总不再代表当前方案；保留快照但移出结果页
@@ -413,7 +413,7 @@ function ypClickTarget(act, v, el) {
     // 切换炼妖 / 拓印模式
     case 'mode': {
       // 切到拓印会离开提质页和毕业过程页：先停止对应任务，避免不可见地继续消耗
-      if (v === 'tuo' && YP.quality.on) ypQualityStop('已切换到拓印，批量合成停止', false);
+      if (v === 'tuo' && YP.quality.on) ypQualityStop('已切换到拓印，批量合成停止', false, 'left_page');
       // 毕业流程离开过程页时立即暂停
       if (YP.grad.on && !YP.tuoMode && v === 'tuo') ypGradPause('离开过程页');
       // 目标模式（tuo = 拓印，其余回炼妖）
@@ -434,7 +434,7 @@ function ypClickTarget(act, v, el) {
       // 限制在 0–4 步；缺失或非法编号回退到目标页
       const n = Math.max(0, Math.min(4, Number.isFinite(parsedStep) ? parsedStep : 0));
       // 离开提质页前停止批量合成（含回目标页），避免后台继续消耗材料
-      if (YP.quality.on && (n !== 1 || YP.tuoMode)) ypQualityStop('已离开提质页，批量合成停止', false);
+      if (YP.quality.on && (n !== 1 || YP.tuoMode)) ypQualityStop('已离开提质页，批量合成停止', false, 'left_page');
       // 空目标不进过程 / 结果页：回到目标页先设目标
       if (n >= 3 && !YP.targets.size) { YP.step = 0; YP.note = '还没有选目标：先在「0 目标」里勾选词条，或粘贴装备文本导入'; YP.noteKind = 'warn'; ypRender(); return true; }
       // 毕业尚未结束时没有可查看的毕业结果：顶部「结果」回到过程页，避免露出普通炼妖操作
@@ -739,8 +739,10 @@ function ypClickPlan(act, v, el, event) {
     // 结束
     return true;
   }
-  // 关闭收藏列表：保留当前底子
+  // 关闭收藏列表：保留当前底子；替换态下同时退出替换
   if (act === 'favpickclose') {
+    // 退出主灵替换态
+    YP.quality.replaceSeedIdx = 0;
     // 收起弹窗
     YP.favOpen = false;
     // 重画
@@ -748,12 +750,35 @@ function ypClickPlan(act, v, el, event) {
     // 结束
     return true;
   }
-  // 玩家在收藏 / 全壶 / 本批产物卡片里明确点了某一只：这时才切换底子
-  if (act === 'favpickone') return ypChooseBase(v);
+  // 玩家在收藏 / 全壶 / 本批产物卡片里明确点了某一只：替换态下写入槽位，否则切换底子
+  if (act === 'favpickone') {
+    // 正在替换主灵时，点卡片写入该槽位而不是选作毕业底子
+    if (YP.quality.replaceSeedIdx) return ypQualityApplySeed(YP.quality.replaceSeedIdx, v);
+    // 普通选底
+    return ypChooseBase(v);
+  }
+  // 第 1 步候选卡详情展开 / 收起：只切换 baseDetail，不做任何选择动作
+  if (act === 'qualitydetail') {
+    // 再次点击同一只收起，点击其他只切换展开
+    YP.baseDetail = YP.baseDetail === v ? '' : v;
+    // 重画
+    if (YP.open) ypRender();
+    // 结束
+    return true;
+  }
+  // 第 1 步候选卡独立「选作毕业底子」按钮：与卡片主体分离的显式选底入口
+  if (act === 'qualitychoosebase') {
+    // 替换态下该按钮改为写入主灵槽位，避免误改毕业底子
+    if (YP.quality.replaceSeedIdx) return ypQualityApplySeed(YP.quality.replaceSeedIdx, v);
+    // 普通选底
+    return ypChooseBase(v);
+  }
+  // 主灵链失效行的替换按钮：打开全壶选底弹窗为该槽位选新主灵
+  if (act === 'qualityreplaceseed') return ypQualityReplaceSeed(parseInt(v, 10) || 0);
   // 第 1 步本批产物：只有玩家明确点击收藏按钮才写入收藏，合成成功不自动收藏
   if (act === 'qualitykeep') {
     // 只允许收藏本批产物列表中的 id，不能借这个动作收藏任意对象
-    if (!(YP.quality.outputs || []).includes(v)) return true;
+    if (!(YP.quality.outputs || []).some(o => o.id === v)) return true;
     // 重新从壶里找对象，已消耗或不存在时不执行
     const target = typeof yaoFind === 'function' ? yaoFind(v) : null;
     // 对象无效则提示并重画
@@ -762,14 +787,64 @@ function ypClickPlan(act, v, el, event) {
     if (!target.keep) ypKeep(target);
     // 明确反馈手动收藏结果
     YP.note = `已收藏「${typeof yaoName === 'function' ? yaoName(target) : v}」`;
+    // 提示颜色
     YP.noteKind = 'good';
     ypRender();
+    // 事件已处理
+    return true;
+  }
+  // 复制产物 ID：关闭面板后凭 ID 去全壶查找；不改变任何状态
+  if (act === 'qualitycopyid') {
+    // 只有本批产物才提供复制，避免复制任意对象造成混淆
+    if (!(YP.quality.outputs || []).some(o => o.id === v)) return true;
+    // 写入剪贴板优先；失败时用隐藏输入框兜底
+    if (typeof navigator !== 'undefined' && navigator.clipboard && navigator.clipboard.writeText) {
+      // 复制成功与失败都给反馈，链式处理不抛错
+      navigator.clipboard.writeText(v).then(() => {
+        // 复制成功
+        YP.note = `已复制产物 ID：${v}`;
+        // 提示颜色
+        YP.noteKind = 'good';
+        // 面板开着才重画
+        if (YP.open) ypRender();
+      }).catch(() => {
+        // 兜底：临时输入框选中后复制
+        const ta = document.createElement('textarea');
+        // 内容设为 id
+        ta.value = v;
+        // 不显示在页面上
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        // 加入页面
+        document.body.appendChild(ta);
+        // 选中内容
+        ta.select();
+        // 执行复制命令
+        const ok = document.execCommand('copy');
+        // 移除临时元素
+        document.body.removeChild(ta);
+        // 反馈
+        YP.note = ok ? `已复制产物 ID：${v}` : `复制失败，ID 为：${v}`;
+        // 提示颜色
+        YP.noteKind = ok ? 'good' : 'warn';
+        // 面板开着才重画
+        if (YP.open) ypRender();
+      });
+    } else {
+      // 无剪贴板接口时直接在提示里给出 ID
+      YP.note = `产物 ID：${v}`;
+      // 提示颜色
+      YP.noteKind = 'warn';
+      // 面板开着才重画
+      if (YP.open) ypRender();
+    }
+    // 事件已处理
     return true;
   }
   // 勾选 / 取消「下批次继续」：加入或移出并行主灵；运行中先停止，避免替换已提交组合
   if (act === 'qualitycore') {
     // 允许本批产物或当前种子；其他 id 不接受
-    const allowed = (YP.quality.outputs || []).includes(v) || (YP.quality.seedIds || []).includes(v);
+    const allowed = (YP.quality.outputs || []).some(o => o.id === v) || (YP.quality.seedIds || []).includes(v);
     if (!allowed) return true;
     // 对象必须仍在壶里且未被收藏 / 画押 / 绑定
     const target = typeof yaoFind === 'function' ? yaoFind(v) : null;
@@ -797,8 +872,60 @@ function ypClickPlan(act, v, el, event) {
     }
     // 记录这次操作是否真的改动当前方案底子或手动材料
     const affectsPlan = YP.baseId === v || YP.basePinnedId === v || YP.mateId === v;
+    // 记录勾选前是否已经在并行主灵里，决定本次是加入还是移出
+    const wasSeed = (YP.quality.seedIds || []).includes(v);
+    // 并行数上限
+    const cap = Math.max(1, Math.min(4, Math.floor(YP.quality.parallel) || 1));
+    // 加入且已满时会挤出最早链
+    const overCap = !wasSeed && (YP.quality.seedIds || []).length >= cap;
+    // 需要二次确认：运行中、会解除占用、或并行已满会挤出其他主灵
+    const needConfirm = YP.quality.on || affectsPlan || overCap;
+    // 已在确认态且 id 匹配
+    const inConfirm = YP.confirm && YP.confirm.act === 'qualitycore' && YP.confirm.id === v;
+    // 需要确认但尚未进入确认态：先上膛，列出后果，等第二次点击
+    if (needConfirm && !inConfirm) {
+      // 核心名称
+      const coreName = yaoName(target);
+      // 后果列表
+      const conseq = ['清零执行次数'];
+      // 运行中：停止当前任务
+      if (YP.quality.on) conseq.push('停止当前任务');
+      // 解除占用
+      if (affectsPlan) conseq.push('解除它作为当前底子 / 材料的占用');
+      // 挤出其他主灵
+      if (overCap) {
+        // 被挤出的最早链
+        const evictedId = (YP.quality.seedIds || [])[0];
+        // 取名称，找不到就用 id
+        const evicted = yaoFind(evictedId);
+        conseq.push(`并行已满，将挤出「${evicted ? yaoName(evicted) : evictedId}」`);
+      }
+      // 提示文案
+      YP.note = `将「${coreName}」${wasSeed ? '移出' : '加入'}主灵链。这会：${conseq.join('、')}。`;
+      // 警告色
+      YP.noteKind = 'warn';
+      // 进入确认态，携带具体妖灵 id
+      YP.arm = 'qualitycore';
+      ypArmSet('qualitycore', v);
+      ypRender();
+      return true;
+    }
+    // 需要确认且倒计时已结束：清确认并执行
+    if (needConfirm && inConfirm) {
+      // 未满 3 秒直接忽略
+      if (ypArmLeft() > 0) return true;
+      // 清确认态
+      YP.arm = '';
+      ypArmClear();
+    }
+    // 不需要确认：清掉可能残留的确认态
+    if (!needConfirm) {
+      // 清确认
+      YP.arm = '';
+      if (typeof ypArmClear === 'function') ypArmClear();
+    }
     // 运行中先停止并作废旧定时器；已经提交的一局不会被撤销
-    if (YP.quality.on) ypQualityStop('已调整下批次继续，原连续任务停止；确认后可重新开始', false);
+    if (YP.quality.on) ypQualityStop('已调整主灵链，原连续任务停止；确认后可重新开始', false, 'user');
     // 当前底子 / 手动材料变化时，复用统一失效逻辑，作废旧方案、毕业计划、结果和确认态
     if (affectsPlan) ypTargetChanged();
     // 显式指定本批主灵：解除它当前的方案底子 / 手动置顶 / 普通结果占用
@@ -809,10 +936,6 @@ function ypClickPlan(act, v, el, event) {
     if (YP.mateId === v) YP.mateId = null;
     // 已停止 / 已结束的毕业会话不再占用这只妖灵；运行或暂停中的情况已在上面拒绝
     if (YP.grad && YP.grad.baseId === v && !YP.grad.on && !YP.grad.paused) YP.grad.baseId = '';
-    // 记录勾选前是否已经在并行主灵里，决定本次是加入还是移出
-    const wasSeed = (YP.quality.seedIds || []).includes(v);
-    // 并行数上限
-    const cap = Math.max(1, Math.min(4, Math.floor(YP.quality.parallel) || 1));
     // 取消勾选只移出主灵；勾选时去重并最多保留并行数只
     YP.quality.seedIds = wasSeed
       ? (YP.quality.seedIds || []).filter(id => id !== v)
@@ -829,11 +952,9 @@ function ypClickPlan(act, v, el, event) {
     YP.quality.done = 0; YP.quality.ok = 0; YP.quality.fail = 0;
     // 目标签名失效，下一轮按新主灵重算
     YP.quality.targetSig = '';
-    // 清掉旧的二次确认，避免沿用调整前的启动确认
-    YP.arm = '';
-    if (typeof ypArmClear === 'function') ypArmClear();
     // 明确反馈本次是加入还是移出并行主灵
-    YP.note = wasSeed ? '已取消下批次继续，妖灵仍留在本批候选；执行计数已重置' : `已勾选下批次继续（最多 ${cap} 只）；执行计数已重置`;
+    const coreName = yaoName(target);
+    YP.note = wasSeed ? `已将「${coreName}」移出主灵链，妖灵仍留在本批候选；执行计数已重置` : `已将「${coreName}」加入主灵链（最多 ${cap} 只）；执行计数已重置`;
     YP.noteKind = 'good';
     ypRender();
     return true;
@@ -861,7 +982,7 @@ function ypClickPlan(act, v, el, event) {
   // 手动停止：保留已经产出的候选
   if (act === 'qualitystop') {
     // 停止并显示原因
-    ypQualityStop('已手动停止，已产出的候选全部保留', false);
+    ypQualityStop('已手动停止，已产出的候选全部保留', false, 'user');
     // 同步底栏说明
     YP.note = '批量提质已停止；已产出的候选不会被后续合成消耗';
     YP.noteKind = 'warn';
@@ -873,6 +994,29 @@ function ypClickPlan(act, v, el, event) {
   if (act === 'qualityagain') {
     // 运行中禁止重置
     if (YP.quality.on) return true;
+    // 已在确认态：倒计时结束才执行
+    if (YP.confirm && YP.confirm.act === 'qualityagain') {
+      // 未满 3 秒直接忽略
+      if (ypArmLeft() > 0) return true;
+      // 清确认并执行重置
+      YP.arm = '';
+      ypArmClear();
+    } else {
+      // 首次点击：进入 3 秒确认，列出对产物保护的真实后果
+      const outN = (YP.quality.outputs || []).length;
+      const usedN = (YP.quality.usedIds || []).length;
+      // 后果文案按 §6.1 口径
+      YP.note = `将清零执行次数，并取消本批 ${outN} 只产物、${usedN} 个已用 ID 的记录与保护。妖灵仍在壶中；未被收藏、画押或当前流程占用的旧产物可能重新参与合成。`;
+      // 提示颜色
+      YP.noteKind = 'warn';
+      // 上膛：组合键不带 id
+      ypArmSet('qualityagain');
+      // 重画显示确认倒计时
+      ypRender();
+      return true;
+    }
+    // 旧产物迁移到「上一批」供找回：只记录 id 与归属，不再受保护，也不会被自动消耗
+    YP.quality.lastBatchOutputs = (YP.quality.outputs || []).slice();
     // 重置计数；done 归零后 goalLeft 会按当前目标重新计算
     YP.quality.done = 0;
     YP.quality.ok = 0;
@@ -881,9 +1025,13 @@ function ypClickPlan(act, v, el, event) {
     YP.quality.outputs = [];
     YP.quality.usedIds = [];
     // 保留种子：上一批产物若仍可用，应作为新一批并行主灵继续培养
-    YP.quality.seedIds = (YP.quality.seedIds || []).slice(0, Math.max(1, Math.floor(YP.quality.parallel) || 1));
-    // 停止原因清空
+    // 存在失效槽位时不能截断，否则失效槽位的编号会与主灵链错位
+    if (!(YP.quality.invalidSeeds || []).length) {
+      YP.quality.seedIds = (YP.quality.seedIds || []).slice(0, Math.max(1, Math.floor(YP.quality.parallel) || 1));
+    }
+    // 停止原因与结构化停止码清空
     YP.quality.stop = '';
+    YP.quality.stopCode = '';
     // 清掉旧确认态
     YP.arm = '';
     ypArmClear();
@@ -2058,7 +2206,7 @@ function ypInit() {
       // 清定时器
       ypClearTimer();
       // 读档后停掉自动凑秘技：旧档的自动设置 / 轮数不要套到新档
-      YP.mi.yinAuto = null; YP.mi.riftAuto = null; YP.mi.riftBuy = null; YP.mi.ultraCount = null;
+      YP.mi.yinAuto = null; YP.mi.riftAuto = null; YP.mi.ultraCount = null;
       // 先把临时改过的失败策略恢复为玩家原值，再丢弃旧档的轮数快照
       if (YP.mi.ultraContFail !== null && YP.mi.ultraContFail !== undefined) YP.ultra.contFail = YP.mi.ultraContFail;
       YP.mi.ultraContFail = null;
@@ -2079,6 +2227,8 @@ function ypInit() {
       YP.baseId = null; YP.mateId = null; YP.hostId = null;
       // 旧角色的批量作业、保留种子与候选 id 一并作废
       ypQualityReset(true);
+      // 上一批产物记录不能跨存档保留，读档时一并清空
+      YP.quality.lastBatchOutputs = [];
       YP.basePicker = { q: '', sort: 'grad', qualityOnly: false };
       // 清模拟
       YP.mc = null; YP.mcKey = ''; YP.arm = '';

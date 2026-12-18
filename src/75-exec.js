@@ -79,10 +79,16 @@ function ypAutoPageBuy(base, rat) {
   let n = 0, jade = 0;
   // 是否因为魂玉低于保留线而没换
   let low = false;
+  // 连续多少次没换到缺口对应的残页；用来在随机结果不命中时及时止损
+  let stale = 0;
+  // 是否因连续空转而止损
+  let staleStop = false;
   // 换到补齐、到上限或触到保留线为止
   while (n < max && lackNow().length) {
     // 留够保底线，不把魂玉花光
     if (A.yao.jade - cost < floor) { low = true; break; }
+    // 换页前记下缺口集合，兑换后对比是否命中
+    const before = lackNow().join('|');
     // 换一张随机普通残页（游戏内部会存档）
     const p = yaoBuyPage();
     // 失败中止，不静默吞掉
@@ -91,6 +97,16 @@ function ypAutoPageBuy(base, rat) {
     n++; jade += cost;
     // 累计到本轮
     YP.pageBuy.n++; YP.pageBuy.jade += cost;
+    // 缺口集合变小说明换到了有用残页；否则记一次空转
+    if (lackNow().join('|') === before) stale++;
+    // 空转超过阈值就止损：随机换页不可能一直不命中，继续换只是烧魂玉
+    else stale = 0;
+    if (stale >= 8) {
+      // 记下止损标记，后面拼说明时保留
+      staleStop = true;
+      // 跳出兑换循环
+      break;
+    }
   }
   // 一张都没换且是魂玉不够：和「缺朱批」分支一样给出说明
   if (!n && low && lackNow().length) {
@@ -101,8 +117,11 @@ function ypAutoPageBuy(base, rat) {
   if (n) {
     // 剩余缺口条数
     const left = lackNow().length;
-    YP.note = `自动换残页：用 ${jade} 魂玉换了 ${n} 张普通残页` + (left ? `，还差 ${left} 条没有对应残页` : '，缺口已补齐');
-    YP.noteKind = left ? 'warn' : 'good';
+    // 止损时先说明空转，再补上本次换页的消耗
+    YP.note = (staleStop ? `自动换残页已停止：连续 ${stale} 次没换到缺口对应的残页；` : '')
+      + `用 ${jade} 魂玉换了 ${n} 张普通残页`
+      + (left ? `，还差 ${left} 条没有对应残页` : '，缺口已补齐');
+    YP.noteKind = (staleStop || left) ? 'warn' : 'good';
   }
   // 返回换的张数
   return n;

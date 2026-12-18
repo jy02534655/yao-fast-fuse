@@ -120,7 +120,7 @@
     <div class="yp-mi-compact-title"><b>自动凑秘技</b><span class="hint">目标缺 ${p.lack.length} 条 · 资源缺口 ${p.farmN} 项${M.on ? ' · 运行中' : ''}</span>${doneTag}</div>
     <div class="row yp-mi-compact-actions">
       <button class="btn" data-yp="miopen" title="打开逐条缺口、获取路线、钥匙和运行报告">资源详情</button>
-      <button class="btn pri" data-yp="mifarmstart"${M.on ? ' disabled' : ''} title="优先补还差数量最少的资源；每 20–25 局或到达熔断窗口时复查全部缺口">${btnTx}</button>
+      <button class="btn pri" data-yp="mifarmstart" title="优先补还差数量最少的资源；每 20–25 局或到达熔断窗口时复查全部缺口">${btnTx}</button>
       <button class="btn danger" data-yp="mifarmstop"${M.on ? '' : ' disabled'}>停止</button>
     </div>
   </div>
@@ -143,7 +143,7 @@
     </div>
     <div class="picklist yp-mi-body">
       <div class="row"><span class="nm">缺口</span><span class="hint">${p.lack.length} 条</span>${doneTag}
-        <button class="btn pri" data-yp="mifarmstart"${M.on ? ' disabled' : ''}>${btnTx}</button>
+        <button class="btn pri" data-yp="mifarmstart">${btnTx}</button>
         <button class="btn danger" data-yp="mifarmstop"${M.on ? '' : ' disabled'}>停止</button>
       </div>
       ${M.on && M.currentKey ? `<div class="yp-mi-current">正在凑：<b>${ypEsc(ypKn(M.currentKey))}</b>${M.scopeKey ? '（仅这一条）' : '（全部依次）'}</div>` : ''}

@@ -511,6 +511,13 @@ function ypCompare(host, spirit) {
   if (worn && worn.ling && Array.isArray(worn.ling.sk)) {
     // 逐条
     for (const x of worn.ling.sk) {
+      // 没有官方入器函数时旧值按 0 计，仍能显示入器后的词条
+      if (typeof yaoLine !== 'function') {
+        // 记下来
+        old.push({ k: x.k, hi: x.hi, v: 0 });
+        // 跳过算值
+        continue;
+      }
       // 算值
       let v = 0;
       try { v = yaoLine(x, worn.ling, worn.ilvl || 1).v; } catch (e) { v = 0; }

@@ -120,7 +120,7 @@ function ypQualityFixedIds(exceptIds) {
   // 一键毕业正在使用或暂停时的底子
   if (YP.grad && YP.grad.baseId) ids.add(YP.grad.baseId);
   // 本轮历史产物默认全部保护，只有显式指定的当前主灵可以继续参与
-  (YP.quality.outputs || []).forEach(id => { if (id && !(exceptIds && exceptIds.has(id))) ids.add(id); });
+  (YP.quality.outputs || []).forEach(o => { if (o && o.id && !(exceptIds && exceptIds.has(o.id))) ids.add(o.id); });
   // 已提交的副灵和旧主灵默认防重用，只有本轮即将执行的 id 快照可以例外
   (YP.quality.usedIds || []).forEach(id => { if (id && !(exceptIds && exceptIds.has(id))) ids.add(id); });
   // 返回集合
@@ -245,12 +245,26 @@ function ypQualityPlan() {
   const parallel = Math.max(1, Math.min(4, Math.floor(Number(q.parallel) || 1)));
   // 保存本轮之前锁定的主灵 id；运行中必须保持这批核心不变
   const lockedCoreIds = (q.seedIds || []).slice();
-  // 已锁定且仍可用的主灵优先
-  let seed = lockedCoreIds.map(id => pool.find(s => s.id === id)).filter(Boolean).slice(0, parallel);
-  // 旧主灵已不可用且未在运行时，丢弃过期 id，避免一直卡在“无主灵”导致开始按钮不可点
-  if (!seed.length && lockedCoreIds.length && !q.on) q.seedIds = [];
-  // 未运行时按并行数补足主灵：仍按成长 / 资质从高到低，不打断运行中的核心
-  if (!q.on && seed.length < parallel) {
+  // 已锁定且仍可用的主灵优先；失效的记录到 invalidSeeds，不自动补，保留槽位等玩家替换
+  let seed = [];
+  // 清空失效链，逐个判定锁定主灵
+  q.invalidSeeds = [];
+  lockedCoreIds.forEach((id, i) => {
+    // 壶中查找原对象
+    const raw = pot.find(s => s.id === id);
+    // 不在壶中：消失
+    if (!raw) { q.invalidSeeds.push({ idx: i + 1, id, code: 'core_gone' }); return; }
+    // 在壶中但不满足提质材料条件：被收藏 / 画押 / 绑定 / 毕业占用
+    if (!pool.some(s => s.id === id)) { q.invalidSeeds.push({ idx: i + 1, id, code: 'core_protected' }); return; }
+    // 仍可用，进入主灵
+    seed.push(raw);
+  });
+  // 可用主灵按并行数截取
+  seed = seed.slice(0, parallel);
+  // 无失效链时，旧主灵全部失效且未运行才清空种子；有失效链时保留槽位等玩家显式替换
+  if (!seed.length && lockedCoreIds.length && !q.on && !q.invalidSeeds.length) q.seedIds = [];
+  // 未运行且无失效链时按并行数补足主灵：仍按成长 / 资质从高到低，不打断运行中的核心
+  if (!q.on && !q.invalidSeeds.length && seed.length < parallel) {
     // 已有主灵 id，避免重复
     const have = new Set(seed.map(s => s.id));
     // 逐只补充，直到达到并行数或候选耗尽
@@ -267,8 +281,27 @@ function ypQualityPlan() {
   }
   // 未运行时若剩余材料不够每只主灵 1 + 2 只，自动缩减并行数，避免直接判为不可用
   if (!q.on && seed.length > 1 && Math.floor(pool.length / 3) < seed.length) seed = seed.slice(0, Math.max(1, Math.floor(pool.length / 3)));
-  // 可用主灵同步给候选卡片；运行中不可用则保留旧 id，让执行前校验明确停止而不是悄悄换核心
-  if (seed.length) q.seedIds = seed.map(s => s.id);
+  // 存在失效槽位时保持槽位编号稳定：失效 id 继续留在原位置，由 invalidSeeds 单独标记，避免下标压缩后替换入口错位
+  if (q.invalidSeeds.length) {
+    // 有效主灵游标；seed 按锁定顺序生成，逐个回填未失效槽位
+    let sIdx = 0;
+    // 按原槽位顺序重建主灵链
+    q.seedIds = lockedCoreIds.map((id, i) => {
+      // 该槽位是否已失效
+      const isInv = q.invalidSeeds.some(v => v.idx === i + 1);
+      // 失效槽位保留原 id，等玩家显式替换
+      if (isInv) return id;
+      // 有效槽位取对应有效主灵；主灵不足时保留原 id
+      const core = seed[sIdx];
+      // 占用一个有效主灵
+      if (core) sIdx++;
+      // 回填该槽位
+      return core ? core.id : id;
+    });
+  }
+  // 无失效主灵时同步给候选卡片；运行中不可用则保留旧 id，让执行前校验明确停止而不是悄悄换核心
+  else if (seed.length) q.seedIds = seed.map(s => s.id);
+  // 全部失效时保留原链，槽位编号不变
   else q.seedIds = lockedCoreIds;
   // 主灵 id 集合；其余对象只作为本轮副灵
   const seedIds = new Set(q.seedIds);
@@ -352,8 +385,8 @@ function ypQualityPlan() {
   // 返回视图与执行共用的计划
   return { ok: trios.length === seed.length && affordable && goalLeft > 0, reason, pot, pool, T, seed, materials, available, runN, trio, next, trios, parallel, goalRounds, totalGoal, mateNeed, roundJade, roundGold, cost: { jade, gold }, jadeNow, goldNow, affordable, affordableN, exApt, exG, goalLeft };
 }
-// 停止批量提质并作废所有已排队回调
-function ypQualityStop(reason, needRender) {
+// 停止批量提质并作废所有已排队回调；code 为结构化停止码，与 stop 文案同时写入
+function ypQualityStop(reason, needRender, code) {
   // 批量状态
   const q = YP.quality;
   // 作废旧令牌
@@ -364,8 +397,8 @@ function ypQualityStop(reason, needRender) {
   if (q.timer) clearTimeout(q.timer);
   // 清空定时器编号
   q.timer = 0;
-  // 记录停止原因；空字符串表示静默停止
-  if (reason) q.stop = reason;
+  // 记录停止原因与结构化停止码；空字符串表示静默停止，不清 stopCode
+  if (reason) { q.stop = reason; q.stopCode = code || ''; }
   // 需要时重画当前页面
   if (needRender && YP.open) ypRender();
 }
@@ -379,14 +412,24 @@ function ypQualityReset(clearOutputs) {
   YP.quality.ok = 0;
   // 清失败计数
   YP.quality.fail = 0;
-  // 清停止原因
+  // 清停止原因与结构化停止码
   YP.quality.stop = '';
-  // 清当前主灵；下次按成长 / 资质重新选择
+  YP.quality.stopCode = '';
+  // 清当前主灵；下次按成长 / 资质重新选择；失效链一并清掉（重置主灵链不属于失效处理）
   YP.quality.seedIds = [];
-  // 清已提交副灵记录
+  // 清失效主灵链状态
+  YP.quality.invalidSeeds = [];
+  // 退出主灵替换态
+  YP.quality.replaceSeedIdx = 0;
+  // 已提交副灵记录
   YP.quality.usedIds = [];
-  // 明确要求时才清候选，普通重新开始仍保留候选保护
-  if (clearOutputs) { YP.quality.outputs = []; }
+  // 明确要求时才清候选；清之前把旧产物迁移到「上一批」供找回，不再受保护；读档 / 总重置不能带走旧档 id
+  if (clearOutputs) {
+    // 保存上一批产物
+    YP.quality.lastBatchOutputs = (YP.quality.outputs || []).slice();
+    // 清空当前批产物
+    YP.quality.outputs = [];
+  }
 }
 // 开始一批定向合成；调用前由点击事件完成二次确认
 function ypQualityStart() {
@@ -402,15 +445,20 @@ function ypQualityStart() {
   if (YP.bw > 0) { YP.note = '批命写入进行中，请先停止写入'; YP.noteKind = 'bad'; ypRender(); return false; }
   // 概率实验会回滚壶，不能并发
   if (YP.expBusy) { YP.note = '概率对照实验运行中，请等待实验结束'; YP.noteKind = 'bad'; ypRender(); return false; }
+  // 一键凑秘技正在运行：两条自动流程不能同时消耗壶，提示先停止对方
+  if (YP.mi.on) { YP.note = '自动凑秘技正在运行，请先停止再开始提质'; YP.noteKind = 'bad'; ypRender(); return false; }
   // 中途停止或失败后继续时保留已执行 / 成功计数，确保总次数不超过并行计划；完成后重启才归零
   if (q.done >= Math.max(1, Math.floor(q.goal) || 1) * Math.max(1, (q.seedIds || []).length || Math.floor(q.parallel) || 1)) { q.done = 0; q.ok = 0; }
   // usedIds 不在续跑时清空：即使壶数据暂时滞后，也不能重复提交已用过的 id
   // 本次点击后的连续失败计数清零，历史成功数在续跑时保留
   q.fail = 0;
-  // 停止原因清空
+  // 停止原因与结构化停止码清空
   q.stop = '';
+  q.stopCode = '';
   // 取实时计划
   const plan = ypQualityPlan();
+  // 有失效主灵链时不自动恢复：保留失效行等玩家显式替换后再启动
+  if ((q.invalidSeeds || []).length) { YP.note = '当前主灵链存在失效行，请先替换主灵或启用空链后再启动'; YP.noteKind = 'bad'; ypRender(); return false; }
   // 材料或费用不足时不进入运行态
   if (!plan.ok) { YP.note = plan.reason || '当前无法批量合成'; YP.noteKind = 'bad'; ypRender(); return false; }
   // 启动时再次锁定 plan 中仍然可用的高数值主灵
@@ -443,17 +491,51 @@ function ypQualityTick(tok) {
   // 过期回调直接作废
   if (!q.on || tok !== q.tok) return;
   // 关闭面板、切模式或离开提质页后立即停止
-  if (!YP.open || YP.tuoMode || YP.step !== 1) { ypQualityStop('已离开提质页，批量合成停止', true); return; }
+  if (!YP.open || YP.tuoMode || YP.step !== 1) { ypQualityStop('已离开提质页，批量合成停止', true, 'left_page'); return; }
   // 启动时的并行主灵数；计划缩容说明材料已不够，直接停止
   const expectN = (q.seedIds || []).length;
   // 实时计划会重新排除已消耗材料、已产出候选并核算剩余轮数
   const plan = ypQualityPlan();
-  // 已完成全部并行轮次
-  if (plan.goalLeft <= 0) { q.on = false; q.stop = '本次计划已完成'; YP.note = `已完成 ${q.ok} 次提质，请到候选列表选择底子`; YP.noteKind = 'good'; ypRender(); return; }
-  // 每只主灵都要有组合且资源够本轮，否则停止
-  if (plan.trios.length < expectN || !plan.affordable) { q.on = false; q.stop = plan.reason || '没有可继续合成的组合'; YP.note = q.stop; YP.noteKind = 'warn'; ypRender(); return; }
-  // 运行中主灵集合必须保持启动时那一批，避免计划悄悄换核心
-  if (!plan.seed.length || plan.seed.length !== expectN) { q.on = false; q.stop = '当前主灵已变化，已停止以避免误消耗'; YP.note = q.stop; YP.noteKind = 'bad'; ypRender(); return; }
+  // 主灵校验优先于“计划已完成”：先按 invalidSeeds 区分失效类型，再兼容运行中数量 / ID 变化
+  const inv = q.invalidSeeds || [];
+  // 有失效链时按核心问题停止，避免被总次数或材料不足抢先覆盖
+  if (inv.length) {
+    // 全部消失归为 core_gone，被占用归为 core_protected，混合时取更具体的 protected
+    const allGone = inv.every(v => v.code === 'core_gone');
+    q.on = false;
+    q.stop = allGone ? '当前主灵已不在壶中，已停止；请替换主灵后继续' : '当前主灵已被收藏、画押、绑定或毕业占用，已停止；请解除占用或替换主灵';
+    q.stopCode = allGone ? 'core_gone' : 'core_protected';
+    YP.note = q.stop;
+    YP.noteKind = 'bad';
+    ypRender();
+    return;
+  }
+  // 运行中主灵数量或 ID 变化也按核心问题停止
+  if (!plan.seed.length || plan.seed.length !== expectN || plan.seed.some(s => !(q.seedIds || []).includes(s.id))) {
+    // 核心不在壶中或数量 / ID 变化，统一按核心问题停止
+    const coreGone = !plan.seed.length;
+    q.on = false;
+    q.stop = coreGone ? '当前主灵已不在壶中或全部失效，已停止；请替换主灵后继续' : '当前主灵数量或 ID 已变化，已停止以避免误消耗';
+    q.stopCode = coreGone ? 'core_gone' : 'core_changed';
+    YP.note = q.stop;
+    YP.noteKind = 'bad';
+    ypRender();
+    return;
+  }
+  // 主灵正常跑完后才显示计划完成
+  if (plan.goalLeft <= 0) { q.on = false; q.stop = '本次计划已完成'; q.stopCode = 'plan_done'; YP.note = `已完成 ${q.ok} 次提质，请到候选列表选择底子`; YP.noteKind = 'good'; ypRender(); return; }
+  // 每只主灵都要有组合且资源够本轮，否则按材料 / 费用停止
+  if (plan.trios.length < expectN || !plan.affordable) {
+    // 费用不足单独归类，其余归为副灵 / 组合不足
+    const costLack = !plan.affordable;
+    q.on = false;
+    q.stop = plan.reason || '没有可继续合成的组合';
+    q.stopCode = costLack ? (!plan.jadeNow || plan.roundJade > plan.jadeNow ? 'no_jade' : 'no_gold') : 'no_mate';
+    YP.note = q.stop;
+    YP.noteKind = 'warn';
+    ypRender();
+    return;
+  }
   // 执行前按最新目标重新评估每行组合，避免提示或手选列表使用过期档位
   const T = ypT();
   // 每行合成后的新主灵；未成功执行的行保留原主灵
@@ -494,8 +576,8 @@ function ypQualityTick(tok) {
     }
     // 成功组数加一
     q.ok++;
-    // 产物 id 进入本批候选列表并受到保护，但不自动写入游戏收藏
-    if (!q.outputs.includes(r.child.id)) q.outputs.push(r.child.id);
+    // 产物 id 进入本批候选列表并受到保护，但不自动写入游戏收藏；记录产出时该轮主灵 id 作为归属
+    if (!q.outputs.some(o => o.id === r.child.id)) q.outputs.push({ id: r.child.id, parentMainId: plan.seed[i].id });
     // 该行新产物成为下一轮主灵；它在 outputs 中的历史保护会因 seedIds 放行
     nextSeeds[i] = r.child.id;
   }
@@ -506,13 +588,13 @@ function ypQualityTick(tok) {
   // 底子、收藏、合成与毕业评级缓存全部失效
   ypBasesCk = ''; ypFavCk = ''; ypSynthCk = ''; ypSynthVal = null; ypResumeCk = '';
   // 失败停止：保留已成功产物，并说明真实错误
-  if (failMsg) { q.on = false; q.stop = failMsg; YP.note = failMsg; YP.noteKind = 'bad'; ypRender(); return; }
+  if (failMsg) { q.on = false; q.stop = failMsg; q.stopCode = 'synth_fail'; YP.note = failMsg; YP.noteKind = 'bad'; ypRender(); return; }
   // 本轮结束给出实际进度，并明确收藏只能由玩家手动操作
   YP.note = `连续提质 ${q.done}/${plan.totalGoal}：并行 ${q.seedIds.length} 只主灵，产物仅在本批候选中保护，未自动收藏`;
   // 成功颜色
   YP.noteKind = 'good';
   // 达到计划次数后收尾
-  if (q.done >= plan.totalGoal) { q.on = false; q.stop = '本次计划已完成'; ypRender(); return; }
+  if (q.done >= plan.totalGoal) { q.on = false; q.stop = '本次计划已完成'; q.stopCode = 'plan_done'; ypRender(); return; }
   // 先刷新进度与候选
   ypRender();
   // 让出事件循环后再执行下一轮，确保停止按钮可以响应
@@ -563,6 +645,69 @@ function ypChooseBase(id) {
     // 提示颜色
     YP.noteKind = fits ? 'good' : 'warn';
   }
+  // 面板开着才重画
+  if (YP.open) ypRender();
+  // 事件已处理
+  return true;
+}
+// 打开全壶选底弹窗，为失效主灵槽位选择替换者；槽位编号不变，只换该行 id
+function ypQualityReplaceSeed(idx) {
+  // 批量状态
+  const q = YP.quality;
+  // 运行中不允许替换主灵，避免替换已提交组合
+  if (q.on) { YP.note = '批量合成运行中，请先停止再替换主灵'; YP.noteKind = 'bad'; ypRender(); return true; }
+  // 该槽位必须确实存在失效记录
+  const inv = (q.invalidSeeds || []).find(v => v.idx === idx);
+  // 没有对应失效行时直接提示，不进入替换态
+  if (!inv) { YP.note = '该槽位当前没有失效主灵，无需替换'; YP.noteKind = ''; ypRender(); return true; }
+  // 记录正在替换的槽位号，弹窗标题与选择行为据此区分
+  q.replaceSeedIdx = idx;
+  // 打开全壶选底弹窗；不自动替玩家选
+  YP.favOpen = true;
+  // 清空上一轮搜索，避免列表被旧关键词过滤
+  YP.basePicker.q = '';
+  // 面板开着才重画
+  if (YP.open) ypRender();
+  // 事件已处理
+  return true;
+}
+// 把选中的妖灵写入指定主灵槽位：只换 currentId，槽位顺序与既有产物归属不变
+function ypQualityApplySeed(idx, id) {
+  // 批量状态
+  const q = YP.quality;
+  // 按真实 id 查找
+  const raw = typeof yaoFind === 'function' ? yaoFind(id) : null;
+  // 找不到时不做任何改动，保留失效行等玩家再选
+  if (!raw) { YP.note = '这只妖灵已不在壶里，请重新选择'; YP.noteKind = 'bad'; ypRender(); return true; }
+  // 槽位号换算成 seedIds 下标
+  const i = idx - 1;
+  // 旧 id，用于清理 invalidSeeds 与 excluded
+  const oldId = (q.seedIds || [])[i];
+  // 槽位必须在 seedIds 范围内；失效行来自既有主灵，槽位越界属于状态异常
+  if (i < 0 || (q.seedIds || []).length <= i) { YP.note = '槽位状态异常，未做替换；建议重置主灵链'; YP.noteKind = 'bad'; q.replaceSeedIdx = 0; YP.favOpen = false; ypRender(); return true; }
+  // 该槽位仍然可用时不允许覆盖运行配置；只允许替换失效槽位
+  const cur = q.seedIds[i];
+  // 失效行必须仍然记录着这个槽位，防止误覆盖健康槽位
+  const inv = (q.invalidSeeds || []).find(v => v.idx === idx);
+  // 无失效行或失效行 id 与当前槽位不一致：拒绝写入
+  if (!inv || (cur && cur !== inv.id)) { YP.note = '该槽位已不是失效状态，未做替换'; YP.noteKind = 'warn'; q.replaceSeedIdx = 0; YP.favOpen = false; ypRender(); return true; }
+  // 目标签名决定该妖灵能否作为主灵参与合成
+  const fixedIds = ypQualityFixedIds(new Set(q.seedIds || []));
+  // 检查保护条件；被收藏 / 画押 / 绑定的对象不能当主灵
+  if (!ypQualityEligible(raw, fixedIds)) { YP.note = `「${yaoName(raw)}」被收藏、画押、绑定或已受其他流程保护，不能作为主灵`; YP.noteKind = 'bad'; ypRender(); return true; }
+  // 写入该槽位：槽位编号不变，只换 currentId
+  q.seedIds[i] = raw.id;
+  // 清掉该槽位的失效记录
+  q.invalidSeeds = (q.invalidSeeds || []).filter(v => v.idx !== idx);
+  // 旧 id 从排除表中移除，避免影响后续自动补足
+  if (oldId) q.excluded = (q.excluded || []).filter(x => x !== oldId);
+  // 退出替换态并关闭弹窗
+  q.replaceSeedIdx = 0;
+  YP.favOpen = false;
+  // 提示替换结果；产物归属保持原链不变
+  YP.note = `主灵 #${idx} 已替换为「${yaoName(raw)}」；槽位编号不变，名下产物归属保持原链`;
+  // 提示颜色
+  YP.noteKind = 'good';
   // 面板开着才重画
   if (YP.open) ypRender();
   // 事件已处理

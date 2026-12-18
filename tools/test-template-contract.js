@@ -48,11 +48,17 @@ for (const name of manifest) {
   }
   if (isView) {
     const group = path.basename(name, '.js');
-    for (const match of text.matchAll(/__YP_HTML__\('([^']+)'\)/g)) {
+    for (const match of text.matchAll(/__YP_HTML__\(['"]([^'"]+)['"]\)/g)) {
       used.add(match[1]);
       if (!match[1].startsWith(`${group}/`)) wrongOwnership.push(`${name} → ${match[1]}`);
     }
     check(fs.existsSync(path.join(SRC, 'templates', `${group}.html`)), `视图有同名模块模板：${group}.html`);
+  }
+}
+// 模板正文中可嵌套引用其他模板（如 ypQualityPage-1 引用 seedlist-1），补充扫描
+for (const item of templates) {
+  for (const match of item.raw.matchAll(/__YP_HTML__\(['"]([^'"]+)['"]\)/g)) {
+    used.add(match[1]);
   }
 }
 check(used.size === templates.length, `所有模板都被视图引用（${used.size}/${templates.length}）`);

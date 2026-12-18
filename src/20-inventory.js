@@ -1,3 +1,67 @@
+/* ---------- 通用词条判定与容量（提质 / 凑秘技 / 毕业共用） ---------- */
+// 是不是「鸣」（x:m.*，魂自带、残页抽不到）
+// 以下 6 个纯函数从 80-graduate.js 迁来，各流程共用；依赖的全局辅助函数都在拼接后的同一闭包内
+function ypIsMing(k) {
+  // 游戏表优先
+  const M = (typeof YAO_MI !== 'undefined') ? YAO_MI[k] : null;
+  // 表命中按 kind 判断
+  if (M) return M.kind === 'ming';
+  // 兜底按前缀
+  return /^x:m\./.test(String(k));
+}
+// 是不是「契」（x:q.*）
+function ypIsQiKey(k) {
+  // 游戏表优先
+  const M = (typeof YAO_MI !== 'undefined') ? YAO_MI[k] : null;
+  // 表命中按 kind 判断
+  if (M) return M.kind === 'qi';
+  // 兜底按前缀
+  return /^x:q\./.test(String(k));
+}
+// 秘技条数：优先用游戏函数
+function ypMiN(s) {
+  // 游戏函数在就用
+  if (typeof yaoMiCount === 'function') return yaoMiCount(s);
+  // 兜底自己数
+  return s ? (s.sk || []).filter(x => ypIsMi(x.k)).length : 0;
+}
+// 总条数上限：优先用游戏函数（骊珠 18）
+function ypCapN(s) {
+  // 游戏函数在就用
+  if (typeof yaoLineCap === 'function') return yaoLineCap(s);
+  // 兜底 16
+  return 16;
+}
+// 秘技上限：优先用游戏给出的逐只上限（不同妖灵 / 装备种类可能不同）；读不到再退回平衡表 / 4
+function ypMiCap(s) {
+  // 游戏逐只上限（有底子对象才问，避免拿 undefined 调游戏函数）
+  if (s && typeof yaoMiMax === 'function') {
+    // 取实际值
+    const n = +yaoMiMax(s);
+    // 有效就用
+    if (n > 0) return n;
+  }
+  // 兼容另一种命名
+  if (s && typeof yaoMiCap === 'function') {
+    // 取实际值
+    const n = +yaoMiCap(s);
+    // 有效就用
+    if (n > 0) return n;
+  }
+  // 平衡表里的全局上限
+  if (typeof YAO_MI_MAX !== 'undefined' && +YAO_MI_MAX > 0) return +YAO_MI_MAX;
+  // 兜底 4
+  return 4;
+}
+// 按 id 实时取壶里的妖灵：毕业流程每拍都重新取，避免夺魂换 id 后继续拿旧对象
+function ypSoulById(id) {
+  // 没 id
+  if (!id) return null;
+  // 账号数据不在
+  if (typeof A === 'undefined' || !A || !A.yao || !A.yao.pot) return null;
+  // 在壶里找
+  return A.yao.pot.find(s => s && s.id === id) || null;
+}
 /* ---------- 库存扫描 ---------- */
 // 壶里的词条统计
 function ypAffixStat() {

@@ -113,6 +113,16 @@ function main() {
     // 哈希必须一致
     if (sha256(a) !== sha256(b)) throw new Error(`部署后哈希不一致：${rel}`);
   });
+  // 列出目标目录里 dist 没有的多余文件：这些是旧版本残留，需要提示但不自动删除，避免误删本地配置
+  const extras = listFiles(DEST).filter(rel => !files.includes(rel));
+  // 有多余文件就明确提示，避免误以为目录已完全同步
+  if (extras.length) {
+    console.log(`  注意：部署目录里还有 ${extras.length} 个 dist 没有的文件（旧版本残留，未自动删除）：`);
+    // 逐个列出，最多 20 条
+    extras.slice(0, 20).forEach(rel => console.log(`    - ${rel}`));
+    // 超过 20 条时说明还有更多
+    if (extras.length > 20) console.log(`    ... 另有 ${extras.length - 20} 个`);
+  }
   // 部署后的 late.js 摘要，方便和面板 / 日志核对
   console.log(`  已复制 ${files.length} 个文件，哈希全部一致`);
   console.log(`  late.js SHA256 ${sha256(path.join(DEST, 'late.js'))}`);

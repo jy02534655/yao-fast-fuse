@@ -296,6 +296,26 @@
 #yfp .basetag.new{border-color:#a98b3d;color:#ffe59a;background:rgba(201,162,39,.19)}
 /* 本批主灵标签：与金色底子选中描边区分，用冷静的青蓝提示"下一轮培养对象" */
 #yfp .basetag.seed{border-color:#4c7f9e;color:#a9d3e8;background:rgba(76,127,158,.16)}
+/* 当前毕业底子标签：金色描边，强调这是已选定的方案底子 */
+#yfp .basetag.cur{border-color:#c9a227;color:#ffe59a;background:rgba(201,162,39,.22)}
+/* 第 1 步主灵链标题 */
+#yfp .quality-seedlist-head h4{margin:0 0 2px;font-size:.86em;color:#d9d4e5;font-weight:600}
+#yfp .quality-seedlist-head p{margin:0 0 6px;font-size:.74em;color:#6f6a80;line-height:1.4}
+/* 主灵链行：序号 / 名字 / 数值 / 名下产物数 */
+#yfp .seedlist{display:flex;flex-direction:column;gap:4px;padding:6px 8px;margin:0 0 10px;background:rgba(76,127,158,.08);border:1px solid rgba(76,127,158,.25);border-radius:8px;min-width:0}
+#yfp .seedrow{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 14px;font-size:.78em;line-height:1.5;min-width:0}
+#yfp .seedidx{color:#4c7f9e;font-weight:600;min-width:28px}
+#yfp .seedname{color:#d9d4e5;font-weight:500;min-width:0;overflow-wrap:anywhere}
+#yfp .seedstats{color:#918ba1}
+#yfp .seedchild{color:#a9d3e8;margin-left:auto}
+#yfp .seedrow.invalid{background:rgba(201,90,110,.09);border:1px solid rgba(201,90,110,.3);border-radius:6px;padding:2px 6px}
+#yfp .seedrow.invalid .seedname{color:#ff9fb2}
+#yfp .seedrow.invalid .seedchild{margin-left:0}
+#yfp .seedrow .btn.tiny{margin-left:auto;min-height:20px;padding:0 8px;font-size:.92em}
+/* 第 1 步候选卡详情展开区：来源与技能摘要，与卡片主体区分 */
+#yfp .basecard-detail{display:flex;flex-wrap:wrap;align-items:baseline;gap:4px 14px;padding:4px 2px 0;color:#918ba1;font-size:.76em;line-height:1.4;min-width:0;border-top:1px dashed #3d394e;margin-top:3px}
+#yfp .basecard-detail small{color:#6f6a80;white-space:nowrap}
+#yfp .basecard-detail b{color:#d9d4e5;font-weight:500;min-width:0;overflow-wrap:anywhere}
 #yfp .basecard-stats{display:flex;flex-direction:row;flex-wrap:wrap;align-items:baseline;gap:2px 18px;min-width:0;padding-left:1px}
 #yfp .basecard .stat{display:inline-flex;align-items:baseline;gap:5px;min-width:0;padding:0;border:0;background:none;font-variant-numeric:tabular-nums;white-space:nowrap}
 #yfp .basecard .stat small{color:#888297;font-size:.78em;white-space:nowrap}
@@ -326,6 +346,7 @@
 #yfp .quality-card-head{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
 #yfp .quality-card-head .status{color:#8f89a1;font-size:.78em;overflow-wrap:anywhere}
 #yfp .quality-card-head .status.run{color:#8fd6a4}
+#yfp .quality-card-head .stopbadge{font:inherit;font-size:.78em;color:#ff9fb2;background:rgba(201,90,110,.14);border:1px solid rgba(201,90,110,.4);border-radius:999px;padding:1px 8px;cursor:help;margin-left:6px}
 #yfp .quality-controls{display:flex;flex-direction:row;flex-wrap:wrap;align-items:center;gap:7px 16px;margin:4px 0 7px}
 #yfp .quality-controls label{display:inline-flex;flex-direction:row;align-items:center;gap:6px;min-width:0;color:#9993a8;font-size:.82em;white-space:nowrap}
 #yfp .quality-controls select{width:auto;min-width:140px;height:22px;min-height:22px;border-radius:3px}
@@ -337,6 +358,20 @@
 #yfp .quality-expect{border-left:2px solid #8a6d1f;color:#c2b9ce}
 #yfp .quality-cost b,#yfp .quality-expect b{color:#ecd481;font-variant-numeric:tabular-nums}
 #yfp .quality-actions{display:flex;flex-wrap:wrap;gap:7px;margin-top:11px}
+#yfp .stoppanel{margin-top:11px;border:1px solid rgba(201,90,110,.35);border-radius:8px;background:rgba(201,90,110,.06)}
+#yfp .stoppanel>summary{cursor:pointer;padding:6px 10px;display:flex;align-items:center;gap:8px;list-style:none}
+#yfp .stoppanel summary::-webkit-details-marker{display:none}
+#yfp .stoppanel .stopcode{font-family:ui-monospace,Consolas,monospace;font-size:.78em;color:#ff9fb2;background:rgba(201,90,110,.14);border:1px solid rgba(201,90,110,.4);border-radius:999px;padding:0 8px}
+#yfp .stoppanel .protect-more{margin-left:auto;color:#8f89a1;font-size:.78em}
+#yfp .stoppanel .stopbody{padding:2px 10px 10px}
+#yfp .stoppanel .stopmsg{color:#ff9fb2}
+#yfp .stoppanel .stopadvice{margin-top:6px;color:#a9d3e8}
+/* 杂灵技产物折叠入口：琥珀色细描边，展开后产物卡复用 basecard-list 样式 */
+#yfp .junkfold{margin-top:11px;border:1px solid rgba(240,200,90,.4);border-radius:8px;background:rgba(240,200,90,.05)}
+#yfp .junkfold>summary{cursor:pointer;padding:6px 10px;display:flex;align-items:center;gap:8px;list-style:none;color:#f0d070;font-size:.9em}
+#yfp .junkfold summary::-webkit-details-marker{display:none}
+#yfp .junkfold .protect-more{margin-left:auto;color:#8f89a1;font-size:.78em}
+#yfp .junkfold .basecard-list{padding:4px 8px 8px}
 #yfp .quality-actions .btn{min-height:25px;padding:2px 11px}
 #yfp .protect-card details{margin:0}
 #yfp .protect-card summary{display:flex;align-items:center;justify-content:space-between;gap:8px;cursor:pointer;list-style:none}

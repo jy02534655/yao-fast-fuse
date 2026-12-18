@@ -14,10 +14,12 @@ const YP_CONFIRM_MS = 3000;
 let ypConfirmTok = 0;
 // 倒计时刷新定时器
 let ypArmTimer = 0;
-// 进入待确认（id：拓印料 id；其他操作为空）
+// 进入待确认（id：拓印料 id / 主灵 id；其他操作为空）；确认态键为 act 或 act:id
 function ypArmSet(act, id) {
-  // 记下动作、目标 id、时间与令牌
-  YP.confirm = { act, id: id || '', at: Date.now(), token: ++ypConfirmTok };
+  // 组合键：带 id 时用 act:id，不带时保持原 act 语义
+  const key = id ? act + ':' + id : act;
+  // 记下动作、目标 id、组合键、时间与令牌
+  YP.confirm = { act, id: id || '', key, at: Date.now(), token: ++ypConfirmTok };
   // 启动倒计时刷新
   ypArmTick();
 }
@@ -49,15 +51,36 @@ function ypArmTick() {
     if (!YP.confirm) { clearInterval(ypArmTimer); ypArmTimer = 0; return; }
     // 剩余秒
     const left = ypArmLeft();
-    // 逐个按钮更新
-    for (const el of document.querySelectorAll(`#yfp [data-yp-confirm="${YP.confirm.act}"]`)) {
-      // 已到点
-      el.textContent = left > 0 ? `确认（${left}s）` : '点击确认执行';
-      // 倒计时期间禁用
-      el.disabled = left > 0;
+    // 到点：不再改文案，交给整页重绘按模板恢复原本的按钮文案，避免覆盖模板写好的说明
+    if (!left) {
+      // 停掉定时器
+      clearInterval(ypArmTimer); ypArmTimer = 0;
+      // 重画一次：模板会按确认态渲染出正确文案与禁用态
+      if (typeof ypRender === 'function') ypRender();
+      // 结束
+      return;
     }
-    // 到点就停
-    if (!left) { clearInterval(ypArmTimer); ypArmTimer = 0; }
+    // 倒计时文案
+    const txt = `确认（${left}s）`;
+    // 按组合键查找所有带确认态的元素
+    for (const el of document.querySelectorAll(`#yfp [data-yp-confirm="${YP.confirm.key}"]`)) {
+      // 标签元素：更新内部 em 文本，并禁用内部 input
+      if (el.tagName === 'LABEL') {
+        // 内部 em 文本
+        const em = el.querySelector('em');
+        // 写入倒计时文案
+        if (em) em.textContent = txt;
+        // 内部 input 禁用
+        const input = el.querySelector('input');
+        // 倒计时期间不可点
+        if (input) input.disabled = true;
+      } else {
+        // 按钮元素：直接改文本与禁用态
+        el.textContent = txt;
+        // 倒计时期间不可点
+        el.disabled = true;
+      }
+    }
   }, 250);
 }
 // 执行：按批命直写把缺口补齐（只走 yaoBook，单步，自带存档）

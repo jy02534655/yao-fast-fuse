@@ -78,6 +78,80 @@ const setup = `(() => {
     id, name: id, kind: 1, sp: 'ghost', g: 1 + Number(String(id).replace(/\\D/g, '') || 0) / 100,
     apt: [1000, 1000, 1000], sk: [], keep: 0, bind: 0, lock: 0,
   }, extra || {});
+  // 保存当前桩与原始函数引用，供 __resetEnv 恢复，隔离用例间污染
+  globalThis.__orig = {
+    ypRender, ypArmClear, ypTargetChanged, ypPotDirty, ypKeep,
+    ypRaceOk, ypBaseRaceOk, ypIsSoul, ypSpReq, yaoName,
+    ypBaseGradRating, ypBaseJunk, ypBaseTier, yaoSynthCost, yaoFind,
+    ypQualityStop, ypQualityStart, ypArmSet, ypArmLeft,
+    // yaoSynth 由游戏侧提供，setup 时可能不存在，用 typeof 兜住
+    yaoSynth: typeof yaoSynth === 'function' ? yaoSynth : null,
+    ypBaseFits, ypFavBases, ypRecommendBases, ypQualityPickerBases,
+    // 保存自动凑秘技入口，供互斥用例结束后恢复
+    ypMiStart, ypMiSchedule, ypMiPlan,
+  };
+  // 恢复桩函数并重置状态，隔离用例间桩泄漏与字段污染
+  globalThis.__resetEnv = () => {
+    // 恢复 setup 桩
+    ypRender = globalThis.__orig.ypRender;
+    ypArmClear = globalThis.__orig.ypArmClear;
+    ypTargetChanged = globalThis.__orig.ypTargetChanged;
+    ypPotDirty = globalThis.__orig.ypPotDirty;
+    ypKeep = globalThis.__orig.ypKeep;
+    ypRaceOk = globalThis.__orig.ypRaceOk;
+    ypBaseRaceOk = globalThis.__orig.ypBaseRaceOk;
+    ypIsSoul = globalThis.__orig.ypIsSoul;
+    ypSpReq = globalThis.__orig.ypSpReq;
+    yaoName = globalThis.__orig.yaoName;
+    ypBaseGradRating = globalThis.__orig.ypBaseGradRating;
+    ypBaseJunk = globalThis.__orig.ypBaseJunk;
+    ypBaseTier = globalThis.__orig.ypBaseTier;
+    yaoSynthCost = globalThis.__orig.yaoSynthCost;
+    yaoFind = globalThis.__orig.yaoFind;
+    // 恢复原始函数（用例可能覆盖）
+    ypQualityStop = globalThis.__orig.ypQualityStop;
+    ypQualityStart = globalThis.__orig.ypQualityStart;
+    ypArmSet = globalThis.__orig.ypArmSet;
+    ypArmLeft = globalThis.__orig.ypArmLeft;
+    yaoSynth = globalThis.__orig.yaoSynth;
+    ypBaseFits = globalThis.__orig.ypBaseFits;
+    ypFavBases = globalThis.__orig.ypFavBases;
+    ypRecommendBases = globalThis.__orig.ypRecommendBases;
+    ypQualityPickerBases = globalThis.__orig.ypQualityPickerBases;
+    // 还原被用例覆盖的自动凑秘技入口，避免污染后续用例
+    ypMiStart = globalThis.__orig.ypMiStart;
+    // 还原定时与计划入口
+    ypMiSchedule = globalThis.__orig.ypMiSchedule;
+    ypMiPlan = globalThis.__orig.ypMiPlan;
+    // 重置批量与全局状态
+    ypQualityReset(true);
+    YP.step = 1;
+    YP.open = true;
+    YP.tuoMode = false;
+    YP.baseId = null;
+    YP.basePinnedId = null;
+    YP.mateId = null;
+    YP.result = null;
+    YP.targets = new Set();
+    YP.running = false;
+    YP.bw = 0;
+    YP.expBusy = false;
+    YP.grad = { on: false, paused: false, baseId: '' };
+    YP.useSp = false;
+    YP.wx = '';
+    YP.spGoal = '';
+    YP.kindMin = 0;
+    YP.aptMin = [0, 0, 0];
+    YP.gMin = 0;
+    YP.growDone = false;
+    YP.note = '';
+    YP.confirm = null;
+    YP.arm = '';
+    YP.quality.parallel = 1;
+    YP.quality.excluded = [];
+    A.yao.jade = 100000;
+    globalThis.__keepCalls = 0;
+  };
 })()`;
 vm.runInContext(setup, ctx);
 
@@ -220,7 +294,7 @@ check(targetTrio.preview.manual.length <= 3 && targetTrio.preview.ensured >= 2, 
 check(targetTrio.callIds && targetTrio.callIds[0] === 'seed-high' && targetTrio.callManual.length <= 3, '真实合成调用保持主灵第一位，且只传本组已有来源的手选目标');
 check(targetTrio.callSp === 'ghost', `首领成品种族不会传给炼妖，退回材料种族（sp=${targetTrio.callSp}）`);
 check(targetTrio.childCore.join(',') === 'target-child', '成功后新产物立即成为下一轮主灵');
-check(targetTrio.protectedCoreSeed === 1 && targetTrio.protectedCoreId !== 'target-child' && !targetTrio.protectedCoreReason.includes('当前主灵'), `过期主灵不再卡住计划，自动补选可用主灵（seed=${targetTrio.protectedCoreSeed}, id=${targetTrio.protectedCoreId}, reason=${targetTrio.protectedCoreReason}）`);
+check(!targetTrio.protectedCoreOk && targetTrio.protectedCoreId === 'target-child' && targetTrio.protectedCoreReason.includes('当前主灵'), `过期主灵保留槽位不自动补选，计划停止并提示当前主灵受保护（seed=${targetTrio.protectedCoreSeed}, id=${targetTrio.protectedCoreId}, reason=${targetTrio.protectedCoreReason}）`);
 check(targetTrio.autoNotManual.auto.join(',') === 'a' && !targetTrio.autoNotManual.manual.includes('a'), '共同目标自动继承且不会重复手选');
 check(targetTrio.autoNotManual.mingN === 1 && targetTrio.autoNotManual.mingManual.length === 0, '鸣不计入普通合成手选');
 check(targetTrio.autoNotManual.hiMiss.join(',') === 'a', '普通词条不会被当作高级目标来源');
@@ -379,6 +453,8 @@ check(stopping.calls === 1 && !stopping.on && stopping.timer === 0, '停止后�
 check(stopping.outputs === 1, '停止时保留已产出的候选');
 
 const resumeCount = vm.runInContext(`(() => {
+  // 隔离前序用例的状态与桩污染
+  __resetEnv();
   // 已执行 1/3 后停止，继续时不能把进度清零并多跑一组
   const q = YP.quality;
   q.done = 1;
@@ -436,11 +512,13 @@ check(pickerView.controls, '选底弹窗提供搜索和排序，不再显示品�
 check(pickerView.step, '第 1 步（提质）可开始批量合成并打开全壶选底');
 
 const manualKeep = vm.runInContext(`(() => {
+  // 隔离前序用例的状态与桩污染
+  __resetEnv();
   // 只有玩家点击本批产物的收藏按钮才调用 ypKeep；直接调用事件并验证 id 白名单
   ypQualityReset(true);
   YP.step = 1;
   YP.open = true;
-  YP.quality.outputs = ['manual-child'];
+  YP.quality.outputs = [{ id: 'manual-child', parentMainId: 'manual-child' }];
   const child = makeYao('manual-child', { keep: 0 });
   A.yao.pot = [child];
   const before = globalThis.__keepCalls || 0;
@@ -457,6 +535,8 @@ const manualKeep = vm.runInContext(`(() => {
 check(manualKeep.kept && manualKeep.outsiderKept, '点击收藏按钮才收藏本批产物，且不能收藏白名单之外的对象');
 
 const coreCheck = vm.runInContext(`(() => {
+  // 隔离前序用例的状态与桩污染
+  __resetEnv();
   // 本批产物勾选「下批次继续」加入主灵；再次点击取消勾选则移出
   ypQualityReset(true);
   YP.step = 1; YP.open = true;
@@ -470,21 +550,24 @@ const coreCheck = vm.runInContext(`(() => {
   YP.grad.on = false;
   YP.grad.paused = false;
   YP.grad.baseId = 'qa';
-  YP.quality.outputs = ['qa', 'qb'];
+  YP.quality.outputs = [{ id: 'qa', parentMainId: 'qa' }, { id: 'qb', parentMainId: 'qb' }];
   YP.quality.seedIds = ['qa'];
   // 并行 2 只：勾选加入时不挤掉原主灵
   YP.quality.parallel = 2;
   YP.quality.done = 2;
   YP.quality.goal = 5;
   YP.quality.on = true;
-  ypQualityStop = () => { YP.quality.on = false; };
-  // 勾选前先取样：只有原主灵 qa 带勾选态，文案已是「下批次继续」
+  // 勾选前先取样：只有原主灵 qa 带勾选态，文案已是「加入主灵链」/「移出主灵链」
   const qaBefore = ypBaseCardHtml(ypBaseChoiceRows([a])[0]);
   const qbBefore = ypBaseCardHtml(ypBaseChoiceRows([b])[0]);
   const beforeChecked = qaBefore.includes('checked') && !qbBefore.includes('checked');
-  const coreLabel = qbBefore.includes('下批次继续');
-  // 勾选未入选的本批产物加入并行主灵：停止任务、加入集合、解除排除、重置计数
+  const coreLabel = qbBefore.includes('加入主灵链');
+  // 勾选未入选的本批产物加入并行主灵：运行中需二次确认，先上膛
   let el = { getAttribute: n => n === 'data-yp' ? 'qualitycore' : (n === 'data-v' ? 'qb' : '') };
+  ypClick({ target: { closest: () => el } });
+  const armed = YP.confirm && YP.confirm.act === 'qualitycore' && YP.confirm.id === 'qb';
+  // 倒计时结束，二次点击执行：停止任务、加入集合、解除排除、重置计数
+  YP.confirm.at = Date.now() - 4000;
   ypClick({ target: { closest: () => el } });
   const joinAdded = YP.quality.seedIds.includes('qb') && YP.quality.seedIds.includes('qa');
   const joinStopped = !YP.quality.on;
@@ -493,15 +576,19 @@ const coreCheck = vm.runInContext(`(() => {
   // 勾选后渲染：两只都带 checked
   const afterQa = ypBaseCardHtml(ypBaseChoiceRows([a])[0]);
   const qbChecked = ypBaseCardHtml(ypBaseChoiceRows([b])[0]).includes('checked') && afterQa.includes('checked');
-  // 再次点击即取消勾选：移出主灵、记入排除表、停止任务、重置计数
+  // 再次点击即取消勾选：任务已停，直接执行，移出主灵、记入排除表、重置计数
   el = { getAttribute: n => n === 'data-yp' ? 'qualitycore' : (n === 'data-v' ? 'qb' : '') };
   ypClick({ target: { closest: () => el } });
   const quitRemoved = !YP.quality.seedIds.includes('qb');
   const quitExcluded = YP.quality.excluded.includes('qb');
   const quitStopped = !YP.quality.on;
   const quitDone = YP.quality.done === 0;
-  // 当前主灵取消勾选同样生效：qa 移出并记入排除表
+  // 当前主灵取消勾选：涉及底子计划，需二次确认，先上膛
   el = { getAttribute: n => n === 'data-yp' ? 'qualitycore' : (n === 'data-v' ? 'qa' : '') };
+  ypClick({ target: { closest: () => el } });
+  const seedArmed = YP.confirm && YP.confirm.act === 'qualitycore' && YP.confirm.id === 'qa';
+  // 倒计时结束，二次点击执行：qa 移出并记入排除表
+  YP.confirm.at = Date.now() - 4000;
   ypClick({ target: { closest: () => el } });
   const seedRemoved = !YP.quality.seedIds.includes('qa');
   const seedExcluded = YP.quality.excluded.includes('qa');
@@ -509,18 +596,22 @@ const coreCheck = vm.runInContext(`(() => {
   const pageHtml = ypQualityPage();
   const stillListed = pageHtml.includes('data-v="qa"');
   return {
+    armed, seedArmed,
     joinAdded, joinStopped, joinDone, joinExcluded,
     beforeChecked, qbChecked, coreLabel,
     quitRemoved, quitExcluded, quitStopped, quitDone,
     seedRemoved, seedExcluded, stillListed,
   };
 })()`, ctx);
+check(coreCheck.armed && coreCheck.seedArmed, '运行中勾选或取消当前主灵均先进入二次确认态');
 check(coreCheck.joinAdded && coreCheck.joinStopped && coreCheck.joinDone && coreCheck.joinExcluded, '勾选下批次继续会停止旧任务、加入并行主灵、解除排除并重置计数');
 check(coreCheck.beforeChecked && coreCheck.qbChecked && coreCheck.coreLabel, '卡片勾选框只对当前主灵勾选，勾选后都带勾选态，文案为下批次继续');
 check(coreCheck.quitRemoved && coreCheck.quitExcluded && coreCheck.quitStopped && coreCheck.quitDone, '取消勾选会移出主灵、记入排除表、停止任务并重置计数');
 check(coreCheck.seedRemoved && coreCheck.seedExcluded && coreCheck.stillListed, '取消勾选后主灵移出集合并排除，妖灵仍留在候选列表');
 
 const curSort = vm.runInContext(`(() => {
+  // 隔离前序用例的状态与桩污染
+  __resetEnv();
   // 选中底子只带选中态样式，列表顺序完全按排序规则，不强制置顶
   ypQualityReset(true);
   YP.step = 1;
@@ -530,7 +621,7 @@ const curSort = vm.runInContext(`(() => {
   const high = makeYao('chigh', { g: 1.49, sk: [] });
   A.yao.pot = [low, high];
   YP.result = null;
-  YP.quality.outputs = ['clow', 'chigh'];
+  YP.quality.outputs = [{ id: 'clow', parentMainId: 'clow' }, { id: 'chigh', parentMainId: 'chigh' }];
   YP.quality.seedIds = [];
   YP.quality.goal = 5;
   YP.quality.mode = 'growth';
@@ -544,14 +635,16 @@ const curSort = vm.runInContext(`(() => {
   const html = ypQualityPage();
   const lowPos = html.indexOf('data-v="clow"');
   const highPos = html.indexOf('data-v="chigh"');
-  // 选中卡片应带有 on 选中态
-  const lowOn = lowPos >= 0 && html.slice(Math.max(0, lowPos - 400), lowPos).includes('basecard on');
+  // 选中卡片应带 on 选中态；切片窗口扩大到 2000，覆盖卡片头部到 data-v 的完整距离
+  const lowOn = lowPos >= 0 && html.slice(Math.max(0, lowPos - 2000), lowPos).includes('basecard on');
   return { lowPos, highPos, lowOn };
 })()`, ctx);
 check(curSort.highPos < curSort.lowPos, '候选列表顺序完全按排序规则排列，选中底子不强制置顶');
 check(curSort.lowOn, '当前选中的底子卡片带独立选中态样式');
 
 const coreJunk = vm.runInContext(`(() => {
+  // 隔离前序用例的状态与桩污染
+  __resetEnv();
   // 带杂灵技的本批产物不显示在候选列表；勾选框只作用于本批产物
   ypQualityReset(true);
   YP.step = 1;
@@ -564,16 +657,19 @@ const coreJunk = vm.runInContext(`(() => {
   YP.grad.paused = false;
   YP.grad.baseId = '';
   A.yao.pot = [makeYao('ra'), makeYao('rb')];
-  YP.quality.outputs = ['ra', 'rb'];
+  YP.quality.outputs = [{ id: 'ra', parentMainId: 'ra' }, { id: 'rb', parentMainId: 'rb' }];
   YP.quality.seedIds = ['ra'];
   YP.quality.goal = 5;
   YP.quality.mode = 'growth';
   YP.quality.on = true;
-  ypQualityStop = () => { YP.quality.on = false; };
   // rb 带杂灵技，ra 干净
   ypBaseJunk = s => ({ ling: s.id === 'rb' ? 2 : 0, mi: 0 });
-  // 取消勾选主灵：移出主灵、停止任务、记入排除表
+  // 取消勾选主灵：运行中需二次确认，先上膛
   let el = { getAttribute: n => n === 'data-yp' ? 'qualitycore' : (n === 'data-v' ? 'ra' : '') };
+  ypClick({ target: { closest: () => el } });
+  const armed = YP.confirm && YP.confirm.act === 'qualitycore' && YP.confirm.id === 'ra';
+  // 倒计时结束，二次点击执行：移出主灵、停止任务、记入排除表
+  YP.confirm.at = Date.now() - 4000;
   ypClick({ target: { closest: () => el } });
   const seedRemoved = !YP.quality.seedIds.includes('ra');
   const inExcluded = YP.quality.excluded.includes('ra');
@@ -581,29 +677,36 @@ const coreJunk = vm.runInContext(`(() => {
   // 取消勾选后妖灵仍留在候选列表
   const pageHtml = ypQualityPage();
   const stillListed = pageHtml.includes('data-v="ra"');
-  // rb 带杂灵技，不应出现在候选列表
-  const junkListed = pageHtml.includes('data-v="rb"');
+  // rb 带杂灵技，不进主候选列表，只出现在折叠区
+  const junkPos = pageHtml.indexOf('junkfold');
+  // 主候选列表结束位置（折叠区开始处）；rb 出现在该位置之前才算进了主列表
+  const rbPos = pageHtml.indexOf('data-v="rb"');
+  const junkListed = rbPos >= 0 && (junkPos < 0 ? true : rbPos < junkPos);
   // 非本批对象不能通过勾选框被操作
   const outsider = makeYao('outsider');
   A.yao.pot.push(outsider);
   el = { getAttribute: n => n === 'data-yp' ? 'qualitycore' : (n === 'data-v' ? 'outsider' : '') };
   ypClick({ target: { closest: () => el } });
   const outsiderNotSeed = !YP.quality.seedIds.includes('outsider');
-  // 再次勾选可重新加入并解除排除
+  // 再次勾选可重新加入并解除排除：任务已停，直接执行
   el = { getAttribute: n => n === 'data-yp' ? 'qualitycore' : (n === 'data-v' ? 'ra' : '') };
   ypClick({ target: { closest: () => el } });
   return {
+    armed,
     seedRemoved, inExcluded, stopped, stillListed, junkListed,
     outsiderNotSeed,
     seedBack: YP.quality.seedIds.includes('ra'),
     excludedCleared: !YP.quality.excluded.includes('ra'),
   };
 })()`, ctx);
+check(coreJunk.armed, '运行中取消勾选主灵先进入二次确认态');
 check(coreJunk.seedRemoved && coreJunk.inExcluded && coreJunk.stopped, '取消勾选主灵会移出主灵、停止任务并记入排除表');
 check(coreJunk.stillListed && !coreJunk.junkListed, '取消勾选后妖灵仍在候选列表；带杂灵技的本批产物不显示');
 check(coreJunk.outsiderNotSeed && coreJunk.seedBack && coreJunk.excludedCleared, '非本批对象不能被勾选操作；再次勾选会重新加入并解除排除');
 
 const events = vm.runInContext(`(() => {
+  // 隔离前序用例的状态与桩污染
+  __resetEnv();
   // 离开质检页必须通过真实 go 事件停止批量任务
   ypQualityReset(true);
   YP.step = 1;
@@ -632,6 +735,8 @@ check(events.leftStopped, '通过顶部导航离开第 1 步（提质）时停�
 check(events.searchStored && events.sortStored && events.qualitySortStored, '弹窗搜索、排序和本批候选排序均接入真实事件分发');
 
 const arm = vm.runInContext(`(() => {
+  // 隔离前序用例的状态与桩污染
+  __resetEnv();
   // 准备六只材料并拦截真正的启动，只验证二次确认状态机
   A.yao.pot = [];
   for (let i = 1; i <= 6; i++) A.yao.pot.push(makeYao('arm' + i));
@@ -653,6 +758,8 @@ check(arm.firstArmed && arm.started && arm.arm === '', '批量启动先上膛，
 
 // 移出主灵端到端：取消勾选「下批次继续」作用于主灵后该妖灵进入排除表，ypQualityPlan 不再自动把它补回
 const removeCore = vm.runInContext(`(() => {
+  // 隔离前序用例的状态与桩污染
+  __resetEnv();
   // 重建一块干净候选池：八只成长递增的普通妖灵，保证两只主灵各有两只副灵
   A.yao.pot = [];
   for (let i = 1; i <= 8; i++) A.yao.pot.push(makeYao('rc' + i, { g: 1 + i / 100 }));  ypQualityReset(true);
@@ -678,6 +785,338 @@ const removeCore = vm.runInContext(`(() => {
 check(removeCore.before.length === 2 && removeCore.before.includes('rc4'), '初始并行两只主灵中应包含 rc4');
 check(removeCore.excluded.includes('rc4'), '移出主灵后该妖灵被记入排除表');
 check(!removeCore.planAfter.includes('rc4'), '移出后重新计算方案不会自动把 rc4 补回主灵');
+
+// 失效主灵替换：运行中拒绝、保护对象拒绝、槽位编号不变只换 id、产物归属保持原链
+const replaceSeed = vm.runInContext(`(() => {
+  // 隔离前序用例的状态与桩污染
+  __resetEnv();
+  // 六只普通材料加一只被收藏的妖灵
+  A.yao.pot = [];
+  for (let i = 1; i <= 6; i++) A.yao.pot.push(makeYao('rs' + i, { g: 1 + i / 100 }));
+  A.yao.pot.push(makeYao('rs-kept', { keep: 1, g: 1.9 }));
+  // 重置并构造两主灵 + 失效链
+  ypQualityReset(true);
+  YP.step = 1;
+  YP.targets = new Set();
+  YP.quality.seedIds = ['rs1', 'rs2'];
+  YP.quality.outputs = [{ id: 'rs1', parentMainId: 'rs1' }];
+  YP.quality.excluded = ['rs1'];
+  YP.quality.invalidSeeds = [{ idx: 1, id: 'rs1', code: 'core_gone' }, { idx: 2, id: 'rs2', code: 'core_protected' }];
+  // 结果容器
+  const r = {};
+  // 运行中拒绝进入替换态
+  YP.quality.on = true;
+  r.runningReject = ypQualityReplaceSeed(1) === true && YP.quality.replaceSeedIdx === 0 && YP.noteKind === 'bad';
+  YP.quality.on = false;
+  // 无失效行的槽位直接提示，不进入替换态
+  ypQualityReplaceSeed(3);
+  r.noInv = YP.note.includes('没有失效主灵') && YP.quality.replaceSeedIdx === 0;
+  // 命中失效槽位：进入替换态并打开选底弹窗
+  ypQualityReplaceSeed(1);
+  r.armed = YP.quality.replaceSeedIdx === 1 && YP.favOpen === true;
+  // 被收藏对象不能当主灵，拒绝写入
+  ypQualityApplySeed(1, 'rs-kept');
+  r.protectedReject = YP.quality.seedIds[0] === 'rs1' && YP.noteKind === 'bad';
+  // 失效行 id 与当前槽位不一致：拒绝覆盖健康槽位
+  YP.quality.invalidSeeds = [{ idx: 1, id: 'rs9', code: 'core_gone' }];
+  ypQualityApplySeed(1, 'rs2');
+  r.staleReject = YP.quality.seedIds[0] === 'rs1' && YP.note.includes('不是失效状态');
+  // 恢复失效行后正常替换
+  YP.quality.invalidSeeds = [{ idx: 1, id: 'rs1', code: 'core_gone' }];
+  ypQualityApplySeed(1, 'rs3');
+  // 槽位编号不变，只换槽位一的 id
+  r.applied = YP.quality.seedIds.join(',') === 'rs3,rs2';
+  // 该槽位失效记录清除
+  r.invCleared = YP.quality.invalidSeeds.length === 0;
+  // 旧 id 移出排除表
+  r.excludedCleared = !YP.quality.excluded.includes('rs1');
+  // 替换提示说明槽位编号与产物归属
+  r.noteOk = YP.note.includes('槽位编号不变') && YP.note.includes('归属保持原链');
+  // 产物归属仍指向替换前的链
+  r.outKept = YP.quality.outputs[0].parentMainId === 'rs1';
+  // 退出替换态并关闭弹窗
+  r.exited = YP.quality.replaceSeedIdx === 0 && !YP.favOpen;
+  // 槽位越界时拒绝并给出建议
+  ypQualityApplySeed(9, 'rs4');
+  r.oobReject = YP.note.includes('槽位状态异常');
+  return r;
+})()`, ctx);
+check(replaceSeed.runningReject, '运行中拒绝替换主灵并给出错误提示');
+check(replaceSeed.noInv && replaceSeed.armed, '无失效行提示跳过；命中失效槽位才进入替换态');
+check(replaceSeed.protectedReject, '被收藏对象不能作为替换主灵');
+check(replaceSeed.staleReject, '失效行与槽位不一致时拒绝覆盖健康槽位');
+check(replaceSeed.applied && replaceSeed.invCleared && replaceSeed.excludedCleared, '替换只换槽位 id，失效记录清除且旧 id 移出排除表');
+check(replaceSeed.noteOk && replaceSeed.outKept && replaceSeed.exited, '替换提示与产物归属保持原链，退出替换态关闭弹窗');
+check(replaceSeed.oobReject, '槽位越界拒绝写入并建议重置主灵链');
+
+// 批次边界「再开一批」：首次点击上膛、倒计时结束迁移上一批产物并清零计数
+const batchAgain = vm.runInContext(`(() => {
+  // 隔离前序用例的状态与桩污染
+  __resetEnv();
+  // 九只材料，跑完一组产生产物与已用 ID
+  A.yao.pot = [];
+  for (let i = 1; i <= 9; i++) A.yao.pot.push(makeYao('ba' + i, { g: 1 + i / 100 }));
+  ypQualityReset(true);
+  YP.step = 1;
+  YP.open = true;
+  YP.tuoMode = false;
+  YP.targets = new Set();
+  // 两轮目标：一轮执行后仍在运行，才能验证「运行中拒绝」
+  YP.quality.goal = 2;
+  YP.quality.mode = 'growth';
+  // 合成接口：产出一只新产物
+  yaoSynth = ids => {
+    // 新产物入壶
+    const child = makeYao('ba-child', { g: 1.5 });
+    A.yao.pot.push(child);
+    // 返回结果
+    return { child };
+  };
+  // 启动并执行一组
+  ypQualityStart();
+  ypQualityTick(YP.quality.tok);
+  // 记录执行后的产物与已用 ID 数量
+  const outN = YP.quality.outputs.length;
+  const usedN = YP.quality.usedIds.length;
+  // 结果容器
+  const r = { outN, usedN };
+  // 运行中点击再开一批被拒绝
+  const elAgain = { getAttribute: n => n === 'data-yp' ? 'qualityagain' : '' };
+  ypClick({ target: { closest: () => elAgain } });
+  r.runningReject = YP.quality.outputs.length === outN;
+  // 停止后首次点击：上膛并列出真实后果，不立即执行
+  YP.quality.on = false;
+  ypClick({ target: { closest: () => elAgain } });
+  r.armed = YP.confirm && YP.confirm.act === 'qualityagain' && YP.noteKind === 'warn' && YP.quality.outputs.length === outN;
+  r.warnText = YP.note.includes('取消本批 ' + outN + ' 只产物') && YP.note.includes(String(usedN) + ' 个已用 ID');
+  // 倒计时结束再次点击：执行迁移与清零
+  YP.confirm.at = Date.now() - 4000;
+  ypClick({ target: { closest: () => elAgain } });
+  // 上一批产物整体迁移，供找回
+  r.migrated = YP.quality.lastBatchOutputs.length === outN;
+  // 本批产物与已用 ID 清空
+  r.cleared = YP.quality.outputs.length === 0 && YP.quality.usedIds.length === 0;
+  // 执行次数与成功 / 失败计数清零
+  r.counts = YP.quality.done === 0 && YP.quality.ok === 0 && YP.quality.fail === 0;
+  // 停止码清理与确认退出
+  r.stopCleared = !YP.quality.stopCode;
+  r.armCleared = YP.arm === '';
+  // 至少保留一只主灵继续培养
+  r.seedKept = (YP.quality.seedIds || []).length >= 1;
+  return r;
+})()`, ctx);
+check(batchAgain.runningReject, '运行中点击「再开一批」被拒绝，不产生任何改动');
+check(batchAgain.armed && batchAgain.warnText, '首次点击进入确认态，后果文案列出产物与已用 ID 数量');
+check(batchAgain.migrated && batchAgain.cleared, '倒计时结束迁移上一批产物并清空本批产物与已用 ID');
+check(batchAgain.counts && batchAgain.stopCleared && batchAgain.armCleared, '执行次数清零、停止码与确认态清理干净');
+check(batchAgain.seedKept, '重置批次后至少保留一只主灵继续培养');
+
+// 停止码结构化：离开页面 / 核心消失 / 核心被占 / 计划完成 / 副灵不足 / 魂玉不足
+const stopCodes = vm.runInContext(`(() => {
+  // 隔离前序用例的状态与桩污染
+  __resetEnv();
+  // 结果容器
+  const out = {};
+  // 公共：六只成长递增的普通材料
+  const fill = () => {
+    // 清空壶并重建
+    A.yao.pot = [];
+    for (let i = 1; i <= 6; i++) A.yao.pot.push(makeYao('sc' + i, { g: 1 + i / 100 }));
+  };
+  // 离开提质页：立即停止并记 left_page
+  fill();
+  ypQualityReset(true);
+  YP.step = 1;
+  YP.open = false;
+  YP.targets = new Set();
+  YP.quality.on = true;
+  ypQualityTick(YP.quality.tok);
+  out.left_page = !YP.quality.on && YP.quality.stopCode === 'left_page';
+  // 核心消失：主灵不在壶中，记 core_gone
+  fill();
+  ypQualityReset(true);
+  YP.step = 1;
+  YP.open = true;
+  YP.targets = new Set();
+  YP.quality.seedIds = ['sc-gone'];
+  YP.quality.on = true;
+  ypQualityTick(YP.quality.tok);
+  out.core_gone = !YP.quality.on && YP.quality.stopCode === 'core_gone';
+  // 核心被占：主灵被收藏，记 core_protected
+  fill();
+  ypQualityReset(true);
+  YP.step = 1;
+  YP.open = true;
+  YP.targets = new Set();
+  A.yao.pot.push(makeYao('sc-kept', { keep: 1, g: 1.99 }));
+  YP.quality.seedIds = ['sc-kept'];
+  YP.quality.on = true;
+  ypQualityTick(YP.quality.tok);
+  out.core_protected = !YP.quality.on && YP.quality.stopCode === 'core_protected';
+  // 计划完成：已达目标组数，记 plan_done
+  fill();
+  ypQualityReset(true);
+  YP.step = 1;
+  YP.open = true;
+  YP.targets = new Set();
+  YP.quality.goal = 1;
+  YP.quality.mode = 'growth';
+  YP.quality.done = 1;
+  YP.quality.ok = 1;
+  // 主灵与计划选出的一致，避免先触发失效校验
+  YP.quality.seedIds = ['sc6'];
+  // 开启任务，让 tick 进入正常判定流程
+  YP.quality.on = true;
+  ypQualityTick(YP.quality.tok);
+  out.plan_done = !YP.quality.on && YP.quality.stopCode === 'plan_done';
+  // 副灵不足：只有两只材料凑不出一组，记 no_mate
+  ypQualityReset(true);
+  YP.step = 1;
+  YP.open = true;
+  YP.targets = new Set();
+  A.yao.pot = [makeYao('sc1', { g: 1.5 }), makeYao('sc2', { g: 1.4 })];
+  YP.quality.goal = 1;
+  YP.quality.mode = 'growth';
+  // 主灵为高成长的一只，副灵只剩一只凑不齐三只一组
+  YP.quality.seedIds = ['sc1'];
+  // 开启任务，让 tick 进入正常判定流程
+  YP.quality.on = true;
+  ypQualityTick(YP.quality.tok);
+  out.no_mate = !YP.quality.on && YP.quality.stopCode === 'no_mate';
+  // 魂玉不足：费用接口要求 100 魂玉而当前为 0，记 no_jade
+  fill();
+  ypQualityReset(true);
+  YP.step = 1;
+  YP.open = true;
+  YP.targets = new Set();
+  A.yao.jade = 0;
+  // 覆盖费用接口
+  yaoSynthCost = () => ({ jade: 100, gold: 0 });
+  YP.quality.goal = 1;
+  YP.quality.mode = 'growth';
+  // 主灵与计划选出的一致，让费用校验先触发
+  YP.quality.seedIds = ['sc6'];
+  // 开启任务，让 tick 进入正常判定流程
+  YP.quality.on = true;
+  ypQualityTick(YP.quality.tok);
+  out.no_jade = !YP.quality.on && YP.quality.stopCode === 'no_jade';
+  // 恢复魂玉，避免影响后续用例
+  A.yao.jade = 100000;
+  return out;
+})()`, ctx);
+check(stopCodes.left_page, '离开提质页停止并记录 left_page');
+check(stopCodes.core_gone, '主灵不在壶中停止并记录 core_gone');
+check(stopCodes.core_protected, '主灵被占用停止并记录 core_protected');
+check(stopCodes.plan_done, '计划完成停止并记录 plan_done');
+check(stopCodes.no_mate, '副灵不足停止并记录 no_mate');
+check(stopCodes.no_jade, '魂玉不足停止并记录 no_jade');
+
+// 杂灵技产物折叠：主列表隐藏、折叠入口计数与展开卡片、当前主灵不受影响
+const junkFold = vm.runInContext(`(() => {
+  // 隔离前序用例的状态与桩污染
+  __resetEnv();
+  // 重置状态
+  ypQualityReset(true);
+  YP.step = 1;
+  YP.open = true;
+  YP.targets = new Set();
+  // 覆盖杂质统计：只有 jk-junk 带杂灵技
+  ypBaseJunk = s => ({ ling: s.id === 'jk-junk' ? 2 : 0, mi: 0 });
+  // 一只当前主灵、一只干净产物、一只杂灵技产物
+  A.yao.pot = [
+    makeYao('jk-seed', { g: 1.5, apt: [1200, 1200, 1200] }),
+    makeYao('jk-clean', { g: 1.4, apt: [1100, 1100, 1100], keep: 1 }),
+    makeYao('jk-junk', { g: 1.3, apt: [1000, 1000, 1000], keep: 1, sk: [{ k: 'x:junk' }] }),
+  ];
+  YP.quality.seedIds = ['jk-seed'];
+  YP.quality.outputs = [{ id: 'jk-clean', parentMainId: 'jk-seed' }, { id: 'jk-junk', parentMainId: 'jk-seed' }];
+  // 渲染整页
+  const html = ypQualityPage();
+  // 折叠区在主列表之后
+  const foldAt = html.indexOf('junkfold');
+  // 折叠区之后的内容
+  const fold = foldAt >= 0 ? html.slice(foldAt) : '';
+  // 折叠区之前的内容（主列表与主灵链）
+  const head = foldAt > 0 ? html.slice(0, foldAt) : html;
+  return {
+    // 存在折叠入口
+    hasFold: foldAt >= 0,
+    // 入口文案带数量与保护说明
+    countText: html.includes('本批有 1 只杂灵技产物未显示') && html.includes('仍受保护'),
+    // 杂灵技产物卡片在折叠区内
+    junkInFold: fold.includes('jk-junk'),
+    // 主列表不含杂灵技产物
+    junkNotInHead: !head.includes('jk-junk'),
+    // 干净产物仍在主列表
+    cleanInHead: head.includes('jk-clean'),
+    // 当前主灵仍在主灵链与主列表
+    seedStillListed: head.includes('jk-seed'),
+  };
+})()`, ctx);
+check(junkFold.hasFold && junkFold.countText, '杂灵技产物生成折叠入口，文案列出数量与保护状态');
+check(junkFold.junkInFold && junkFold.junkNotInHead, '杂灵技产物卡片只在折叠区内，主列表不显示');
+check(junkFold.cleanInHead && junkFold.seedStillListed, '干净产物与当前主灵不受折叠影响');
+
+// 提质 ↔ 凑秘技双向互斥：自动凑秘技运行中不能启动批量提质，批量提质运行中不能启动凑秘技
+const miQualityExclusive = vm.runInContext(`(() => {
+  // 隔离前序用例的状态与桩污染
+  __resetEnv();
+  // 结果容器
+  const r = {};
+  // 公共：六只普通材料，足够规划一组提质
+  A.yao.pot = [];
+  for (let i = 1; i <= 6; i++) A.yao.pot.push(makeYao('mq' + i, { g: 1 + i / 100 }));
+  YP.quality.goal = 1;
+  YP.quality.mode = 'growth';
+  YP.quality.seedIds = [];
+  YP.quality.done = 0;
+  // 凑秘技运行中：提质拒绝启动，只提示、不改动凑秘技运行态
+  YP.mi.on = true;
+  YP.note = '';
+  YP.noteKind = '';
+  r.qStartedWhileMi = ypQualityStart();
+  r.qOnWhileMi = YP.quality.on;
+  r.qTimerWhileMi = YP.quality.timer;
+  r.qNoteWhileMi = YP.note;
+  r.miKept = YP.mi.on === true;
+  // 凑秘技运行中点击提质按钮只上膛确认、不启动提质，也不会改动凑秘技运行态
+  YP.arm = '';
+  YP.confirm = null;
+  ypClick({ target: { closest: () => ({ getAttribute: n => n === 'data-yp' ? 'qualitystart' : '' }) } });
+  r.clickNoStart = YP.quality.on === false;
+  r.miKeptAfterClick = YP.mi.on === true;
+  // 恢复正常：提质可以启动，启动时挂上首轮定时器
+  YP.mi.on = false;
+  ypQualityReset(true);
+  YP.quality.goal = 1;
+  YP.quality.mode = 'growth';
+  r.qStarted = ypQualityStart();
+  r.qOn = YP.quality.on === true;
+  r.qTimerHooked = YP.quality.timer !== 0;
+  // 提质运行中：凑秘技入口拒绝启动，不排定时器，也不停止提质
+  ypMiSchedule = () => { r.scheduleCalls = (r.scheduleCalls || 0) + 1; };
+  r.miStartResult = ypMiStart();
+  r.miOnWhileQ = YP.mi.on === true;
+  r.miTimerWhileQ = YP.mi.timer;
+  r.scheduleN = r.scheduleCalls || 0;
+  r.miNoteWhileQ = YP.note;
+  r.qStillOn = YP.quality.on === true && YP.quality.timer !== 0;
+  // 停掉提质后，同样点击不再被提质互斥拦截
+  ypQualityStop('', false);
+  ypMiPlan = () => ({ T: [], base: null, lack: [], farmN: 0, manual: [], myth: [], ultra: [], core: [], pageFams: [], pageShort: [], soulRows: [], cap: 1 });
+  YP.mi.on = false;
+  YP.mi.timer = 0;
+  ypMiStart();
+  r.miNoteAfterStop = YP.note;
+  return r;
+})()`, ctx);
+check(miQualityExclusive.qStartedWhileMi === false && miQualityExclusive.qOnWhileMi === false && miQualityExclusive.qTimerWhileMi === 0, '自动凑秘技运行中启动批量提质被拒绝，不进入运行态也不挂定时器');
+check(miQualityExclusive.qNoteWhileMi.includes('凑秘技'), '自动凑秘技运行中启动批量提质会提示先停止凑秘技');
+check(miQualityExclusive.miKept && miQualityExclusive.miKeptAfterClick && miQualityExclusive.clickNoStart, '提质互斥不停止自动凑秘技，点击提质按钮也不会启动提质');
+check(miQualityExclusive.qStarted === true && miQualityExclusive.qOn === true && miQualityExclusive.qTimerHooked, '自动凑秘技停止后批量提质可正常启动');
+check(miQualityExclusive.miOnWhileQ === false && miQualityExclusive.miTimerWhileQ === 0 && miQualityExclusive.scheduleN === 0, '批量提质运行中启动自动凑秘技被拒绝，不置运行态也不排定时器');
+check(miQualityExclusive.miNoteWhileQ.includes('批量提质'), '批量提质运行中启动自动凑秘技会提示先停止提质');
+check(miQualityExclusive.qStillOn && miQualityExclusive.miNoteAfterStop !== miQualityExclusive.miNoteWhileQ, '凑秘技互斥不停止批量提质，提质停止后不再被互斥提示拦截');
 
 const fullRender = vm.runInContext(`(() => {
   // 最小 DOM 根节点：足够真实 ypRender 写入 HTML、恢复正文滚动和切换 class

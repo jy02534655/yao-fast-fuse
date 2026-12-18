@@ -25,7 +25,8 @@ function ypBaseCardHtml(row) {
   const rating = row.rating;
   // 当前已选标记、本批新产物与当前主灵标记
   const cur = s.id === YP.baseId;
-  const isNew = (YP.quality.outputs || []).includes(s.id);
+  // 本批新产物标记：outputs 现在存记录，取 id 比对
+  const isNew = (YP.quality.outputs || []).some(o => o && o.id === s.id);
   const isSeed = (YP.quality.seedIds || []).includes(s.id);
   // 三维资质与成长只做展示，不再按已删除的成品门槛标红
   const apt = Array.isArray(s.apt) ? s.apt : [0, 0, 0];
@@ -49,7 +50,14 @@ function ypBaseCardHtml(row) {
   const canManualKeep = canManageOutput && !!isNew;
   // 本批产物可勾选「下批次继续」加入 / 移出并行主灵；其他步骤的选底弹窗不提供该操作
   const canSetCore = canManageOutput && (!!isNew || isSeed);
-  // 渲染整张可点击卡片；操作按钮通过事件委托阻止冒泡，不嵌套在选用按钮内
+  // 第 1 步候选卡使用分离入口：卡片主体只展示，详情按钮展开属性 / 技能 / 来源，选底走独立按钮
+  const separateEntry = canManageOutput;
+  // 当前展开详情的卡片 id
+  const detailOpen = separateEntry && YP.baseDetail === s.id;
+  // 技能与来源摘要（详情展开时展示）
+  const skList = (s.sk || []).map(x => ypEsc(ypKn(x && x.k ? x.k : x))).join(' · ');
+  const srcTxt = isNew ? '本批合成产出' : (isSeed ? '本批主灵' : (s.keep ? '已收藏' : '壶中原有'));
+  // 渲染整张卡片；分离入口下卡片主体不可点选底，操作按钮通过事件委托处理
   return __YP_HTML__('targets/rows-1');
 }
 
@@ -80,7 +88,7 @@ function ypBasePickerRows() {
   // 当前底子即使不在推荐切片里也必须保留
   const current = YP.baseId ? yaoFind(YP.baseId) : null;
   // 本批产物即使因排序或扫描上限未进入高品质列表，也要出现在候选中
-  const outputs = (YP.quality.outputs || []).map(id => yaoFind(id)).filter(Boolean);
+  const outputs = (YP.quality.outputs || []).map(o => yaoFind(o && o.id)).filter(Boolean);
   // 统一去重、评级和排序
   const allRows = ypBaseChoiceRows(favAll.concat(recommends.map(x => x.s), qualityAll, searchAll, outputs, current ? [current] : []));
   // 弹窗本地状态
@@ -193,16 +201,52 @@ function ypQualityPage() {
   const plan = ypQualityPlan();
   const q = YP.quality;
   // 第 1 步还没开始培养，不展示当前底子及其体检；这里只列保留种子与本批产物
-  // 候选区同时展示保留种子与仍在壶里的本批产物，避免玩家只能看到新孩子而忘了原种子
-  const candidateIds = (q.seedIds || []).concat(q.outputs || []);
+  // 本批候选区同时展示保留种子与仍在壶里的本批产物，避免玩家只能看到新孩子而忘了原种子
+  const candidateIds = (q.seedIds || []).concat((q.outputs || []).map(o => o && o.id).filter(Boolean));
   const candidateRows = ypBaseChoiceRows(candidateIds.map(id => yaoFind(id)).filter(Boolean));
   // 带杂灵技的本批产物不进入候选列表；当前主灵始终保留，便于移出或更换
   const cleanRows = candidateRows.filter(row => (row.junk.ling || 0) <= 0 || (q.seedIds || []).includes(row.s.id));
+  // 被过滤掉的杂灵技产物：不进主列表，单独折叠展示，仍受 outputs 保护
+  const junkRows = candidateRows.filter(row => (row.junk.ling || 0) > 0 && !(q.seedIds || []).includes(row.s.id));
   // 本批候选与弹窗共用四种排序，默认毕业 / 命中优先
   const candidateSort = ['grad', 'growth', 'apt', 'hit'].includes(q.sort) ? q.sort : 'grad';
   ypSortBaseRows(cleanRows, candidateSort);
   // 候选卡片与全壶选底共用同一模板
   const outputCards = cleanRows.map(ypBaseCardHtml).join('');
+  // 杂灵技产物数量（用于折叠入口文案）
+  const junkN = junkRows.length;
+  // 杂灵技产物卡片，同样复用候选卡模板，保留收藏 / 下批次继续等操作
+  const junkCards = junkRows.map(ypBaseCardHtml).join('');
+  // 当前主灵链：有效主灵与失效行合并展示，槽位编号与替换入口保持一致
+  const seedRows = [];
+  // 失效行按槽位号索引
+  const invByIdx = {};
+  // 建立失效行索引
+  (q.invalidSeeds || []).forEach(v => { invByIdx[v.idx] = v; });
+  // 有效主灵按顺序填入未失效槽位
+  let slot = 0;
+  // 遍历当前主灵
+  (plan.seed || []).forEach(s => {
+    // 跳过失效槽位，找到下一个可用槽位号
+    while (invByIdx[slot + 1]) slot++;
+    // 槽位号加一
+    slot++;
+    // 该主灵名下的本批产物数（按 parentMainId 归属）
+    const childN = (q.outputs || []).filter(o => o && o.parentMainId === s.id).length;
+    // 有效主灵行
+    seedRows.push({ idx: slot, s, childN, invalid: null });
+  });
+  // 失效行保持原槽位编号，名下产物归属按原主灵 id 统计
+  Object.keys(invByIdx).forEach(k => {
+    // 当前失效行
+    const v = invByIdx[k];
+    // 失效主灵名下的本批产物数
+    const childN = (q.outputs || []).filter(o => o && o.parentMainId === v.id).length;
+    // 失效行
+    seedRows.push({ idx: Number(k), s: null, childN, invalid: v });
+  });
+  // 按槽位号排序展示
+  seedRows.sort((a, b) => a.idx - b.idx);
   // 已完成全部并行轮次时允许一键重置计数并再来一批，历史产物仍继续保护
   const canRestart = plan.totalGoal > 0 && q.done >= plan.totalGoal;
   // 进度百分比按总合成次数计算，最多 100
@@ -228,6 +272,39 @@ function ypQualityPage() {
   const overflowTx = nt && nt.overflow.length ? nt.overflow.map(ypKn).join('、') : '';
   // 缺少所需高级来源的目标名称
   const hiMissTx = nt && nt.hiMiss.length ? nt.hiMiss.map(ypKn).join('、') : '';
+  // 停止原因代码与处理建议：固定展示在动作区下方，让玩家知道停在哪、怎么继续
+  const STOP_ADVICE = {
+    // 主灵已不在壶中：替换主灵或启用空链
+    core_gone: '主灵已不在壶中。点「当前主灵链」里失效行右侧的「替换」选新主灵，或调整配置后重新选主灵。',
+    // 主灵被收藏 / 画押 / 绑定 / 毕业占用：解除占用或替换
+    core_protected: '主灵已被收藏、画押、绑定或毕业占用。解除占用，或点失效行的「替换」换一只主灵。',
+    // 运行中主灵数量或 ID 变化：避免误消耗而停止
+    core_changed: '主灵数量或 ID 已变化。重新确认主灵链后再开始，避免误消耗材料。',
+    // 全部主灵被手动移出且无新补入：调整勾选或并行数
+    excluded_all: '所有主灵都被手动移出。至少保留一只主灵，或调整并行数后重新开始。',
+    // 并行链已满且添加了新主灵：旧主灵被挤出
+    parallel_full: '主灵链并行数已满，新加入的主灵挤掉了最早的一只。如需保留，先提高并行数。',
+    // 用户手动停止
+    user: '已手动停止。已产出的候选全部保留，可调整配置后重新开始。',
+    // 离开提质页 / 切换拓印
+    left_page: '已离开提质页。回到第 1 步可继续，本批产物与保护仍保留（关闭面板才解除）。',
+    // 目标或底子被修改
+    config_changed: '目标或底子已修改。改回原配置或确认新目标后重新开始，保护与产物保留。',
+    // 没有可继续合成的组合
+    no_mate: '没有可继续合成的组合。补齐符合筛选的副灵后重新开始，已执行次数不清零。',
+    // 魂玉不足
+    no_jade: '魂玉不足。补齐魂玉后重新开始，已执行次数不清零。',
+    // 金币不足
+    no_gold: '金币不足。补齐金币后重新开始，已执行次数不清零。',
+    // 合成接口失败
+    synth_fail: '合成调用失败。查看错误信息后重试；已消耗的副灵与产物保护保留。',
+    // 计划全部完成
+    plan_done: '本批计划已全部执行完成。可开启新一批或前往下一步。',
+  };
+  // 当前停止码对应的建议
+  const stopAdvice = (q.stopCode && STOP_ADVICE[q.stopCode]) ? STOP_ADVICE[q.stopCode] : '';
+  // 停止原因代码与建议的展示数据
+  const stopInfo = q.stopCode && !q.on ? { code: q.stopCode, advice: stopAdvice } : null;
   // 返回合并后的第 1 步提质页
   return __YP_HTML__('targets/ypQualityPage-1');
 }
